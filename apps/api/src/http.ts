@@ -1,0 +1,80 @@
+// Cache-Control policies (architecture.md section 6) and the JSON error responses of the api.
+import { currentRequestId, type Logger } from '@flashmart/telemetry';
+import type { NextFunction, Request, Response } from 'express';
+
+export const CACHE_CONTROL = {
+  productList: 'public, s-maxage=30',
+  productDetail: 'public, s-maxage=600',
+  /** Orders, admin and payment routes: never stored by CloudFront or the browser. */
+  private: 'private, no-store',
+  /** Every error response. A cached 5xx would keep serving the outage after the fix. */
+  error: 'no-store',
+} as const;
+
+export function cacheControl(value: string) {
+  return (_req: Request, res: Response, next: NextFunction): void => {
+    res.setHeader('cache-control', value);
+    next();
+  };
+}
+
+export class HttpError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly details: Record<string, unknown>;
+
+  constructor(status: number, code: string, details: Record<string, unknown> = {}) {
+    super(code);
+    this.name = 'HttpError';
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+export function notFound(_req: Request, res: Response): void {
+  res.setHeader('cache-control', CACHE_CONTROL.error);
+  res.status(404).json({ error: 'not_found', request_id: currentRequestId() });
+}
+
+/** Errors thrown by express.json(): they carry `type` and a 4xx `status`. */
+function bodyParserError(err: unknown): { status: number; code: string } | undefined {
+  if (typeof err !== 'object' || err === null) return undefined;
+  const { status, type } = err as { status?: unknown; type?: unknown };
+  if (typeof status !== 'number' || status < 400 || status >= 500 || typeof type !== 'string') {
+    return undefined;
+  }
+  const codes: Record<string, string> = {
+    'entity.parse.failed': 'invalid_json',
+    'entity.too.large': 'payload_too_large',
+  };
+  return { status, code: codes[type] ?? 'bad_request' };
+}
+
+export function errorHandler(logger: Logger) {
+  return (err: unknown, _req: Request, res: Response, next: NextFunction): void => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    let status = 500;
+    let body: Record<string, unknown> = { error: 'internal_error' };
+    if (err instanceof HttpError) {
+      status = err.status;
+      body = { error: err.code, ...err.details };
+    } else {
+      const parsed = bodyParserError(err);
+      if (parsed) {
+        status = parsed.status;
+        body = { error: parsed.code };
+      } else {
+        logger.error({ err }, 'request failed');
+      }
+    }
+    if (res.getHeader('cache-control') !== CACHE_CONTROL.private) {
+      res.setHeader('cache-control', CACHE_CONTROL.error);
+    }
+    // The request id lets a user report the error (architecture.md section 7.4).
+    res.status(status).json({ ...body, request_id: currentRequestId() });
+  };
+}

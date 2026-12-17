@@ -1,0 +1,74 @@
+# Phiên bản đã chốt (S0-08)
+
+> Kiểm tra ngày 17/12/2026. Máy staging và monitoring là `t4g.medium` (Graviton, arm64), nên mọi image phải có bản `linux/arm64`.
+> Đổi phiên bản: sửa trong file dùng image (compose, Dockerfile, workflow) và sửa bảng này trong cùng một PR.
+
+## 1. Quy tắc
+
+- Không image nào dùng tag `latest` hoặc thiếu tag. Tag phải có ít nhất `major.minor` (ví dụ `18.7-alpine`, không dùng `18-alpine`).
+- CI kiểm tra tự động bằng `npm run check:images` (job `lint`). Script quét mọi `image:`, `container:`, `uses: docker://` trong file YAML và mọi dòng `FROM` trong Dockerfile ([packages/dev-tools/src/image-pins.ts](../packages/dev-tools/src/image-pins.ts)).
+- Tag dạng biến như `${IMAGE_TAG:?...}` được chấp nhận vì giá trị được chốt lúc deploy; biến có mặc định `latest` thì bị từ chối.
+- GitHub Actions được pin bằng commit SHA, kèm chú thích version: `uses: actions/checkout@<sha> # v7.0.1`. Runner dùng `ubuntu-24.04`, không dùng `ubuntu-latest`.
+- Dependency npm được pin chính xác (`.npmrc` có `save-exact=true`) và khoá bằng `package-lock.json`.
+
+## 2. Container image
+
+| Thành phần | Image | Phiên bản | arm64 | Dùng từ | Ghi chú |
+|---|---|---|---|---|---|
+| PostgreSQL | `postgres` | `18.7-alpine` | Có | S0-06 | `19.0` đã có nhưng là bản major đầu tiên; chọn 18.x vì đã qua nhiều bản vá. Từ bản 18, dữ liệu nằm ở `/var/lib/postgresql/18/docker`, volume gắn vào `/var/lib/postgresql` |
+| Redis | `redis` | `8.8.6-alpine` | Có | S0-06 | Bản mới nhất của nhánh mới nhất (8.8) |
+| Mailpit | `axllent/mailpit` | `v1.35.1` | Có | S0-06 | Image có sẵn healthcheck `/mailpit readyz` |
+| Caddy | `caddy` | `2.11.9-alpine` | Có | S1-10 | |
+| Node.js (base image của app) | `node` | `26.15.0-alpine` | Có | S1-11 | Cùng bản với `.nvmrc`. Nếu module native lỗi trên musl thì đổi sang `26.15.0-trixie-slim` (cũng có arm64) |
+| Prometheus, promtool | `prom/prometheus` | `v3.17.0` | Có | S2-01 | `promtool` có sẵn trong image, dùng cho `check config`, `test rules` (S4-04) |
+| Alertmanager, amtool | `prom/alertmanager` | `v0.35.1` | Có | S4-05 | `amtool check-config` dùng cùng image |
+| Grafana | `grafana/grafana` | `13.3.3` | Có | S2-04 | |
+| Loki | `grafana/loki` | `3.7.11` | Có | S3-01 | |
+| Grafana Alloy | `grafana/alloy` | `v1.23.0` | Có | S3-02 | |
+| node_exporter | `prom/node-exporter` | `v1.13.1` | Có | S2-02 | |
+| cAdvisor | `ghcr.io/google/cadvisor` | `v0.61.1` | Có | S2-02 | Bản này chỉ có trên `ghcr.io`. `gcr.io/cadvisor/cadvisor:v0.61.1` không tồn tại (registry trả "not found"), còn `gcr.io/cadvisor/cadvisor:v0.52.1` vẫn có |
+| postgres_exporter | `quay.io/prometheuscommunity/postgres-exporter` | `v0.21.1` | Có | S2-02 | Cũng có trên Docker Hub: `prometheuscommunity/postgres-exporter` |
+| redis_exporter | `oliver006/redis_exporter` | `v1.100.0` | Có | S2-02 | |
+| blackbox_exporter | `prom/blackbox-exporter` | `v0.30.0` | Có | S4-08 | |
+| k6 | `grafana/k6` | `2.4.0` | Có | S1-12 | k6 2.x là major mới; nhánh 1.x vẫn có bản vá (`1.8.3` ra ngày 13/11/2026). Kịch bản viết mới nên dùng 2.x |
+| gitleaks | `ghcr.io/gitleaks/gitleaks` | `v8.30.1` | Có | S0-07 | Chạy qua `deploy/compose/tools.yaml` |
+| actionlint | `rhysd/actionlint` | `1.7.12` | Có | S0-07 | Chạy qua `deploy/compose/tools.yaml` |
+| Terraform (dùng trong CI) | `hashicorp/terraform` | `1.17.3` | Có | S5-03 | |
+
+## 3. Công cụ
+
+| Công cụ | Phiên bản | Nguồn chốt | Ghi chú |
+|---|---|---|---|
+| Node.js | `26.15.0` | `.nvmrc`, `engines` trong `package.json` | CI đọc `.nvmrc` qua `actions/setup-node` |
+| npm | `11.21.3` | Bản đi kèm Node trên máy local | |
+| TypeScript | `6.0.3` | `package.json` | `7.0.2` đã ra, nhưng `typescript-eslint@8.76.0` chỉ hỗ trợ `typescript >=4.8.4 <6.1.0` (peerDependencies) |
+| ESLint | `10.17.0` | `package.json` | Kèm `@eslint/js@10.0.1`, `typescript-eslint@8.76.0`, `eslint-config-prettier@10.2.0`, `globals@17.15.0` |
+| Prettier | `3.10.3` | `package.json` | |
+| `actions/checkout` | `v7.0.1` | SHA `3d3c42e5aac5ba805825da76410c181273ba90b1` | |
+| `actions/setup-node` | `v7.2.0` | SHA `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` | |
+| Runner GitHub Actions | `ubuntu-24.04` | `.github/workflows/ci.yml` | |
+| Docker Engine, Compose | `29.10.2`, `v5.8.1` | Máy local | |
+| GitHub CLI `gh` | `2.106.1` | Máy local | |
+| WSL, Ubuntu | WSL `3.0.5`, Ubuntu `24.04.5 LTS` | Máy local (S0-09) | Cùng bản Ubuntu với EC2 (architecture.md mục 9.2) |
+| Terraform | `1.17.3` | Release mới nhất (02/12/2026) | Cài trong Ubuntu WSL ở Sprint 5 |
+| AWS CLI v2 | `2.44.2` | Tag mới nhất của `aws/aws-cli` | Cần từ 2.32 trở lên cho `aws login` (S5-01) |
+| Session Manager plugin | `1.2.936.0` | Release mới nhất (16/12/2026) | Sprint 5 |
+
+## 4. Cách kiểm tra lại
+
+```powershell
+# Tag và kiến trúc trên Docker Hub (trường images[].architecture)
+Invoke-RestMethod "https://hub.docker.com/v2/repositories/prom/prometheus/tags?page_size=100&ordering=last_updated"
+
+# Image trên ghcr.io, quay.io, gcr.io: liệt kê platform của manifest
+docker buildx imagetools inspect ghcr.io/google/cadvisor:v0.61.1
+
+# Release mới nhất trên GitHub
+Invoke-RestMethod "https://api.github.com/repos/grafana/loki/releases/latest"
+
+# SHA của tag GitHub Actions
+git ls-remote --tags https://github.com/actions/checkout refs/tags/v7.0.1
+
+# Phiên bản và peerDependencies trên npm (PowerShell gọi npm.cmd)
+npm.cmd view typescript-eslint peerDependencies
+```

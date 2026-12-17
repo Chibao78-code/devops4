@@ -1,0 +1,12 @@
+{
+  "name": "@flashmart/dev-tools",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Repository tooling for FlashMart: image pin check and other repo checks.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --test \"test/**/*.test.ts\""
+  }
+}

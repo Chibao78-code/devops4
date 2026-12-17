@@ -1,0 +1,75 @@
+{
+  "$comment": "Board, labels and issue labels for `npm run github:bootstrap`. Issue titles and acceptance criteria are read from docs/plan.md.",
+  "repo": {
+    "name": "flashmart-observability",
+    "description": "FlashMart: a flash-sale shop on AWS with a production-style observability stack (Prometheus, Grafana, Loki, Alertmanager), SLO alerting and game days."
+  },
+  "project": {
+    "title": "FlashMart Observability",
+    "statuses": [
+      { "name": "Backlog", "color": "GRAY", "description": "Chưa xếp vào sprint đang chạy" },
+      { "name": "Ready", "color": "BLUE", "description": "Đủ acceptance criteria, sẵn sàng làm" },
+      { "name": "In progress", "color": "YELLOW", "description": "Đang làm" },
+      { "name": "In review", "color": "PURPLE", "description": "Đã mở PR, chờ CI và review" },
+      { "name": "Done", "color": "GREEN", "description": "Đã merge vào main" }
+    ]
+  },
+  "labels": [
+    {
+      "name": "area:app",
+      "color": "1d76db",
+      "description": "Ứng dụng: web, api, worker, payment-mock"
+    },
+    {
+      "name": "area:obs",
+      "color": "5319e7",
+      "description": "Observability: metrics, log, dashboard, alert, SLO"
+    },
+    { "name": "area:aws", "color": "ff9900", "description": "Hạ tầng AWS và Terraform" },
+    { "name": "area:ci", "color": "0e8a16", "description": "Repo, CI/CD và công cụ phát triển" },
+    { "name": "type:feature", "color": "a2eeef", "description": "Tính năng hoặc khả năng mới" },
+    { "name": "type:bug", "color": "d73a4a", "description": "Lỗi" },
+    {
+      "name": "type:chore",
+      "color": "c5def5",
+      "description": "Cấu hình, dependency, việc vận hành"
+    },
+    { "name": "type:docs", "color": "0075ca", "description": "Tài liệu, ADR, runbook, postmortem" },
+    {
+      "name": "prio:p1",
+      "color": "b60205",
+      "description": "Ưu tiên cao: chặn việc khác hoặc thuộc sprint đang chạy"
+    },
+    { "name": "prio:p2", "color": "fbca04", "description": "Ưu tiên thường" }
+  ],
+  "issues": {
+    "sprints": [0, 1],
+    "initialStatus": { "0": "Ready", "1": "Backlog" },
+    "labels": {
+      "S0-01": ["area:ci", "type:chore", "prio:p1"],
+      "S0-02": ["area:ci", "type:chore", "prio:p1"],
+      "S0-03": ["area:ci", "type:chore", "prio:p1"],
+      "S0-04": ["area:ci", "type:docs", "prio:p2"],
+      "S0-05": ["area:app", "type:docs", "prio:p2"],
+      "S0-06": ["area:app", "type:chore", "prio:p1"],
+      "S0-07": ["area:ci", "type:chore", "prio:p1"],
+      "S0-08": ["area:ci", "type:chore", "prio:p1"],
+      "S0-09": ["area:ci", "type:chore", "prio:p2"],
+      "S0-10": ["area:obs", "type:chore", "prio:p2"],
+      "S1-01": ["area:app", "area:obs", "type:feature", "prio:p1"],
+      "S1-02": ["area:app", "type:feature", "prio:p1"],
+      "S1-03": ["area:app", "type:feature", "prio:p1"],
+      "S1-04": ["area:app", "type:feature", "prio:p1"],
+      "S1-05": ["area:app", "type:feature", "prio:p1"],
+      "S1-06": ["area:app", "type:feature", "prio:p1"],
+      "S1-07": ["area:app", "type:feature", "prio:p1"],
+      "S1-08": ["area:app", "type:feature", "prio:p1"],
+      "S1-09": ["area:app", "type:feature", "prio:p1"],
+      "S1-10": ["area:app", "type:feature", "prio:p1"],
+      "S1-11": ["area:app", "type:chore", "prio:p1"],
+      "S1-12": ["area:obs", "type:feature", "prio:p1"],
+      "S1-13": ["area:ci", "type:chore", "prio:p1"],
+      "S1-14": ["area:app", "area:obs", "type:feature", "prio:p2"]
+    }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "@flashmart/telemetry",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Shared operational code for every FlashMart service: logger, metrics, request_id, health, graceful shutdown, config, chaos.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --test \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@prometheus-io/client": "0.16.1",
+    "pino": "10.4.0",
+    "zod": "4.6.7"
+  }
+}

@@ -470,7 +470,8 @@ flashmart-observability/
 │   ├── payment-mock/         # cổng thanh toán giả lập
 │   └── freshness-exporter/   # exporter tự viết
 ├── packages/
-│   └── telemetry/            # logger, metrics, request_id, health, shutdown, config, chaos
+│   ├── telemetry/            # logger, metrics, request_id, health, shutdown, config, chaos
+│   └── dev-tools/            # công cụ cho repo: kiểm tra pin image, bootstrap GitHub, kiểm tra kênh alert
 ├── deploy/
 │   ├── compose/              # compose.yaml và override cho local, staging, monitoring
 │   ├── caddy/                # Caddyfile
