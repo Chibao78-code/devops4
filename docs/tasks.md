@@ -36,7 +36,7 @@
 | `npm run infra:up` | postgres, redis, mailpit `(healthy)` |
 | `npm run github:bootstrap -- --dry-run` | exit 0, 24 issue dự kiến |
 | `npm run check:alerting` | exit 1: 3 giá trị trong `.env` còn trống (đúng trạng thái hiện tại) |
-| `wsl -d Ubuntu-24.04 -- docker version` | lỗi: chưa có `docker` trong Ubuntu vì chưa bật WSL integration |
+| `wsl -d Ubuntu-24.04 -- docker version` | Chỉ có phần `Client`, kèm thông báo của Docker Desktop: "We recommend to activate the WSL integration in Docker Desktop settings" |
 
 ## 3. Việc bạn cần làm để đóng Sprint 0
 

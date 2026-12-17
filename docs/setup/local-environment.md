@@ -43,6 +43,8 @@ Kiểm tra (acceptance criteria của S0-09), phải in ra cả phần `Client` 
 wsl -d Ubuntu-24.04 -- docker version
 ```
 
+Trước khi bật integration, lệnh trên vẫn thoát với mã 0 nhưng chỉ có phần `Client` (của `docker.exe` trên Windows, gọi qua một script của Docker Desktop) kèm dòng "The command 'docker' could not be found in this WSL 2 distro. We recommend to activate the WSL integration in Docker Desktop settings." Vì vậy phải nhìn thấy phần `Server`, không chỉ xem mã thoát.
+
 Nếu báo `permission denied` khi nối tới `/var/run/docker.sock`, chạy trong Ubuntu: `sudo usermod -aG docker $USER`, rồi `wsl --shutdown` và mở lại Ubuntu.
 
 ## 4. PowerShell chặn `npm`
