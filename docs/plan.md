@@ -460,7 +460,7 @@ Mỗi ADR là một file ngắn trong `docs/adr/NNNN-<ten>.md`, gồm: bối c�
 |---|---|---|
 | 0001 | Docker Compose trên EC2 cho bản 1, chưa dùng Kubernetes | 0 |
 | 0002 | Monorepo với npm workspaces | 0 |
-| 0003 | Metrics bằng prom-client (Prometheus pull); tracing để sau | 0 |
+| 0003 | Metrics bằng Prometheus client cho Node.js (`@prometheus-io/client`, tên mới của prom-client; Prometheus pull); tracing để sau | 0 |
 | 0004 | PostgreSQL cho đơn hàng và tồn kho | 0 |
 | 0005 | Caddy làm cổng vào và origin proxy | 0 |
 | 0006 | Thu log bằng Alloy vào Loki (Promtail đã hết hỗ trợ) | 3 |
