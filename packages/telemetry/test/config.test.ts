@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { z } from 'zod';
-import { baseEnv, ConfigError, loadConfig } from '../src/config.ts';
+import { baseEnv, ConfigError, loadConfig, loadConfigOrExit } from '../src/config.ts';
 
 describe('loadConfig', () => {
   it('applies defaults of the base schema', () => {
@@ -47,5 +47,24 @@ describe('loadConfig', () => {
   it('reports a missing required variable', () => {
     const schema = baseEnv.extend({ REDIS_URL: z.url() });
     assert.throws(() => loadConfig(schema, {}), /REDIS_URL/);
+  });
+});
+
+describe('loadConfigOrExit', () => {
+  it('returns the config when it is valid', () => {
+    const exit = (): never => {
+      throw new Error('must not exit');
+    };
+    assert.equal(loadConfigOrExit(baseEnv, 'api', { APP_ENV: 'staging' }, exit).APP_ENV, 'staging');
+  });
+
+  it('exits with code 1 when the config is invalid', () => {
+    const codes: number[] = [];
+    const exit = (code: number): never => {
+      codes.push(code);
+      throw new Error('exited');
+    };
+    assert.throws(() => loadConfigOrExit(baseEnv, 'api', { APP_ENV: 'prod' }, exit), /exited/);
+    assert.deepEqual(codes, [1]);
   });
 });

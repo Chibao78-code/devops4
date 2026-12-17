@@ -1,6 +1,7 @@
 // Service configuration from environment variables, validated with zod (plan S1-01).
 // A service with a wrong variable stops at startup with the list of problems, instead of running half-configured.
 import { z } from 'zod';
+import { createLogger } from './logger.ts';
 
 /** Variables every service reads. A service adds its own with `baseEnv.extend({ ... })`. */
 export const baseEnv = z.object({
@@ -45,4 +46,27 @@ export function loadConfig<T extends z.ZodType>(
     );
   }
   return result.data;
+}
+
+/**
+ * Entry-point variant of `loadConfig`: on invalid configuration it writes one `config.invalid` log
+ * line (variable names only) and exits with code 1, so a misconfigured container fails at once.
+ */
+export function loadConfigOrExit<T extends z.ZodType>(
+  schema: T,
+  service: string,
+  env: Record<string, string | undefined> = process.env,
+  exit: (code: number) => never = (code) => process.exit(code),
+): z.output<T> {
+  try {
+    return loadConfig(schema, env);
+  } catch (err) {
+    if (!(err instanceof ConfigError)) throw err;
+    createLogger({
+      service,
+      env: env['APP_ENV'] ?? 'local',
+      version: env['VERSION'] ?? '0.0.0-dev',
+    }).fatal({ event: 'config.invalid', problems: err.problems }, 'invalid configuration');
+    return exit(1);
+  }
 }

@@ -1,5 +1,5 @@
 // @flashmart/telemetry: the operational conventions of architecture.md section 7, shared by every service.
-export { baseEnv, ConfigError, loadConfig, type BaseConfig } from './config.ts';
+export { baseEnv, ConfigError, loadConfig, loadConfigOrExit, type BaseConfig } from './config.ts';
 export {
   currentRequestId,
   requestIdFrom,
