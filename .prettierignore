@@ -1,5 +1,8 @@
 # Prettier 3 also skips everything in .gitignore.
 package-lock.json
 
+# SQL migrations and snapshots written by drizzle-kit (npm run db:generate -w @flashmart/api).
+apps/api/drizzle/
+
 # Markdown is written by hand (Vietnamese docs with compact tables); Prettier would re-align every table.
 *.md
