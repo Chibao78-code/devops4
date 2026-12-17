@@ -18,7 +18,10 @@
     "test": "npm run test --workspaces --if-present",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "check:images": "node packages/dev-tools/src/check-image-pins.ts"
+    "check:images": "node packages/dev-tools/src/check-image-pins.ts",
+    "infra:up": "docker compose -f deploy/compose/compose.yaml --env-file .env up -d --wait",
+    "infra:ps": "docker compose -f deploy/compose/compose.yaml --env-file .env ps",
+    "infra:down": "docker compose -f deploy/compose/compose.yaml --env-file .env down"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
