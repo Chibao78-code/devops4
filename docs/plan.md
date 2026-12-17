@@ -153,6 +153,7 @@ Mỗi tuần 5 ngày làm việc. Task có độ lớn khác nhau, nên số tas
 - Trung bình khoảng 8 task mỗi tuần.
 - Nghỉ Tết rơi vào tuần nào thì các tuần sau dời lùi tương ứng.
 - Cuối mỗi tuần đối chiếu tiến độ thật với bảng này. Nếu chậm hơn 2 ngày thì cắt bớt phần mở rộng, không cắt các task bắt buộc.
+- **Trạng thái 17/12/2026:** Sprint 0 đang tạm dừng (xem bảng Sprint 0 ở mục 5). Ngày trong bảng trên sẽ được dời lại khi bạn tiếp tục.
 
 Sprint 0 bắt đầu ngay khi bạn duyệt plan.
 
@@ -162,18 +163,29 @@ Sprint 0 bắt đầu ngay khi bạn duyệt plan.
 
 Mục tiêu: repo và quy trình sẵn sàng để làm việc như ở công ty.
 
-| ID | Việc | Acceptance criteria |
+| ID | Việc | Acceptance criteria | Trạng thái (17/12/2026) |
+|---|---|---|---|
+| S0-01 | Tạo repo GitHub public `flashmart-observability`, bật branch protection cho `main` | Không push thẳng vào `main` được | **Chưa làm xong.** Đã có repo Git ở máy và script tạo repo (chạy thử `--dry-run` được). Lý do: cần bạn đăng nhập `gh` và đồng ý tạo repo public, push, bật branch protection; bạn chưa có thời gian |
+| S0-02 | Tạo GitHub Project, label, issue cho Sprint 0 và Sprint 1 | Board đủ cột, issue có acceptance criteria | **Chưa làm xong.** Đã có sẵn 10 label, 5 cột và 24 issue (chạy thử được). Lý do: cần đăng nhập `gh` và bạn đồng ý tạo trên GitHub |
+| S0-03 | Khung monorepo: npm workspaces, TypeScript, ESLint, Prettier, `.editorconfig`, `.gitattributes`, `.gitignore`, `.env.example` | `npm run lint` và `npm run typecheck` chạy được | **Xong.** Lint và typecheck chạy được (commit `ecfa76a`) |
+| S0-04 | `CONTRIBUTING.md`, PR template, issue template, `CODEOWNERS`, LICENSE | PR đầu tiên dùng template | **Chưa làm xong.** Đã đủ file (commit `f11254d`). Lý do: `CODEOWNERS` chưa có username GitHub; chưa mở được PR đầu tiên vì repo chưa có trên GitHub |
+| S0-05 | Viết ADR 0001 đến 0005 (mục 11) | ADR được merge | **Chưa làm xong.** Đã viết đủ 5 ADR (commit `eca7e78`). Lý do: tiêu chí là "ADR được merge", mà chưa có PR để merge |
+| S0-06 | Compose cho PostgreSQL, Redis, Mailpit: healthcheck, volume, giới hạn RAM, chỉ bind `127.0.0.1` | Mọi container ở trạng thái `healthy` | **Xong.** Cả 3 container `healthy` (commit `ae2b8e1`) |
+| S0-07 | CI khung: lint, typecheck, quét secret bằng gitleaks | PR đầu tiên có check pass | **Chưa làm xong.** Đã có workflow CI, mọi bước chạy pass ở máy (commit `aa3c674`). Lý do: tiêu chí cần check pass trên một PR thật ở GitHub, mà repo chưa có |
+| S0-08 | Chốt phiên bản cụ thể cho mọi image và công cụ; kiểm tra image nào có bản arm64 | Không image nào dùng tag `latest` | **Xong.** Cả 5 image đều chốt phiên bản, không dùng `latest` (commit `8e68f65`) |
+| S0-09 | Cài Ubuntu WSL, bật WSL integration; xử lý execution policy | `docker version` chạy được trong Ubuntu | **Chưa làm xong.** Đã cài Ubuntu 24.04.5 và đặt làm distro mặc định. Lý do: còn ba việc bạn phải tự làm: tạo user Linux; bật WSL integration (Docker Desktop có thể khởi động lại, làm dừng các container Splitly đang chạy); chọn cách xử lý execution policy |
+| S0-10 | Tạo Telegram bot (qua BotFather) và group nhận alert; tạo tài khoản healthchecks.io | Có bot token và chat ID, lưu ngoài Git | **Chưa làm.** Đã có hướng dẫn và lệnh kiểm tra (commit `f6099ea`). Lý do: bot, group và tài khoản healthchecks.io phải tạo bằng tài khoản của bạn, token không được gửi qua chat; bạn chưa có thời gian |
+
+**Tình trạng Sprint 0 (17/12/2026):** xong 3/10, chưa làm xong 6, chưa làm 1. Sprint 0 đang **tạm dừng** vì bạn chưa có thời gian. Mọi thay đổi nằm trên branch `chore/sprint-0-foundation`, chưa push lên GitHub. Kết quả kiểm chứng và các bước còn lại xem ở [tasks.md](tasks.md). Sprint 1 đến Sprint 7 chưa bắt đầu, vì phải xong Sprint 0 trước.
+
+Quyết định còn chờ bạn:
+
+| Việc | Trạng thái | Lý do |
 |---|---|---|
-| S0-01 | Tạo repo GitHub public `flashmart-observability`, bật branch protection cho `main` | Không push thẳng vào `main` được |
-| S0-02 | Tạo GitHub Project, label, issue cho Sprint 0 và Sprint 1 | Board đủ cột, issue có acceptance criteria |
-| S0-03 | Khung monorepo: npm workspaces, TypeScript, ESLint, Prettier, `.editorconfig`, `.gitattributes`, `.gitignore`, `.env.example` | `npm run lint` và `npm run typecheck` chạy được |
-| S0-04 | `CONTRIBUTING.md`, PR template, issue template, `CODEOWNERS`, LICENSE | PR đầu tiên dùng template |
-| S0-05 | Viết ADR 0001 đến 0005 (mục 11) | ADR được merge |
-| S0-06 | Compose cho PostgreSQL, Redis, Mailpit: healthcheck, volume, giới hạn RAM, chỉ bind `127.0.0.1` | Mọi container ở trạng thái `healthy` |
-| S0-07 | CI khung: lint, typecheck, quét secret bằng gitleaks | PR đầu tiên có check pass |
-| S0-08 | Chốt phiên bản cụ thể cho mọi image và công cụ; kiểm tra image nào có bản arm64 | Không image nào dùng tag `latest` |
-| S0-09 | Cài Ubuntu WSL, bật WSL integration; xử lý execution policy | `docker version` chạy được trong Ubuntu |
-| S0-10 | Tạo Telegram bot (qua BotFather) và group nhận alert; tạo tài khoản healthchecks.io | Có bot token và chat ID, lưu ngoài Git |
+| Giữ email Gmail trong commit hay đổi sang email noreply của GitHub | Chưa quyết định | Phải chốt trước khi push, vì repo public sẽ hiện email trong mọi commit |
+| Cho phép Kiro thao tác trên GitHub (tạo repo, push, branch protection, label, board, issue, mở PR) | Chưa cho phép | Đây là thao tác công khai, khó hoàn tác, nên cần bạn đồng ý rõ ràng |
+| Mục 13.1: tracing, dashboard DORA, Grafana Faro | Chưa quyết định | Ảnh hưởng tới số task và lịch ở mục 4.1 |
+| Có đưa `docs/agent-kit/` vào repo không | Chưa quyết định | Hiện đang bị bỏ qua trong `.gitignore` vì là bộ công cụ cá nhân, không thuộc dự án |
 
 Bạn sẽ học: Git flow, Conventional Commits, Docker Compose (service, volume, network, healthcheck), quản lý secret.
 
