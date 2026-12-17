@@ -23,7 +23,8 @@
     "infra:ps": "docker compose -f deploy/compose/compose.yaml --env-file .env ps",
     "infra:down": "docker compose -f deploy/compose/compose.yaml --env-file .env down",
     "secrets:scan": "docker compose -f deploy/compose/tools.yaml run --rm gitleaks",
-    "lint:workflows": "docker compose -f deploy/compose/tools.yaml run --rm actionlint"
+    "lint:workflows": "docker compose -f deploy/compose/tools.yaml run --rm actionlint",
+    "github:bootstrap": "node packages/dev-tools/src/github-bootstrap.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
