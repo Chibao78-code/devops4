@@ -62,14 +62,19 @@ Bảng dưới kiểm tra plan theo những gì doanh nghiệp thường đòi h
 
 ### 2.1 Vai trò
 
+Từ 17/12/2026 dự án chạy theo mô hình một nhóm: Kiro làm tech lead, điều phối các sub-agent đóng vai BA, developer và tester. Quy tắc làm việc của nhóm ở [team.md](team.md).
+
 | Vai trò | Người đảm nhận |
 |---|---|
-| Product owner, developer, DevOps, người trực sự cố (on-call) | Bạn |
-| Tech lead, reviewer, người gây sự cố và ghi timeline trong game day | Kiro |
+| Product owner: chốt phạm vi, ra quyết định, review và merge PR, người trực sự cố (on-call) | Bạn |
+| Tech lead: chia việc, review, tích hợp, báo cáo tiến độ, gây sự cố trong game day | Kiro (phiên chính) |
+| BA: đặc tả nghiệp vụ, API, tiêu chí chấp nhận | Sub-agent BA |
+| Developer: viết code theo đặc tả | Sub-agent Dev |
+| Tester (QA): chiến lược test, test case, kiểm chứng độc lập | Sub-agent QA |
 
-### 2.2 Nguyên tắc học: làm mẫu, làm cùng, tự làm
+### 2.2 Nguyên tắc học khi agent viết code
 
-Với mỗi loại việc mới (dashboard đầu tiên, alert đầu tiên, module Terraform đầu tiên...), tôi làm mẫu và giải thích từng dòng. Việc cùng loại thứ hai, hai bên làm cùng. Từ việc thứ ba, bạn tự làm và tôi review. Code nghiệp vụ của app do bạn viết.
+Agent viết phần lớn code, nên bạn học bằng cách review. Mỗi bàn giao của Dev có mục "Giải thích cho người học": vì sao làm vậy, khái niệm nào cần nắm, câu hỏi phỏng vấn liên quan. Trước khi merge, bạn đọc mục này và hỏi lại chỗ chưa hiểu. Với mỗi loại việc mới, ít nhất một lần bạn tự sửa một phần nhỏ để nắm tay nghề.
 
 ### 2.3 Quy trình Git
 
