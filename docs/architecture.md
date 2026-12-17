@@ -1,0 +1,492 @@
+# FlashMart: Thiết kế kiến trúc
+
+> Tài liệu làm việc nội bộ. Kế hoạch triển khai: [plan.md](plan.md)
+> Cập nhật: 17/12/2026, phiên bản 1.0
+
+## 1. Bối cảnh
+
+FlashMart là shop bán hàng có flash sale, được xây dựng để làm đối tượng cho observability stack. App cố ý có các điểm yếu thường gặp ở hệ thống thương mại điện tử: tranh chấp tồn kho, phụ thuộc cổng thanh toán, cache CDN, hàng đợi. Mỗi điểm yếu có công tắc để bật khi diễn tập.
+
+Nguyên tắc thiết kế:
+- Tính năng tối thiểu; đầu tư vào khả năng vận hành: đo được, log được, bật tắt lỗi được.
+- Mọi cấu hình (hạ tầng, dashboard, alert) nằm trong Git.
+- Không có cổng quản trị nào mở ra Internet.
+
+## 2. Tổng quan
+
+### 2.1 Local
+
+```
+Trình duyệt / k6
+   │
+   ▼
+caddy :8080
+   ├── /api/*   → api :4000
+   ├── /pay/*   → payment-mock :4002
+   └── còn lại  → web :3000 ──(SSR)──→ api
+
+api, worker      → PostgreSQL :5432, Redis :6379
+worker           → Mailpit :1025 (email)
+payment-mock     ──(callback)──→ api
+
+Observability
+   Prometheus :9090  ← scrape app và exporter
+   Alloy             → Loki :3100
+   Grafana :3001
+   Alertmanager :9093 → Telegram
+```
+
+### 2.2 AWS (ap-southeast-1)
+
+```
+Người dùng / k6
+   │ HTTPS
+   ▼
+CloudFront (dxxxx.cloudfront.net)
+   │ HTTP :80 + header X-Origin-Verify (SG chỉ nhận IP của CloudFront)
+   ▼
+[EC2 staging (t4g.medium)]                   [EC2 monitoring (t4g.medium)]
+  caddy → web, api, payment-mock               Prometheus ── scrape ──→ app và exporter trên staging
+  worker, PostgreSQL, Redis, Mailpit           Alertmanager ──→ Telegram
+  node_exporter, cAdvisor                      Grafana, Loki ←── log ── Alloy (staging)
+  postgres_exporter, redis_exporter, Alloy     blackbox_exporter, freshness-exporter ──→ CloudFront
+```
+
+- Hai máy nằm trong VPC `10.40.0.0/16`, một public subnet.
+- Quản trị qua SSM Session Manager, không mở cổng SSH. Grafana và Prometheus xem qua port forwarding về máy bạn.
+- Watchdog: Alertmanager → healthchecks.io → Telegram, để biết khi chính máy monitoring bị chết.
+
+## 3. Thành phần
+
+### 3.1 Ứng dụng
+
+| Thành phần | Công nghệ | Trách nhiệm |
+|---|---|---|
+| `web` | Next.js (App Router), TypeScript | Trang chủ, trang sản phẩm, checkout, trạng thái đơn, admin tối thiểu. SSR gọi api qua mạng nội bộ |
+| `api` | Express 5, TypeScript, zod, Drizzle ORM với driver `pg` | Sản phẩm, đặt hàng, giữ tồn kho, callback thanh toán, admin, rate limit |
+| `worker` | BullMQ | Huỷ đơn hết hạn, gửi email, invalidation CDN, tính metric nghiệp vụ |
+| `payment-mock` | Express | Giả lập cổng thanh toán: phiên, trang thanh toán, callback có chữ ký HMAC, chaos |
+| `freshness-exporter` | Node.js | So nội dung trên CDN với origin, xuất metric độ cũ |
+| `packages/telemetry` | Thư viện dùng chung | Logger, metrics, request_id, health, tắt máy an toàn, cấu hình, chaos |
+
+### 3.2 Dữ liệu và hạ tầng
+
+| Thành phần | Vai trò |
+|---|---|
+| PostgreSQL | Đơn hàng, tồn kho, thanh toán |
+| Redis | Cache sản phẩm, rate limit, hàng đợi BullMQ |
+| Mailpit | Giả lập nhà cung cấp email (SMTP), có giao diện xem email đã gửi |
+| Caddy | Cổng vào: định tuyến theo path, sinh `x-request-id`, kiểm tra header bí mật ở staging, xuất metrics |
+| CloudFront | CDN ở staging |
+
+### 3.3 Observability
+
+| Thành phần | Vai trò |
+|---|---|
+| Prometheus 3.x | Lưu và truy vấn metrics, đánh giá alert rule |
+| Alertmanager | Gom nhóm, chặn alert hệ quả, định tuyến tới Telegram |
+| Grafana 13.x | Dashboard, Explore |
+| Loki 3.x (monolithic) | Lưu log; ở local lưu disk, trên AWS lưu S3 |
+| Grafana Alloy | Thu log container |
+| node_exporter, cAdvisor | Metrics của máy và container |
+| postgres_exporter, redis_exporter | Metrics của PostgreSQL và Redis |
+| blackbox_exporter | Probe HTTP từ bên ngoài |
+| k6 synthetic | Chạy hành trình mua hàng mỗi 5 phút từ monitoring host, đẩy kết quả vào Prometheus |
+| healthchecks.io | Dead man's switch cho Watchdog và job backup |
+
+Phiên bản cụ thể của mọi thành phần chốt ở Sprint 0 (S0-08).
+
+### 3.4 Cổng ở local
+
+Mọi cổng chỉ bind `127.0.0.1`.
+
+| Thành phần | Cổng | Ghi chú |
+|---|---|---|
+| Caddy (cổng vào) | 8080 | Mở app tại `http://localhost:8080` |
+| Caddy metrics | 9180 | Không mở admin API của Caddy |
+| web | 3000 | Metrics ở 9401 |
+| api | 4000 | Metrics ở 9402 |
+| worker | | Metrics và health ở 9403 |
+| payment-mock | 4002 | Metrics ở 9404 |
+| freshness-exporter | 9405 | Chỉ chạy trên monitoring host |
+| PostgreSQL | 5432 | postgres_exporter ở 9187 |
+| Redis | 6379 | redis_exporter ở 9121 |
+| Mailpit | 8025 (giao diện), 1025 (SMTP) | |
+| Prometheus | 9090 | |
+| Alertmanager | 9093 | |
+| Grafana | 3001 | Cổng 3000 trong container |
+| Loki | 3100 | |
+| Alloy | 12345 | Giao diện debug |
+| blackbox_exporter | 9115 | |
+| node_exporter | 9100 | |
+| cAdvisor | 8088 | Cổng 8080 trong container; ở staging dùng 8080 |
+
+## 4. Dữ liệu
+
+```
+products     (id uuid PK, sku text UNIQUE, name text, price_vnd int, image_path text, updated_at timestamptz)
+inventory    (product_id uuid PK → products, initial int, available int, updated_at timestamptz)
+flash_sales  (id uuid PK, product_id uuid → products, sale_price_vnd int, starts_at, ends_at, per_order_limit int)
+orders       (id uuid PK, status order_status, total_vnd int, customer_ref text, request_id text,
+              created_at, expires_at, paid_at, closed_at, close_reason text)
+order_items  (order_id uuid → orders, product_id uuid → products, quantity int, unit_price_vnd int)
+payments     (id uuid PK, order_id uuid → orders, provider_txn_id text UNIQUE, status text,
+              amount_vnd int, received_at timestamptz, raw jsonb)
+admin_users  (id uuid PK, username text UNIQUE, password_hash text)
+```
+
+- `order_status` gồm `pending_payment`, `paid`, `expired`, `payment_failed`. Chỉ có các chuyển trạng thái `pending_payment` → `paid`, `expired` hoặc `payment_failed`.
+- Mọi câu `UPDATE` trạng thái đều kèm điều kiện trạng thái hiện tại, để hai tiến trình không ghi đè nhau.
+- Bản 1 cố ý chưa có `CHECK (available >= 0)` để GD-3 tái hiện được lỗi bán vượt. Ràng buộc này là action item sau GD-3.
+- `customer_ref` là chuỗi giả do k6 sinh, không có email hay số điện thoại thật.
+
+## 5. Luồng nghiệp vụ
+
+### 5.1 Xem sản phẩm
+
+1. Trình duyệt → CloudFront → Caddy → web (SSR).
+2. web gọi `GET /api/public/products/:id` tới api qua mạng nội bộ, kèm `x-request-id`.
+3. api đọc Redis `product:{id}`. Nếu không có thì đọc PostgreSQL rồi ghi lại Redis với TTL 60 giây.
+4. Phản hồi kèm `Cache-Control` theo bảng ở mục 6.
+
+### 5.2 Đặt hàng
+
+1. `POST /api/orders` → kiểm tra rate limit bằng Redis theo `customer_ref`, kèm một giới hạn rộng hơn theo IP thật của người dùng. Vượt giới hạn thì trả 429.
+   - Sau CloudFront và Caddy, địa chỉ kết nối luôn là của proxy. IP thật lấy từ header `CloudFront-Viewer-Address` (staging) hoặc `X-Forwarded-For` do Caddy đặt; api chỉ tin các header này khi request đến từ Caddy.
+   - Không giới hạn chỉ theo IP, vì mọi VU của k6 chạy từ cùng một máy sẽ bị chặn hết.
+2. Mở transaction. Với mỗi sản phẩm:
+   `UPDATE inventory SET available = available - $qty WHERE product_id = $id AND available >= $qty`.
+   Không dòng nào được cập nhật nghĩa là hết hàng: trả 409 và rollback.
+3. Tạo đơn `pending_payment` với `expires_at = now() + 15 phút`, rồi commit.
+4. Tạo delayed job `order-expiry`, chạy đúng lúc `expires_at`.
+5. Gọi payment-mock `POST /sessions`, trả `pay_url` cho trình duyệt. Bản 1 cố ý đặt timeout 10 giây; GD-2 sẽ cho thấy vì sao con số này quá dài.
+
+### 5.3 Thanh toán
+
+1. Người dùng (hoặc k6) thanh toán trên payment-mock.
+2. payment-mock gọi `POST /api/payments/callback`. Header `X-Signature` là HMAC-SHA256 của body.
+3. api kiểm tra chữ ký. Sai chữ ký thì trả 401 và tăng metric `invalid_signature`.
+4. Ghi vào bảng `payments`. Nếu trùng `provider_txn_id` thì trả 200, không xử lý lại, tăng metric `duplicate`.
+5. Cập nhật đơn từ `pending_payment` sang `paid` (có điều kiện trạng thái), tạo job `order-paid`.
+6. worker gửi email xác nhận qua Mailpit.
+
+### 5.4 Hết hạn thanh toán
+
+Đến `expires_at`, worker kiểm tra đơn. Nếu đơn vẫn `pending_payment` thì trong một transaction: chuyển sang `expired` và cộng lại tồn kho.
+
+### 5.5 Đổi giá
+
+1. Admin gọi `PATCH /api/admin/products/:id` → api cập nhật PostgreSQL và xoá Redis `product:{id}`.
+2. api tạo job `cdn-invalidation` cho sản phẩm đó.
+3. worker xoá cache theo đúng thứ tự từ trong ra ngoài:
+   1. Cache phía server của Next.js: gọi endpoint nội bộ của web để revalidate theo tag `product:{id}`, ở chế độ không trả nội dung cũ.
+   2. CloudFront: gọi `CreateInvalidation` cho `/products/{id}`, `/api/public/products/{id}`, `/`, `/api/public/products` (staging). Ở local chỉ ghi log.
+4. Khi giá trên CDN khớp origin, freshness-exporter đưa metric độ cũ về 0.
+
+Nếu chỉ xoá CloudFront mà quên Next.js, CloudFront sẽ lấy lại đúng trang cũ từ web. Đây là kiểu sự cố cache kéo dài nhiều giờ rất hay gặp.
+
+## 6. Chiến lược cache
+
+| Path | `Cache-Control` từ origin | Invalidation |
+|---|---|---|
+| `/` | `public, s-maxage=30, stale-while-revalidate=60` | Không cần, TTL ngắn |
+| `/products/:id` | `public, s-maxage=600, stale-while-revalidate=60` | Khi đổi giá hoặc tồn kho |
+| `/api/public/products` | `public, s-maxage=30` | Không cần |
+| `/api/public/products/:id` | `public, s-maxage=600` | Khi đổi giá hoặc tồn kho |
+| `/_next/static/*` | `public, max-age=31536000, immutable` | Không cần, tên file có hash |
+| `/checkout`, `/orders/*`, `/admin*`, `/pay/*`, `/api/orders*`, `/api/admin/*`, `/api/payments/*` | `private, no-store` | Không cache |
+| Mọi phản hồi 5xx | `no-store` | Công tắc `cache_errors` cố ý vi phạm điều này |
+
+- Redis: `product:{id}` (cache-aside, TTL 60 giây), `ratelimit:orders:{customer_ref}`, `ratelimit:orders-ip:{ip}`, các key của BullMQ.
+- Tồn kho hiển thị trên trang sản phẩm có thể cũ tới 10 phút nếu invalidation lỗi. Khi đặt hàng, tồn kho luôn được kiểm tra lại trong database, nên cache cũ không làm bán sai.
+
+Giá sản phẩm đi qua ba lớp cache:
+
+| Lớp | Thời gian sống | Cách xoá khi đổi giá |
+|---|---|---|
+| Redis (trong api) | 60 giây | api xoá key `product:{id}` |
+| Cache phía server của Next.js (trang sản phẩm dùng ISR, `revalidate = 600`) | 600 giây | worker gọi revalidate theo tag `product:{id}` |
+| CloudFront | Theo `s-maxage` | worker gọi `CreateInvalidation` |
+
+Lưu ý khi làm:
+- Với trang dùng ISR, Next.js tự sinh header `Cache-Control` (`s-maxage` theo `revalidate`, kèm `stale-while-revalidate`). Header thực tế có thể khác bảng trên; kiểm tra bằng `curl -I` và chỉnh cấu hình cache của Next.js cho khớp. Route handler (`/api/...`) thì tự đặt header được.
+- Trang public không được đặt cookie, nếu không CloudFront sẽ cache kém hoặc cache nhầm theo người dùng.
+
+## 7. Telemetry
+
+### 7.1 Quy ước metrics
+
+- Tên theo chuẩn Prometheus: snake_case, đơn vị cơ bản (giây, byte), counter kết thúc bằng `_total`.
+- Metric tự định nghĩa có tiền tố `flashmart_`. Metric HTTP dùng tên chuẩn `http_server_request_duration_seconds`.
+- Label `env`, `service`, `instance` do Prometheus gắn khi scrape; app không tự gắn.
+- Label `route` dùng route mẫu (`/api/orders/:id`), không bao giờ dùng URL thật.
+- Cấm dùng làm label: user id, order id, request id, email, thông báo lỗi, URL đầy đủ.
+- Bucket histogram HTTP (giây): `0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10`.
+- Mỗi service phơi metrics ở một cổng riêng (94xx), không đi qua Caddy hay CloudFront. web khởi động server metrics này trong `instrumentation.ts`.
+
+### 7.2 Metrics chính
+
+| Metric | Loại | Label | Nguồn |
+|---|---|---|---|
+| `http_server_request_duration_seconds` | histogram | method, route, status_code | web, api, payment-mock |
+| `http_server_active_requests` | gauge | | web, api, payment-mock |
+| `flashmart_http_client_request_duration_seconds` | histogram | target, operation, outcome | web, api |
+| `flashmart_db_query_duration_seconds` | histogram | query (tên truy vấn cố định) | api, worker |
+| `flashmart_db_pool_connections` | gauge | state (total, idle, waiting) | api, worker |
+| `flashmart_redis_command_duration_seconds` | histogram | command | api |
+| `flashmart_cache_requests_total` | counter | cache, result (hit, miss) | api |
+| `flashmart_orders_created_total` | counter | | api |
+| `flashmart_orders_paid_total` | counter | | api |
+| `flashmart_orders_closed_total` | counter | reason (expired, payment_failed) | api, worker |
+| `flashmart_revenue_vnd_total` | counter | | api |
+| `flashmart_checkout_rejected_total` | counter | reason (out_of_stock, rate_limited, invalid) | api |
+| `flashmart_payment_callbacks_total` | counter | result (processed, duplicate, invalid_signature) | api |
+| `flashmart_payment_confirmation_seconds` | histogram | | api (từ lúc cổng thanh toán báo thành công tới lúc đơn chuyển sang `paid`; dùng cho SLO "Xác nhận thanh toán") |
+| `flashmart_inventory_available_units` | gauge | sku | worker |
+| `flashmart_inventory_oversold_units` | gauge | sku | worker (số đã bán trừ tồn kho ban đầu, chỉ tính phần dương; dùng cho alert InventoryOversold) |
+| `flashmart_orders_pending_stuck` | gauge | | worker |
+| `flashmart_queue_jobs` | gauge | queue, state | worker |
+| `flashmart_queue_job_duration_seconds` | histogram | queue, status | worker |
+| `flashmart_queue_oldest_waiting_seconds` | gauge | queue | worker |
+| `flashmart_cdn_stale_seconds` | gauge | object | freshness-exporter |
+| `flashmart_cdn_probe_success` | gauge | object | freshness-exporter |
+| `flashmart_build_info` | gauge (luôn bằng 1) | version, commit | mọi service |
+| `flashmart_chaos_fault_enabled` | gauge | fault | mọi service |
+| Metrics mặc định của Node.js (event loop lag, heap, GC) | nhiều loại | | mọi service |
+
+### 7.3 Log
+
+Mỗi dòng log là một JSON object ghi ra stdout:
+
+```json
+{
+  "level": "info",
+  "time": "2027-01-05T09:30:12.345Z",
+  "service": "api",
+  "env": "staging",
+  "version": "0.4.0",
+  "request_id": "6f1c2a9e-3b7d-4c1e-9a55-2d8e4b1f0c77",
+  "msg": "request completed",
+  "http": { "method": "POST", "route": "/api/orders", "status_code": 201, "duration_ms": 143 },
+  "order_id": "b7e0c3d2-1a4f-4e8b-9c21-5d6e7f8a9b0c"
+}
+```
+
+- `level` ghi dạng chữ (`info`, `warn`, `error`), không dùng số mặc định của pino.
+- Mỗi request ghi đúng một dòng khi kết thúc. Sự kiện nghiệp vụ ghi riêng: `order.created`, `order.paid`, `chaos.toggled`...
+- Thao tác admin ghi sự kiện audit (`admin.product.updated`, `admin.flash_sale.created`) gồm người thực hiện, giá trị cũ và mới. Khi giá sai, đây là nơi đầu tiên để biết ai đổi và lúc nào.
+- Lỗi ghi `err.type`, `err.message`, `err.stack`.
+- Không ghi body request. Các trường bị che: `req.headers.authorization`, `req.headers.cookie`, `*.password`, `*.token`, `*.email`, `*.phone`, `*.signature`.
+- Alloy che thêm một lớp theo pattern email và số điện thoại.
+
+### 7.4 request_id
+
+- Caddy sinh `x-request-id` nếu request chưa có.
+- web chuyển tiếp header này khi gọi api; api đưa nó vào dữ liệu job; worker ghi lại khi xử lý job.
+- Trang lỗi hiển thị mã này để người dùng báo lại.
+- Ở staging, log thêm `x-amz-cf-id` do CloudFront gửi kèm, để đối chiếu với CloudFront.
+
+### 7.5 Health check
+
+| Endpoint | Ý nghĩa | Trả lỗi khi |
+|---|---|---|
+| `/healthz` | Process còn sống | Process treo |
+| `/readyz` | Sẵn sàng nhận traffic | PostgreSQL `SELECT 1` hoặc Redis `PING` lỗi hoặc chậm quá 500 ms; hoặc đang tắt máy |
+
+Mọi service phơi health check trên **cổng nội bộ** (94xx, cùng cổng metrics), không phơi trên cổng app. Lý do: Caddy chuyển mọi path không khớp sang web, nên endpoint nào nằm trên cổng app của web cũng có thể bị gọi từ Internet qua CloudFront.
+
+### 7.6 Tắt máy an toàn
+
+Nhận SIGTERM → `/readyz` trả 503 → ngừng nhận kết nối mới → chờ request đang chạy tối đa 20 giây → đóng worker BullMQ (chờ job hiện tại xong), Redis, pool PostgreSQL → thoát với mã 0. Compose đặt `stop_grace_period: 30s`.
+
+### 7.7 Phiên bản
+
+Lúc build, `VERSION` và `GIT_SHA` được truyền vào image. Nhờ `flashmart_build_info`, dashboard vẽ annotation mỗi khi version đổi, nên thời điểm deploy hiện trên mọi biểu đồ.
+
+## 8. Công tắc sự cố (chaos)
+
+Chỉ hoạt động khi `CHAOS_ENABLED=true` và `APP_ENV` khác `production`. Endpoint `/internal/chaos` của mỗi service nằm trên cổng nội bộ 94xx (giống health check) và cần token. Mỗi lần bật hoặc tắt đều ghi log `chaos.toggled` và cập nhật `flashmart_chaos_fault_enabled`.
+
+| Công tắc | Service | Tác động | Dùng ở |
+|---|---|---|---|
+| `payment_latency_ms`, `payment_error_rate` | payment-mock | Tạo phiên và callback chậm hoặc lỗi | GD-2 |
+| `payment_duplicate_rate`, `payment_drop_rate` | payment-mock | Callback bị gửi trùng hoặc không gửi | Mở rộng |
+| Image `...-oversell` (local: `CHAOS_OVERSELL`) | api | Đọc tồn kho, kiểm tra trong code, rồi trừ kho không kèm điều kiện | GD-3 |
+| Biến Terraform `allow_cdn_invalidation=false` | IAM | Job invalidation bị AccessDenied | GD-4 |
+| Kịch bản k6 `flash-sale` | k6 | Traffic tăng gấp 10 | GD-1 |
+| `cache_errors` | web, api | Phản hồi 5xx được gắn header cho phép cache | Mở rộng |
+| `db_conn_leak` | api | Mỗi request mở một kết nối mới và không trả lại | Mở rộng |
+| `memory_leak_mb_per_min` | api | RAM tăng đều tới khi bị OOM | Mở rộng |
+| `redis_quota_after` | api | Redis trả lỗi giống hết quota sau N lệnh | Mở rộng |
+| Dừng container Mailpit | hạ tầng | Gửi email lỗi, hàng đợi dồn | Mở rộng |
+
+## 9. Hạ tầng AWS
+
+### 9.1 Mạng và security group
+
+Region `ap-southeast-1`, VPC `10.40.0.0/16`, một public subnet, internet gateway. Không có NAT Gateway.
+
+| Security group | Gắn vào | Cho phép vào | Từ |
+|---|---|---|---|
+| `staging-edge` | staging | TCP 80 (Caddy) | CloudFront managed prefix list `com.amazonaws.global.cloudfront.origin-facing` |
+| `staging-internal` | staging | TCP 4000 (api, cho freshness-exporter đọc giá gốc), 8080, 9100, 9121, 9180, 9187, 9401–9404, 12345 (Alloy) | SG `monitoring` |
+| `monitoring` | monitoring | TCP 3100 (Loki nhận log) | SG `staging-internal` |
+| Tất cả | | Không mở 22, không mở cổng quản trị nào ra Internet | |
+
+- Prefix list của CloudFront được tính như 55 rule, trong khi quota mặc định là 60 rule mỗi SG. Vì vậy staging phải tách làm hai SG; gộp chung sẽ vượt quota và `terraform apply` báo lỗi.
+- Chiều ra cho phép tất cả, để kéo image, gọi Telegram và AWS API.
+
+### 9.2 EC2
+
+- `t4g.medium` (Graviton, arm64), Ubuntu 24.04 LTS, EBS gp3 30 GB có mã hoá, bắt buộc IMDSv2.
+- cloud-init: cài Docker Engine, lấy secret từ SSM Parameter Store, tải repo theo tag, chạy Compose.
+- Staging có Elastic IP để origin của CloudFront không đổi khi máy tắt rồi bật lại.
+
+### 9.3 IAM
+
+| Role | Quyền |
+|---|---|
+| `flashmart-staging-host` | `AmazonSSMManagedInstanceCore`; đọc `/flashmart/staging/*` trong Parameter Store; `cloudfront:CreateInvalidation` trên đúng distribution (tắt được bằng biến cho GD-4); ghi vào prefix `postgres/` của bucket backup |
+| `flashmart-monitoring-host` | `AmazonSSMManagedInstanceCore`; đọc `/flashmart/monitoring/*`; `ec2:DescribeInstances` cho service discovery của Prometheus; đọc và ghi bucket log của Loki |
+| `flashmart-scheduler` | `ec2:StopInstances` trên hai máy |
+| Người dùng | IAM user quản trị có MFA; CLI dùng `aws login` để lấy credential ngắn hạn; không có access key dài hạn. Root chỉ bật MFA rồi cất đi |
+
+### 9.4 CloudFront
+
+| Path | Cache policy (managed) |
+|---|---|
+| `/_next/static/*` | CachingOptimized |
+| `/api/public/*` | UseOriginCacheControlHeaders |
+| `/api/*`, `/pay/*`, `/checkout*`, `/orders/*`, `/admin*` | CachingDisabled |
+| Mặc định | UseOriginCacheControlHeaders |
+
+- Behavior `/api/public/*` phải đứng trước `/api/*`, vì CloudFront chọn behavior khớp đầu tiên theo thứ tự.
+- Origin: tên DNS của Elastic IP staging, HTTP cổng 80, header `X-Origin-Verify` chứa giá trị bí mật. Caddy trả 403 cho request thiếu header.
+- Đoạn từ CloudFront tới origin dùng HTTP nên chưa được mã hoá. Lab chấp nhận điều này vì không có dữ liệu thật (ghi trong ADR 0009).
+- TTL cache cho lỗi 5xx đặt bằng 0. Mặc định CloudFront cache lỗi 10 giây.
+- Giá trị header bí mật do Terraform sinh nên nằm trong Terraform state; bucket state phải private và mã hoá.
+
+### 9.5 Secret (SSM Parameter Store, SecureString)
+
+| Path | Dùng cho |
+|---|---|
+| `/flashmart/staging/postgres_password` | PostgreSQL |
+| `/flashmart/staging/jwt_secret` | Đăng nhập admin |
+| `/flashmart/staging/payment_hmac_secret` | Chữ ký callback |
+| `/flashmart/staging/admin_password_hash` | Tài khoản admin seed |
+| `/flashmart/staging/chaos_token` | Endpoint chaos |
+| `/flashmart/staging/origin_verify_secret` | Header bí mật của CloudFront (Terraform tạo) |
+| `/flashmart/monitoring/telegram_bot_token`, `/flashmart/monitoring/telegram_chat_id` | Alertmanager |
+| `/flashmart/monitoring/grafana_admin_password` | Grafana |
+| `/flashmart/monitoring/healthchecks_ping_url` | Watchdog |
+
+Ở local, các giá trị tương ứng nằm trong `.env` (không commit). Repo chỉ có `.env.example`.
+
+### 9.6 Prometheus trên monitoring host
+
+- Tìm máy staging bằng `ec2_sd_configs` theo tag `Role=app` và `Env=staging`. Mỗi job dùng relabel để chọn cổng.
+- Job: `prometheus`, `alertmanager`, `grafana`, `loki`, `alloy`, `node`, `cadvisor`, `postgres`, `redis`, `caddy`, `web`, `api`, `worker`, `payment-mock`, `blackbox`, `freshness`.
+- blackbox probe: URL CloudFront của trang chủ, trang sản phẩm, `/api/public/products`; `/healthz` của từng service qua cổng nội bộ 94xx.
+- Giữ dữ liệu 15 ngày.
+- Mỗi scrape job có `sample_limit` và `label_limit`, để một service sinh quá nhiều series chỉ làm hỏng chính nó.
+- Bật nhận remote write để k6 synthetic đẩy kết quả vào.
+
+### 9.7 Lưu trữ và backup
+
+| Dữ liệu | Nơi lưu | Thời gian giữ | Backup |
+|---|---|---|---|
+| Metrics | Disk của monitoring host | 15 ngày | Snapshot EBS hằng ngày, giữ 3 bản |
+| Log | S3 (Loki) | 7 ngày, lifecycle của S3 tự xoá | Không cần, đã nằm trên S3 |
+| Database staging | Disk của staging host | | `pg_dump` hằng ngày lên S3, giữ 7 ngày; job gửi heartbeat tới healthchecks.io |
+| Dashboard, alert, hạ tầng | Git | Vĩnh viễn | Chính là repo |
+
+RPO (dữ liệu được phép mất) và RTO (thời gian khôi phục) ghi trong `docs/runbooks/restore.md`.
+
+## 10. CI/CD và deploy
+
+### 10.1 Workflow GitHub Actions
+
+| Workflow | Chạy khi | Việc | Bắt buộc pass để merge |
+|---|---|---|---|
+| `ci.yml` | Mọi PR và push lên `main` | Lint, typecheck, unit test, test tích hợp với PostgreSQL và Redis, gitleaks | Có |
+| `observability.yml` | Mọi PR | `promtool check config`, `promtool check rules`, `promtool test rules`, `amtool check-config`, kiểm tra cấu hình Loki và Alloy, kiểm tra JSON dashboard, `docker compose config` cho mọi file compose | Có |
+| `terraform.yml` | PR có sửa `deploy/terraform/` | `terraform fmt -check`, `terraform validate` | Không (xem lưu ý) |
+| `images.yml` | Merge vào `main`, tag `v*` | Build image amd64 và arm64 trên runner arm64 của GitHub (miễn phí cho repo public), đẩy lên GHCR với tag `sha-xxxxxxx` và version | Không |
+| `chaos-image.yml` | Chạy tay | Build image lỗi cho game day (`...-oversell`, `...-cardinality`) từ branch `chaos/*` | Không |
+
+Lưu ý: workflow có bộ lọc path mà bị bỏ qua thì GitHub coi check đó là đang chờ, PR sẽ treo. Vì vậy `terraform.yml` không được đặt là check bắt buộc.
+
+### 10.2 Deploy và rollback staging
+
+1. Merge vào `main`, `images.yml` đẩy image với tag `sha-xxxxxxx`.
+2. Chạy `deploy/scripts/deploy-staging.sh <tag>` từ Ubuntu WSL. Script dùng `aws ssm send-command` để máy staging chạy migration, đổi `IMAGE_TAG`, chạy `docker compose pull` và `docker compose up -d`, rồi chờ `/readyz` của mọi service.
+3. Script lưu tag đang chạy và tag trước đó vào Parameter Store (`/flashmart/staging/deployed_tag`, `/flashmart/staging/previous_tag`).
+4. Rollback: `deploy/scripts/rollback-staging.sh` deploy lại `previous_tag`.
+5. Annotation deploy trên Grafana sinh tự động từ `flashmart_build_info`.
+
+Migration chỉ được thêm (thêm bảng, thêm cột có giá trị mặc định), không xoá hay đổi tên trong cùng một lần deploy. Nhờ vậy rollback image không làm hỏng database.
+
+## 11. Kịch bản tải (k6)
+
+| Kịch bản | Mục đích | Hình dạng tải | Ngưỡng pass |
+|---|---|---|---|
+| `smoke` | Kiểm tra nhanh sau mỗi deploy | 1 VU trong 1 phút | Không có lỗi |
+| `baseline` | Traffic nền khi làm việc và khi diễn tập | Khoảng 5 request/giây: 80% xem hàng, 15% đặt hàng, 5% thanh toán | p95 xem hàng dưới 250 ms, lỗi dưới 1% |
+| `flash-sale` | GD-1 | Tăng gấp 10 baseline trong 1 phút lúc mở sale, giữ 5 phút rồi giảm dần; 70% request dồn vào sản phẩm flash sale | Không đặt ngưỡng; dùng để đo |
+| `capacity` | Báo cáo capacity (S6-08) | Tăng tải từng bậc, mỗi bậc 2 phút, tới khi vi phạm SLO | Ghi lại bậc cuối cùng còn đạt SLO |
+| `synthetic-checkout` | Synthetic check (S4-11) | Một lượt mua hàng đầy đủ mỗi 5 phút | Mọi bước thành công |
+
+- Đây là số liệu ban đầu, sẽ chỉnh sau lần chạy thử đầu tiên.
+- Mỗi VU dùng một `customer_ref` riêng để không bị rate limit chung.
+- Kết quả k6 đẩy vào Prometheus để xem trên cùng dashboard với app.
+
+## 12. Bảo mật
+
+- Container chạy bằng user không phải root, có giới hạn RAM và CPU.
+- Mật khẩu admin lưu dạng hash; JWT có hạn ngắn; đăng nhập admin có rate limit.
+- Callback thanh toán kiểm tra chữ ký HMAC và xử lý idempotent.
+- gitleaks chạy trong CI; `.env` nằm trong `.gitignore`.
+- EC2 bắt buộc IMDSv2, ổ đĩa mã hoá, không có access key trên máy.
+- Không có dữ liệu cá nhân thật; log được che ở hai lớp.
+
+## 13. Chế độ chạy local
+
+| Chế độ | Chạy trong Docker | Chạy trực tiếp trên Windows | Dùng khi |
+|---|---|---|---|
+| dev | PostgreSQL, Redis, Mailpit, Caddy, observability | web, api, worker, payment-mock (`npm run dev`) | Viết code, cần reload nhanh |
+| full | Tất cả (`--profile app`) | Không | Kiểm thử giống staging, xem log trong Loki |
+
+- Ở chế độ dev, Prometheus và Caddy gọi app qua `host.docker.internal`. Log của app chỉ hiện ở terminal, không vào Loki.
+- node_exporter và cAdvisor trên Docker Desktop đo VM Linux của Docker Desktop, không đo Windows. Số liệu hạ tầng chính xác xem ở staging.
+
+## 14. Cấu trúc repo
+
+```
+flashmart-observability/
+├── apps/
+│   ├── web/                  # Next.js
+│   ├── api/                  # Express
+│   ├── worker/               # BullMQ
+│   ├── payment-mock/         # cổng thanh toán giả lập
+│   └── freshness-exporter/   # exporter tự viết
+├── packages/
+│   └── telemetry/            # logger, metrics, request_id, health, shutdown, config, chaos
+├── deploy/
+│   ├── compose/              # compose.yaml và override cho local, staging, monitoring
+│   ├── caddy/                # Caddyfile
+│   ├── terraform/            # bootstrap/, modules/, envs/lab/
+│   └── scripts/              # deploy, rollback, chaos, port-forward
+├── observability/
+│   ├── prometheus/           # prometheus.yml, rules/, tests/
+│   ├── alertmanager/         # alertmanager.yml, templates/
+│   ├── grafana/              # provisioning/, dashboards/
+│   ├── loki/
+│   ├── alloy/
+│   └── blackbox/
+├── loadtest/                 # kịch bản k6
+├── docs/
+│   ├── plan.md, architecture.md, slo.md
+│   └── adr/, runbooks/, postmortems/, sprints/, learning/
+├── .github/                  # workflows, PR và issue template
+└── README.md
+```
