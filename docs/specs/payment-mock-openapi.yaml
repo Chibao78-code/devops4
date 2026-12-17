@@ -1,0 +1,540 @@
+openapi: 3.1.0
+info:
+  title: FlashMart payment-mock
+  version: 1.0.0
+  summary: Simulated payment provider for FlashMart. No real money moves.
+  description: |
+    payment-mock plays the role of an external payment provider (plan S1-05).
+    Business rules, retry policy, chaos switches and acceptance criteria are in
+    `docs/specs/payments-and-jobs.md` (rule ids `BR-Pxx`).
+
+    Flow:
+    1. api creates a session with `POST /sessions` on the Compose network and sends `pay_url`
+       to the browser.
+    2. The buyer opens `pay_url` (`/pay/{session_id}`, routed by Caddy) and chooses success or
+       failure. k6 skips the page and calls `POST /pay/{session_id}/complete`.
+    3. After `PAYMENT_CALLBACK_DELAY_MS`, payment-mock sends the signed `paymentCallback`
+       webhook to api (`POST /api/payments/callback`) and retries it until api answers 2xx.
+
+    Routing contract with Caddy: only `/pay/*` is public, and Caddy forwards it without
+    stripping the prefix. `POST /sessions` is reachable only on the internal network.
+
+    The internal port 9404 (`/metrics`, `/healthz`, `/readyz`, `/internal/chaos`) is provided by
+    `packages/telemetry` and is not part of this document.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: 'http://{host}:4002'
+    description: payment-mock app port. api calls `POST /sessions` here.
+    variables:
+      host:
+        default: payment-mock
+        enum: [payment-mock, localhost]
+        description: '`payment-mock` on the Compose network, `localhost` in dev mode (127.0.0.1).'
+  - url: '{origin}'
+    description: Shop origin. Only `/pay/*` reaches payment-mock (Caddy, behind CloudFront on staging).
+    variables:
+      origin:
+        default: http://localhost:8080
+        description: '`http://localhost:8080` locally, `https://<distribution>.cloudfront.net` on staging.'
+tags:
+  - name: sessions
+    description: Server-to-server calls from api. Not routed by Caddy.
+  - name: checkout
+    description: Public pages and the completion endpoint, routed by Caddy under `/pay/*`.
+security: []
+paths:
+  /sessions:
+    post:
+      tags: [sessions]
+      operationId: createSession
+      summary: Create a payment session for an order
+      description: |
+        Called by api right after the order is committed as `pending_payment`.
+
+        Idempotent per `order_id`: when an open, unexpired session already exists for the order
+        with the same `amount_vnd`, the existing session is returned with `200`. Any other
+        existing session for the order returns `409 session_conflict`.
+
+        Chaos: `payment_latency_ms` delays the response; `payment_error_rate` makes the call
+        fail with `503 provider_unavailable` without creating a session.
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSessionRequest'
+            example:
+              order_id: b7e0c3d2-1a4f-4e8b-9c21-5d6e7f8a9b0c
+              amount_vnd: 1990000
+              return_url: /orders/b7e0c3d2-1a4f-4e8b-9c21-5d6e7f8a9b0c
+              expires_at: '2027-01-05T09:45:00.000Z'
+      responses:
+        '201':
+          description: Session created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+              example:
+                session_id: 3f1d2c4b-5a69-4e7f-8a1b-2c3d4e5f6a7b
+                order_id: b7e0c3d2-1a4f-4e8b-9c21-5d6e7f8a9b0c
+                amount_vnd: 1990000
+                status: open
+                pay_url: /pay/3f1d2c4b-5a69-4e7f-8a1b-2c3d4e5f6a7b
+                expires_at: '2027-01-05T09:45:00.000Z'
+                created_at: '2027-01-05T09:30:00.120Z'
+        '200':
+          description: An open session for this order already existed and is returned unchanged.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '409':
+          description: The order already has a session that is completed, expired or has another amount.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: session_conflict
+                message: order already has a session that cannot be reused
+        '503':
+          description: Simulated provider outage (chaos `payment_error_rate`). No session was created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: provider_unavailable
+                message: simulated provider error
+  /pay/{session_id}:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    get:
+      tags: [checkout]
+      operationId: getPaymentPage
+      summary: Show the payment page
+      description: |
+        Plain HTML without JavaScript: order id, amount, expiry time and two buttons that submit
+        the form below with `status=succeeded` or `status=failed`.
+        Every response has `Cache-Control: private, no-store`.
+        Error pages show the `x-request-id` so a buyer can report it.
+      responses:
+        '200':
+          description: Payment page for an open session.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            text/html:
+              schema:
+                type: string
+        '404':
+          $ref: '#/components/responses/HtmlSessionNotFound'
+        '409':
+          $ref: '#/components/responses/HtmlSessionCompleted'
+        '410':
+          $ref: '#/components/responses/HtmlSessionExpired'
+    post:
+      tags: [checkout]
+      operationId: submitPaymentForm
+      summary: Submit the payment page form
+      description: |
+        Completes the session exactly like `POST /pay/{session_id}/complete`, then redirects
+        the browser to the `return_url` given at session creation (Post/Redirect/Get).
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CompleteSessionRequest'
+            example:
+              status: succeeded
+      responses:
+        '303':
+          description: Session completed. The callback is scheduled.
+          headers:
+            Location:
+              description: The session `return_url`, a path on the same origin.
+              schema:
+                type: string
+                format: uri-reference
+                example: /orders/b7e0c3d2-1a4f-4e8b-9c21-5d6e7f8a9b0c
+        '400':
+          description: '`status` is missing or not `succeeded` or `failed`.'
+          content:
+            text/html:
+              schema:
+                type: string
+        '404':
+          $ref: '#/components/responses/HtmlSessionNotFound'
+        '409':
+          $ref: '#/components/responses/HtmlSessionCompleted'
+        '410':
+          $ref: '#/components/responses/HtmlSessionExpired'
+  /pay/{session_id}/complete:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    post:
+      tags: [checkout]
+      operationId: completeSession
+      summary: Complete a session without the HTML page (k6)
+      description: |
+        Used by k6 (`baseline`, `synthetic-checkout`) and by tests. The session can be completed
+        once. The response returns as soon as the outcome is recorded; the callback to api is
+        sent asynchronously after `PAYMENT_CALLBACK_DELAY_MS`, so the order may still be
+        `pending_payment` for a moment.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompleteSessionRequest'
+            example:
+              status: succeeded
+      responses:
+        '200':
+          description: Outcome recorded. The callback is scheduled (or dropped by chaos).
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompletedSession'
+              example:
+                session_id: 3f1d2c4b-5a69-4e7f-8a1b-2c3d4e5f6a7b
+                order_id: b7e0c3d2-1a4f-4e8b-9c21-5d6e7f8a9b0c
+                status: succeeded
+                provider_txn_id: txn_0123456789abcdef0123456789abcdef
+                completed_at: '2027-01-05T09:30:12.345Z'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '404':
+          description: Unknown session id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: session_not_found
+        '409':
+          description: The session was already completed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: session_already_completed
+        '410':
+          description: The session expired before it was completed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: session_expired
+webhooks:
+  paymentCallback:
+    post:
+      tags: [sessions]
+      operationId: sendPaymentCallback
+      summary: Payment result sent by payment-mock to api
+      description: |
+        payment-mock sends this request to `API_CALLBACK_URL`
+        (`http://api:4000/api/payments/callback` on the Compose network) once a session is
+        completed. api implements the receiving endpoint; its OpenAPI references
+        `#/components/schemas/PaymentCallback` from this file.
+
+        Signature (BR-P20 to BR-P25): `X-Signature` is `sha256=` followed by the lowercase hex
+        HMAC-SHA256 of the bytes `X-Timestamp + "." + raw body`, keyed with the UTF-8 bytes of
+        `PAYMENT_HMAC_SECRET`. api verifies the raw body before parsing JSON and rejects a
+        timestamp more than 300 seconds away from its clock.
+
+        Delivery (BR-P10 to BR-P18): the body bytes are serialized once and reused for every
+        attempt; `X-Timestamp` and `X-Signature` are recomputed per attempt. Any response other
+        than 2xx, a network error or a 5-second timeout counts as a failed attempt. At most 8
+        attempts, waiting 2, 4, 8, 16, 32, 64 and 120 seconds between them. Retries and the
+        chaos switch `payment_duplicate_rate` both produce duplicates with the same
+        `provider_txn_id`, which api must acknowledge with `200` without processing them again.
+        payment-mock reads only the status code; the response body is ignored.
+      parameters:
+        - $ref: '#/components/parameters/XTimestamp'
+        - $ref: '#/components/parameters/XSignature'
+        - $ref: '#/components/parameters/XCallbackAttempt'
+        - $ref: '#/components/parameters/XRequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentCallback'
+            example:
+              provider_txn_id: txn_0123456789abcdef0123456789abcdef
+              session_id: 3f1d2c4b-5a69-4e7f-8a1b-2c3d4e5f6a7b
+              order_id: b7e0c3d2-1a4f-4e8b-9c21-5d6e7f8a9b0c
+              status: succeeded
+              amount_vnd: 1990000
+              completed_at: '2027-01-05T09:30:12.345Z'
+      responses:
+        '200':
+          description: |
+            Callback accepted: processed for the first time, or recognised as a duplicate of an
+            already recorded `provider_txn_id`. payment-mock stops retrying.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentCallbackResponse'
+              example:
+                result: processed
+        '400':
+          description: Signature is valid but the body does not match `PaymentCallback`.
+        '401':
+          description: |
+            Missing or malformed `X-Timestamp`/`X-Signature`, timestamp outside the 300-second
+            window, or signature mismatch. The body is the same for every reason.
+        '404':
+          description: Signature is valid but `order_id` is unknown to api.
+        '413':
+          description: Body larger than 16 KiB.
+        '5XX':
+          description: api could not record the callback. payment-mock retries.
+components:
+  parameters:
+    SessionId:
+      name: session_id
+      in: path
+      required: true
+      description: Session id returned by `POST /sessions`.
+      schema:
+        type: string
+        format: uuid
+      example: 3f1d2c4b-5a69-4e7f-8a1b-2c3d4e5f6a7b
+    XRequestId:
+      name: x-request-id
+      in: header
+      required: false
+      description: |
+        Correlation id (architecture.md section 7.4). On `POST /sessions`, api forwards the id of
+        the order request; payment-mock stores it and sends it again on every callback for that
+        session, so the order journey keeps one `request_id`.
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9._:-]{1,128}$'
+      example: 6f1c2a9e-3b7d-4c1e-9a55-2d8e4b1f0c77
+    XTimestamp:
+      name: X-Timestamp
+      in: header
+      required: true
+      description: Unix time in whole seconds when this attempt was signed. Part of the signed bytes.
+      schema:
+        type: string
+        pattern: '^[0-9]{1,12}$'
+      example: '1799141413'
+    XSignature:
+      name: X-Signature
+      in: header
+      required: true
+      description: '`sha256=` + lowercase hex HMAC-SHA256 of `X-Timestamp + "." + raw body`.'
+      schema:
+        type: string
+        pattern: '^sha256=[0-9a-f]{64}$'
+      example: sha256=38410deeb240a2a4814236cb0755aacce5f07c8482099f079e647c36e9dcbf63
+    XCallbackAttempt:
+      name: X-Callback-Attempt
+      in: header
+      required: false
+      description: |
+        Delivery attempt number, starting at 1. Not signed: use it only in logs, never in
+        business decisions.
+      schema:
+        type: string
+        pattern: '^[0-9]{1,3}$'
+      example: '1'
+  headers:
+    NoStore:
+      description: Payment pages and results are never cached (architecture.md section 6).
+      schema:
+        type: string
+        const: private, no-store
+  responses:
+    ValidationFailed:
+      description: The request body is not valid. `problems` lists each failed field.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: validation_failed
+            problems:
+              - 'amount_vnd: must be an integer between 1 and 2147483647'
+    HtmlSessionNotFound:
+      description: Unknown session id.
+      content:
+        text/html:
+          schema:
+            type: string
+    HtmlSessionCompleted:
+      description: The session was already completed. The page links to `return_url`.
+      content:
+        text/html:
+          schema:
+            type: string
+    HtmlSessionExpired:
+      description: The session expired. The page links to `return_url`.
+      content:
+        text/html:
+          schema:
+            type: string
+  schemas:
+    PaymentStatus:
+      type: string
+      description: Outcome of a payment at the provider.
+      enum: [succeeded, failed]
+    CreateSessionRequest:
+      type: object
+      required: [order_id, amount_vnd, return_url, expires_at]
+      properties:
+        order_id:
+          type: string
+          format: uuid
+          description: Order id in api.
+        amount_vnd:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+          description: Amount to pay in VND, equal to `orders.total_vnd`.
+        return_url:
+          type: string
+          maxLength: 512
+          pattern: '^/(?!/)[^\s]*$'
+          description: |
+            Same-origin path the browser is sent to after the form is submitted. Absolute URLs
+            and `//host` are rejected to prevent open redirects.
+        expires_at:
+          type: string
+          format: date-time
+          description: |
+            When the session stops accepting payment. api sends the order `expires_at`. Must be in
+            the future and at most 1 hour from now.
+    Session:
+      type: object
+      required: [session_id, order_id, amount_vnd, status, pay_url, expires_at, created_at]
+      properties:
+        session_id:
+          type: string
+          format: uuid
+        order_id:
+          type: string
+          format: uuid
+        amount_vnd:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        status:
+          type: string
+          enum: [open]
+          description: A newly created or reused session is always `open`.
+        pay_url:
+          type: string
+          format: uri-reference
+          description: Relative URL `/pay/{session_id}` on the same origin as the shop.
+        expires_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+    CompleteSessionRequest:
+      type: object
+      required: [status]
+      properties:
+        status:
+          $ref: '#/components/schemas/PaymentStatus'
+    CompletedSession:
+      type: object
+      required: [session_id, order_id, status, provider_txn_id, completed_at]
+      properties:
+        session_id:
+          type: string
+          format: uuid
+        order_id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/PaymentStatus'
+        provider_txn_id:
+          $ref: '#/components/schemas/ProviderTxnId'
+        completed_at:
+          type: string
+          format: date-time
+    ProviderTxnId:
+      type: string
+      pattern: '^txn_[0-9a-f]{32}$'
+      description: |
+        Transaction id at the provider, one per completed session. api stores it in
+        `payments.provider_txn_id` (UNIQUE) and uses it as the idempotency key. Treat it as an
+        opaque string.
+      example: txn_0123456789abcdef0123456789abcdef
+    PaymentCallback:
+      type: object
+      description: |
+        Body of `POST /api/payments/callback`, sent by payment-mock. Serialized once with
+        `JSON.stringify` when the session is completed; every attempt sends the same bytes.
+        Receivers must ignore unknown fields. Contains no personal data.
+      required: [provider_txn_id, session_id, order_id, status, amount_vnd, completed_at]
+      properties:
+        provider_txn_id:
+          $ref: '#/components/schemas/ProviderTxnId'
+        session_id:
+          type: string
+          format: uuid
+          description: payment-mock session that produced this result.
+        order_id:
+          type: string
+          format: uuid
+          description: Order id given at session creation.
+        status:
+          $ref: '#/components/schemas/PaymentStatus'
+        amount_vnd:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+          description: Amount of the session. api compares it with `orders.total_vnd`.
+        completed_at:
+          type: string
+          format: date-time
+          description: |
+            UTC time, millisecond precision, when payment-mock recorded the outcome. Start of
+            `flashmart_payment_confirmation_seconds`.
+    PaymentCallbackResponse:
+      type: object
+      required: [result]
+      properties:
+        result:
+          type: string
+          enum: [processed, duplicate]
+          description: |
+            `processed`: first time this `provider_txn_id` was recorded. `duplicate`: already
+            recorded, nothing was done.
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: Stable machine-readable code, for example `session_not_found`.
+        message:
+          type: string
+          description: Short English explanation for humans. May change.
+        problems:
+          type: array
+          items:
+            type: string
+          description: One entry per invalid field, only for `validation_failed`.
