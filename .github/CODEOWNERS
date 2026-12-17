@@ -1,0 +1,4 @@
+# Code owners are requested for review on every pull request.
+# REPLACE_WITH_GITHUB_USERNAME is filled in when the GitHub repo is created (docs/tasks.md, S0-01).
+# GitHub usernames cannot contain "_", so the placeholder can never match a real account.
+* @REPLACE_WITH_GITHUB_USERNAME

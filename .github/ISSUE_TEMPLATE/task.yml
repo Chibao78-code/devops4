@@ -1,0 +1,46 @@
+name: Task
+description: Một việc trong plan (docs/plan.md, mục 5), ví dụ S1-04.
+title: 'S?-??: '
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Tiêu đề bắt đầu bằng ID trong plan. Sau khi tạo, gắn label `area:*`, `type:*`, `prio:*` và đưa vào GitHub Project.
+  - type: input
+    id: task-id
+    attributes:
+      label: ID trong plan
+      placeholder: S1-04
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Mô tả
+      description: Việc cần làm, chép từ plan và bổ sung chi tiết nếu cần.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance-criteria
+    attributes:
+      label: Acceptance criteria
+      description: Điều kiện kiểm chứng được để coi là xong.
+      value: |
+        - [ ]
+    validations:
+      required: true
+  - type: checkboxes
+    id: definition-of-done
+    attributes:
+      label: Definition of Done (plan.md mục 2.5)
+      options:
+        - label: Code có test, CI pass
+        - label: Code mới có metrics và log theo architecture.md mục 7
+        - label: Dashboard và alert được cập nhật nếu cần; alert mới có runbook
+        - label: Tài liệu được cập nhật; quyết định kiến trúc mới có ADR
+        - label: Không có secret trong code hay lịch sử Git
+  - type: textarea
+    id: notes
+    attributes:
+      label: Ghi chú
+      description: Phụ thuộc, rủi ro, link tài liệu.
