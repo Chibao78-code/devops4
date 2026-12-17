@@ -1,0 +1,20 @@
+# Line endings: LF in the repository and in the working tree, on every OS.
+# Scripts with CRLF break inside Linux containers and on the EC2 hosts (plan.md, section 10).
+* text=auto eol=lf
+
+# Windows-only scripts keep CRLF.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Binary files.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.pdf binary
+*.zip binary
+*.gz binary
+*.woff binary
+*.woff2 binary
