@@ -169,6 +169,84 @@ describe('POST /api/payments/callback processing (S1-05)', () => {
   });
 });
 
+describe('idempotent callbacks (S1-06)', () => {
+  const metric = async (name: string, labels: Record<string, string> = {}) =>
+    (await seriesValue(api.metrics, name, labels)) ?? 0;
+  const duplicates = () => metric('flashmart_payment_callbacks_total', { result: 'duplicate' });
+  const txnOf = (body: string) => (JSON.parse(body) as { provider_txn_id: string }).provider_txn_id;
+
+  async function paymentRows(providerTxnId: string): Promise<number> {
+    const { rows } = await api.pool.query<{ n: number }>(
+      'SELECT count(*)::int AS n FROM payments WHERE provider_txn_id = $1',
+      [providerTxnId],
+    );
+    return rows[0]?.n ?? -1;
+  }
+
+  async function result(res: Response): Promise<string> {
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('cache-control'), 'private, no-store');
+    return ((await res.json()) as { result: string }).result;
+  }
+
+  it('processes the same callback once; the second delivery answers 200 duplicate', async () => {
+    const order = await placeOrder();
+    const body = callbackFor(order, 'succeeded');
+    const paidBefore = await metric('flashmart_orders_paid_total');
+    const revenueBefore = await metric('flashmart_revenue_vnd_total');
+    const duplicatesBefore = await duplicates();
+
+    assert.equal(await result(await sendCallback(body, sign(body))), 'processed');
+    const paidAt = (await orderView(order.order_id)).paid_at;
+    assert.equal(await result(await sendCallback(body, sign(body))), 'duplicate');
+
+    const view = await orderView(order.order_id);
+    assert.equal(view.status, 'paid');
+    assert.equal(view.paid_at, paidAt, 'the second delivery changed nothing');
+    assert.equal(await paymentRows(txnOf(body)), 1);
+    assert.equal(await metric('flashmart_orders_paid_total'), paidBefore + 1);
+    assert.equal(await metric('flashmart_revenue_vnd_total'), revenueBefore + order.total_vnd);
+    assert.equal(await duplicates(), duplicatesBefore + 1, 'duplicate metric increased');
+  });
+
+  it('returns the stock of a failed payment once, even when delivered twice', async () => {
+    const before = await available();
+    const order = await placeOrder(2);
+    const body = callbackFor(order, 'failed');
+    assert.equal(await result(await sendCallback(body, sign(body))), 'processed');
+    assert.equal(await result(await sendCallback(body, sign(body))), 'duplicate');
+    assert.equal(await available(), before, 'stock returned once, not twice');
+  });
+
+  it('keeps the first result when a later callback reuses the provider_txn_id', async () => {
+    const order = await placeOrder();
+    const reserved = await available();
+    const success = callbackFor(order, 'succeeded');
+    const failure = success.replace('"succeeded"', '"failed"');
+    assert.equal(await result(await sendCallback(success, sign(success))), 'processed');
+    assert.equal(await result(await sendCallback(failure, sign(failure))), 'duplicate');
+    assert.equal((await orderView(order.order_id)).status, 'paid');
+    assert.equal(await available(), reserved, 'the paid stock was not released');
+  });
+
+  it('processes exactly once when 20 deliveries arrive at the same time', async () => {
+    const order = await placeOrder();
+    const body = callbackFor(order, 'succeeded');
+    const paidBefore = await metric('flashmart_orders_paid_total');
+    const duplicatesBefore = await duplicates();
+
+    const results = await Promise.all(
+      Array.from({ length: 20 }, async () => result(await sendCallback(body, sign(body)))),
+    );
+    assert.equal(results.filter((r) => r === 'processed').length, 1, results.join(','));
+    assert.equal(results.filter((r) => r === 'duplicate').length, 19);
+    assert.equal(await paymentRows(txnOf(body)), 1);
+    assert.equal((await orderView(order.order_id)).status, 'paid');
+    assert.equal(await metric('flashmart_orders_paid_total'), paidBefore + 1);
+    assert.equal(await duplicates(), duplicatesBefore + 19);
+  });
+});
+
 describe('checkout through the real payment-mock (S1-05 end to end)', () => {
   let mock: PaymentMock;
   let mockServer: Server;
@@ -189,8 +267,8 @@ describe('checkout through the real payment-mock (S1-05 end to end)', () => {
         level: 'silent',
       }),
       appEnv: 'local',
-      chaosEnabled: false,
-      chaosToken: undefined,
+      chaosEnabled: true,
+      chaosToken: 'e2e-test-chaos-token-0123',
       secret: TEST_HMAC_SECRET,
       callbackUrl: `${shop.url}/api/payments/callback`,
       callbackTimeoutMs: 2_000,
@@ -240,5 +318,47 @@ describe('checkout through the real payment-mock (S1-05 end to end)', () => {
       await seriesValue(shop.metrics, 'flashmart_payment_callbacks_total', { result: 'processed' }),
       1,
     );
+  });
+
+  it('chaos payment_duplicate_rate = 1: the order is paid once and one duplicate is counted (S1-06)', async () => {
+    const count = async (result: string) =>
+      (await seriesValue(shop.metrics, 'flashmart_payment_callbacks_total', { result })) ?? 0;
+    const processedBefore = await count('processed');
+    const duplicatesBefore = await count('duplicate');
+    assert.equal(mock.chaos.update({ payment_duplicate_rate: 1 }).ok, true);
+    try {
+      const res = await fetch(`${shop.url}/api/orders`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          customer_ref: 'e2e-dup',
+          items: [{ product_id: product.id, quantity: 1 }],
+        }),
+      });
+      assert.equal(res.status, 201);
+      const placed = (await res.json()) as PlacedOrder;
+      const mockUrl = `http://127.0.0.1:${(mockServer.address() as AddressInfo).port}`;
+      const paid = await fetch(`${mockUrl}${placed.pay_url}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: 'outcome=success',
+        redirect: 'manual',
+      });
+      assert.equal(paid.status, 303);
+      await mock.callbacks.idle();
+
+      const view = (await (
+        await fetch(`${shop.url}/api/orders/${placed.order_id}`)
+      ).json()) as OrderView;
+      assert.equal(view.status, 'paid');
+      assert.equal(await count('processed'), processedBefore + 1);
+      assert.equal(await count('duplicate'), duplicatesBefore + 1);
+      const { rows } = await shop.pool.query('SELECT 1 FROM payments WHERE order_id = $1', [
+        placed.order_id,
+      ]);
+      assert.equal(rows.length, 1);
+    } finally {
+      mock.chaos.reset();
+    }
   });
 });

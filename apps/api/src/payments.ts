@@ -2,6 +2,10 @@
 // The api trusts a callback only when X-Signature is the HMAC-SHA256 of the exact raw body with the
 // shared PAYMENT_HMAC_SECRET. Order status changes are conditional on the current status, so a late
 // callback can never overwrite an order the worker has already expired.
+// Callbacks are idempotent (S1-06): gateways retry and may deliver the same result twice. The
+// payment row is inserted with ON CONFLICT (provider_txn_id) DO NOTHING; when nothing is inserted,
+// another delivery of the same transaction already committed, so the callback answers 200 with
+// result "duplicate" and changes nothing. The UNIQUE constraint makes this hold under concurrency.
 import type { Logger } from '@flashmart/telemetry';
 import { and, eq, sql } from 'drizzle-orm';
 import { createHmac, timingSafeEqual } from 'node:crypto';
@@ -46,6 +50,7 @@ export interface PaymentsDeps {
 type Outcome =
   | { kind: 'paid'; totalVnd: number }
   | { kind: 'failed' }
+  | { kind: 'duplicate' }
   | { kind: 'ignored'; reason: 'order_not_pending' | 'amount_mismatch'; orderStatus: string };
 
 export class Payments {
@@ -95,15 +100,22 @@ export class Payments {
       if (order === undefined) {
         throw new HttpError(404, 'order_not_found');
       }
-      await metrics.timeQuery('insert_payment', () =>
-        tx.insert(payments).values({
-          orderId: payload.order_id,
-          providerTxnId: payload.provider_txn_id,
-          status: payload.status,
-          amountVnd: payload.amount_vnd,
-          raw: payload,
-        }),
+      const inserted = await metrics.timeQuery('insert_payment', () =>
+        tx
+          .insert(payments)
+          .values({
+            orderId: payload.order_id,
+            providerTxnId: payload.provider_txn_id,
+            status: payload.status,
+            amountVnd: payload.amount_vnd,
+            raw: payload,
+          })
+          .onConflictDoNothing({ target: payments.providerTxnId })
+          .returning({ id: payments.id }),
       );
+      if (inserted.length === 0) {
+        return { kind: 'duplicate' };
+      }
       if (order.status !== 'pending_payment') {
         return { kind: 'ignored', reason: 'order_not_pending', orderStatus: order.status };
       }
@@ -147,6 +159,14 @@ export class Payments {
     });
 
     // Metrics and events only after the transaction committed.
+    if (outcome.kind === 'duplicate') {
+      metrics.paymentCallbacks.inc({ result: 'duplicate' });
+      logger.info(
+        { event: 'payment.callback.duplicate', ...fields },
+        'duplicate payment callback ignored',
+      );
+      return 'duplicate';
+    }
     metrics.paymentCallbacks.inc({ result: 'processed' });
     if (outcome.kind === 'paid') {
       metrics.ordersPaid.inc();
