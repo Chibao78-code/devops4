@@ -113,20 +113,29 @@ describe('GET /api/public/products/:id (S1-03)', () => {
 describe('Cache-Control per route (architecture.md section 6)', () => {
   it('sets the policy of each route, no-store on errors, and no cookies', async () => {
     const flash = bySku(FLASH_SALE_SKU);
-    const cases: [path: string, status: number, cacheControl: string][] = [
-      ['/api/public/products', 200, 'public, s-maxage=30'],
-      [`/api/public/products/${flash.id}`, 200, 'public, s-maxage=600'],
-      [`/api/public/products/${randomUUID()}`, 404, 'no-store'],
-      ['/api/public/products/not-a-uuid', 404, 'no-store'],
-      ['/api/no-such-route', 404, 'no-store'],
+    const json = { 'content-type': 'application/json' };
+    const cases: [request: string, status: number, cacheControl: string, init?: RequestInit][] = [
+      ['GET /api/public/products', 200, 'public, s-maxage=30'],
+      [`GET /api/public/products/${flash.id}`, 200, 'public, s-maxage=600'],
+      [`GET /api/public/products/${randomUUID()}`, 404, 'no-store'],
+      ['GET /api/public/products/not-a-uuid', 404, 'no-store'],
+      ['POST /api/orders', 400, 'private, no-store', { headers: json, body: '{}' }],
+      [`GET /api/orders/${randomUUID()}`, 404, 'private, no-store'],
+      ['POST /api/payments/callback', 401, 'private, no-store', { headers: json, body: '{}' }],
+      ['GET /api/no-such-route', 404, 'no-store'],
     ];
-    for (const [path, status, cacheControl] of cases) {
-      const res = await fetch(`${api.url}${path}`, { headers: { 'x-request-id': 'headers-test' } });
-      assert.equal(res.status, status, path);
-      assert.equal(res.headers.get('cache-control'), cacheControl, path);
-      assert.equal(res.headers.get('set-cookie'), null, path);
-      assert.equal(res.headers.get('x-request-id'), 'headers-test', path);
-      assert.equal(res.headers.get('x-powered-by'), null, path);
+    for (const [request, status, cacheControl, init] of cases) {
+      const [method = 'GET', path = '/'] = request.split(' ');
+      const res = await fetch(`${api.url}${path}`, {
+        ...init,
+        method,
+        headers: { ...(init?.headers as Record<string, string>), 'x-request-id': 'headers-test' },
+      });
+      assert.equal(res.status, status, request);
+      assert.equal(res.headers.get('cache-control'), cacheControl, request);
+      assert.equal(res.headers.get('set-cookie'), null, request);
+      assert.equal(res.headers.get('x-request-id'), 'headers-test', request);
+      assert.equal(res.headers.get('x-powered-by'), null, request);
     }
   });
 });

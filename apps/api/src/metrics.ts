@@ -42,6 +42,34 @@ export function createApiMetrics(registry: Registry, pool: Pool) {
     labelNames: ['reason'],
     registers,
   });
+  const paymentCallbacks = new Counter({
+    name: 'flashmart_payment_callbacks_total',
+    help: 'Payment callbacks by result: processed, duplicate, invalid_signature.',
+    labelNames: ['result'],
+    registers,
+  });
+  const ordersPaid = new Counter({
+    name: 'flashmart_orders_paid_total',
+    help: 'Orders moved from pending_payment to paid.',
+    registers,
+  });
+  const ordersClosed = new Counter({
+    name: 'flashmart_orders_closed_total',
+    help: 'Orders closed without payment, by reason: expired, payment_failed.',
+    labelNames: ['reason'],
+    registers,
+  });
+  const revenueVnd = new Counter({
+    name: 'flashmart_revenue_vnd_total',
+    help: 'Total of paid orders in VND.',
+    registers,
+  });
+  const paymentConfirmation = new Histogram({
+    name: 'flashmart_payment_confirmation_seconds',
+    help: 'Time from the gateway reporting success to the order becoming paid (SLO: 2 minutes).',
+    buckets: [0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600],
+    registers,
+  });
   new Gauge({
     name: 'flashmart_db_pool_connections',
     help: 'PostgreSQL pool: total and idle connections, and queries waiting for a free connection.',
@@ -58,6 +86,11 @@ export function createApiMetrics(registry: Registry, pool: Pool) {
     cacheRequests,
     ordersCreated,
     checkoutRejected,
+    paymentCallbacks,
+    ordersPaid,
+    ordersClosed,
+    revenueVnd,
+    paymentConfirmation,
     /** Runs `fn` and records its duration as `query`. */
     timeQuery<T>(query: string, fn: () => PromiseLike<T>): Promise<T> {
       return timed(dbQueryDuration.startTimer({ query }), fn);

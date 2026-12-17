@@ -1,0 +1,25 @@
+{
+  "name": "@flashmart/payment-mock",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Simulated payment gateway for FlashMart: sessions, payment page, HMAC-signed callbacks, chaos switches.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/app.ts"
+  },
+  "scripts": {
+    "dev": "node --env-file-if-exists=../../.env --watch src/main.ts",
+    "start": "node src/main.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --test \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@flashmart/telemetry": "0.0.0",
+    "express": "5.3.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "5.0.6"
+  }
+}

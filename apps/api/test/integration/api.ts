@@ -17,10 +17,12 @@ import { seed } from '../../src/db/seed.ts';
 import { createApiMetrics } from '../../src/metrics.ts';
 import { Orders } from '../../src/orders.ts';
 import { PaymentClient } from '../../src/payment-client.ts';
+import { Payments } from '../../src/payments.ts';
 import { closeRedis, createRedis, redisReady } from '../../src/redis.ts';
 import {
   createDatabaseIfMissing,
   TEST_DATABASE,
+  TEST_HMAC_SECRET,
   TEST_REDIS_URL,
   testDatabaseConfig,
   truncateAll,
@@ -86,6 +88,12 @@ export async function startApi(options: StartOptions = {}): Promise<TestApi> {
         timeoutMs: options.paymentTimeoutMs ?? 2_000,
         metrics,
       }),
+    }),
+    payments: new Payments({
+      db,
+      metrics: apiMetrics,
+      logger: silentLogger,
+      secret: TEST_HMAC_SECRET,
     }),
   });
   const server = createServer(app);

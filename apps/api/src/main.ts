@@ -19,6 +19,7 @@ import { createDatabase, createPool } from './db/client.ts';
 import { createApiMetrics } from './metrics.ts';
 import { Orders } from './orders.ts';
 import { PaymentClient } from './payment-client.ts';
+import { Payments } from './payments.ts';
 import { closeRedis, createRedis } from './redis.ts';
 
 const config = loadConfigOrExit(apiEnv, 'api');
@@ -54,6 +55,12 @@ const app = createApp({
       timeoutMs: config.PAYMENT_TIMEOUT_MS,
       metrics,
     }),
+  }),
+  payments: new Payments({
+    db,
+    metrics: apiMetrics,
+    logger,
+    secret: config.PAYMENT_HMAC_SECRET,
   }),
 });
 const server = createServer(app);

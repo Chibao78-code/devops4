@@ -15,6 +15,8 @@ export const apiEnv = baseEnv.extend({
   PAYMENT_BASE_URL: z.url().default('http://127.0.0.1:4002'),
   /** 10 s on purpose in version 1; game day GD-2 shows why it is too long. */
   PAYMENT_TIMEOUT_MS: z.coerce.number().int().min(1).default(10_000),
+  /** Shared with payment-mock; verifies X-Signature of payment callbacks. */
+  PAYMENT_HMAC_SECRET: z.string().min(32),
 });
 
 export type ApiConfig = z.output<typeof apiEnv>;

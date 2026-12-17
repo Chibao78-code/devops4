@@ -8,7 +8,9 @@ import express, { type Express } from 'express';
 import type { Catalog } from './catalog.ts';
 import { errorHandler, notFound } from './http.ts';
 import type { Orders } from './orders.ts';
+import type { Payments } from './payments.ts';
 import { orderRoutes } from './routes/orders.ts';
+import { paymentRoutes } from './routes/payments.ts';
 import { productRoutes } from './routes/products.ts';
 
 export interface AppDeps {
@@ -16,6 +18,7 @@ export interface AppDeps {
   metrics: Metrics;
   catalog: Catalog;
   orders: Orders;
+  payments: Payments;
 }
 
 export function createApp(deps: AppDeps): Express {
@@ -27,6 +30,7 @@ export function createApp(deps: AppDeps): Express {
 
   app.use(productRoutes(deps.catalog));
   app.use(orderRoutes(deps.orders));
+  app.use(paymentRoutes(deps.payments));
 
   app.use(notFound);
   app.use(errorHandler(deps.logger));
