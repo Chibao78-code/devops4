@@ -11,6 +11,10 @@ export const apiEnv = baseEnv.extend({
   /** /metrics, /healthz, /readyz (architecture.md section 3.4). */
   INTERNAL_PORT: port.default(9402),
   REDIS_URL: z.url().default('redis://127.0.0.1:6379'),
+  /** payment-mock app port, called directly (not through Caddy). */
+  PAYMENT_BASE_URL: z.url().default('http://127.0.0.1:4002'),
+  /** 10 s on purpose in version 1; game day GD-2 shows why it is too long. */
+  PAYMENT_TIMEOUT_MS: z.coerce.number().int().min(1).default(10_000),
 });
 
 export type ApiConfig = z.output<typeof apiEnv>;

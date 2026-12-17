@@ -15,6 +15,8 @@ import { createDatabase, createPool } from '../../src/db/client.ts';
 import { runMigrations } from '../../src/db/migrate.ts';
 import { seed } from '../../src/db/seed.ts';
 import { createApiMetrics } from '../../src/metrics.ts';
+import { Orders } from '../../src/orders.ts';
+import { PaymentClient } from '../../src/payment-client.ts';
 import { closeRedis, createRedis, redisReady } from '../../src/redis.ts';
 import {
   createDatabaseIfMissing,
@@ -57,6 +59,9 @@ export interface StartOptions {
   redisUrl?: string;
   /** A pool owned by the caller, e.g. an ended one to simulate PostgreSQL failing. */
   pool?: Pool;
+  /** Where POST /sessions goes. Defaults to a closed port: tests that order pass a gateway. */
+  paymentBaseUrl?: string;
+  paymentTimeoutMs?: number;
 }
 
 export async function startApi(options: StartOptions = {}): Promise<TestApi> {
@@ -67,14 +72,20 @@ export async function startApi(options: StartOptions = {}): Promise<TestApi> {
     await redisReady(redis);
   }
   const apiMetrics = createApiMetrics(metrics.registry, pool);
+  const db = createDatabase(pool);
   const app = createApp({
     logger: silentLogger,
     metrics,
-    catalog: new Catalog({
-      db: createDatabase(pool),
-      redis,
+    catalog: new Catalog({ db, redis, metrics: apiMetrics, logger: silentLogger }),
+    orders: new Orders({
+      db,
       metrics: apiMetrics,
       logger: silentLogger,
+      payments: new PaymentClient({
+        baseUrl: options.paymentBaseUrl ?? 'http://127.0.0.1:1',
+        timeoutMs: options.paymentTimeoutMs ?? 2_000,
+        metrics,
+      }),
     }),
   });
   const server = createServer(app);

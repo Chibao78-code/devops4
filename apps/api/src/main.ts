@@ -17,6 +17,8 @@ import { Catalog } from './catalog.ts';
 import { apiEnv } from './config.ts';
 import { createDatabase, createPool } from './db/client.ts';
 import { createApiMetrics } from './metrics.ts';
+import { Orders } from './orders.ts';
+import { PaymentClient } from './payment-client.ts';
 import { closeRedis, createRedis } from './redis.ts';
 
 const config = loadConfigOrExit(apiEnv, 'api');
@@ -43,6 +45,16 @@ const app = createApp({
   logger,
   metrics,
   catalog: new Catalog({ db, redis, metrics: apiMetrics, logger }),
+  orders: new Orders({
+    db,
+    metrics: apiMetrics,
+    logger,
+    payments: new PaymentClient({
+      baseUrl: config.PAYMENT_BASE_URL,
+      timeoutMs: config.PAYMENT_TIMEOUT_MS,
+      metrics,
+    }),
+  }),
 });
 const server = createServer(app);
 const internal = createInternalServer({ metrics, health, logger });

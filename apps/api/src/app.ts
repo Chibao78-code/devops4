@@ -7,12 +7,15 @@ import { httpTelemetry, requestContext, type Logger, type Metrics } from '@flash
 import express, { type Express } from 'express';
 import type { Catalog } from './catalog.ts';
 import { errorHandler, notFound } from './http.ts';
+import type { Orders } from './orders.ts';
+import { orderRoutes } from './routes/orders.ts';
 import { productRoutes } from './routes/products.ts';
 
 export interface AppDeps {
   logger: Logger;
   metrics: Metrics;
   catalog: Catalog;
+  orders: Orders;
 }
 
 export function createApp(deps: AppDeps): Express {
@@ -23,6 +26,7 @@ export function createApp(deps: AppDeps): Express {
   app.use(httpTelemetry({ metrics: deps.metrics, logger: deps.logger }));
 
   app.use(productRoutes(deps.catalog));
+  app.use(orderRoutes(deps.orders));
 
   app.use(notFound);
   app.use(errorHandler(deps.logger));

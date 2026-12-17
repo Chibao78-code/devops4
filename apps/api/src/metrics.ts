@@ -31,6 +31,17 @@ export function createApiMetrics(registry: Registry, pool: Pool) {
     labelNames: ['cache', 'result'],
     registers,
   });
+  const ordersCreated = new Counter({
+    name: 'flashmart_orders_created_total',
+    help: 'Orders created (stock reserved, status pending_payment).',
+    registers,
+  });
+  const checkoutRejected = new Counter({
+    name: 'flashmart_checkout_rejected_total',
+    help: 'Checkouts refused with a 4xx, by reason: out_of_stock, rate_limited, invalid.',
+    labelNames: ['reason'],
+    registers,
+  });
   new Gauge({
     name: 'flashmart_db_pool_connections',
     help: 'PostgreSQL pool: total and idle connections, and queries waiting for a free connection.',
@@ -45,6 +56,8 @@ export function createApiMetrics(registry: Registry, pool: Pool) {
 
   return {
     cacheRequests,
+    ordersCreated,
+    checkoutRejected,
     /** Runs `fn` and records its duration as `query`. */
     timeQuery<T>(query: string, fn: () => PromiseLike<T>): Promise<T> {
       return timed(dbQueryDuration.startTimer({ query }), fn);
