@@ -1,6 +1,10 @@
 # Prettier 3 also skips everything in .gitignore.
 package-lock.json
 
+# Git worktrees of the team's agents (docs/team.md section 2). They hold other branches and are
+# excluded in .git/info/exclude, which Prettier does not read.
+.worktrees/
+
 # SQL migrations and snapshots written by drizzle-kit (npm run db:generate -w @flashmart/api).
 apps/api/drizzle/
 
