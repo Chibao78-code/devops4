@@ -21,7 +21,9 @@
     "check:images": "node packages/dev-tools/src/check-image-pins.ts",
     "infra:up": "docker compose -f deploy/compose/compose.yaml --env-file .env up -d --wait",
     "infra:ps": "docker compose -f deploy/compose/compose.yaml --env-file .env ps",
-    "infra:down": "docker compose -f deploy/compose/compose.yaml --env-file .env down"
+    "infra:down": "docker compose -f deploy/compose/compose.yaml --env-file .env down",
+    "secrets:scan": "docker compose -f deploy/compose/tools.yaml run --rm gitleaks",
+    "lint:workflows": "docker compose -f deploy/compose/tools.yaml run --rm actionlint"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

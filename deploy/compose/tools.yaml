@@ -1,0 +1,20 @@
+# One-off tool containers with pinned versions, used the same way locally and in CI.
+#   npm run secrets:scan     gitleaks over the full git history
+#   npm run lint:workflows   actionlint over .github/workflows
+# The repository is mounted read-only at /repo.
+name: flashmart-tools
+
+services:
+  gitleaks:
+    image: ghcr.io/gitleaks/gitleaks:v8.30.1
+    working_dir: /repo
+    volumes:
+      - ../..:/repo:ro
+    command: ['git', '--redact', '--verbose', '--no-banner', '/repo']
+
+  actionlint:
+    image: rhysd/actionlint:1.7.12
+    working_dir: /repo
+    volumes:
+      - ../..:/repo:ro
+    command: ['-color']
