@@ -62,19 +62,22 @@ Bảng dưới kiểm tra plan theo những gì doanh nghiệp thường đòi h
 
 ### 2.1 Vai trò
 
-Từ 17/12/2026 dự án chạy theo mô hình một nhóm: Kiro làm tech lead, điều phối các sub-agent đóng vai BA, developer và tester. Quy tắc làm việc của nhóm ở [team.md](team.md).
+Từ 17/12/2026 dự án chạy theo mô hình một nhóm. Phần code do Dev team đảm nhận: một workflow wf-coder (phiên Kiro khác) làm thẳng trong thư mục chính. Kiro (phiên chính) làm tech lead, điều phối các sub-agent BA, reviewer, tester, SRE và mentor; mỗi agent làm trong worktree riêng. Quy tắc làm việc của nhóm ở [team.md](team.md).
 
 | Vai trò | Người đảm nhận |
 |---|---|
 | Product owner: chốt phạm vi, ra quyết định, review và merge PR, người trực sự cố (on-call) | Bạn |
-| Tech lead: chia việc, review, tích hợp, báo cáo tiến độ, gây sự cố trong game day | Kiro (phiên chính) |
+| Tech lead: chia việc, review, tích hợp tài liệu, báo cáo tiến độ, gây sự cố trong game day | Kiro (phiên chính) |
+| Developer: viết code theo plan và đặc tả | Dev team (workflow wf-coder) |
 | BA: đặc tả nghiệp vụ, API, tiêu chí chấp nhận | Sub-agent BA |
-| Developer: viết code theo đặc tả | Sub-agent Dev |
+| Reviewer: review code của Dev team | Sub-agent REV |
 | Tester (QA): chiến lược test, test case, kiểm chứng độc lập | Sub-agent QA |
+| SRE: bản nháp chính sách vận hành, SLO, mẫu runbook | Sub-agent SRE |
+| Mentor: ghi chú học cho bạn | Sub-agent MENTOR |
 
 ### 2.2 Nguyên tắc học khi agent viết code
 
-Agent viết phần lớn code, nên bạn học bằng cách review. Mỗi bàn giao của Dev có mục "Giải thích cho người học": vì sao làm vậy, khái niệm nào cần nắm, câu hỏi phỏng vấn liên quan. Trước khi merge, bạn đọc mục này và hỏi lại chỗ chưa hiểu. Với mỗi loại việc mới, ít nhất một lần bạn tự sửa một phần nhỏ để nắm tay nghề.
+Agent viết phần lớn code, nên bạn học bằng cách review. Commit của Dev team chỉ ghi phần đã kiểm chứng, không có mục giải thích cho người học, nên MENTOR-1 viết ghi chú cho từng task đã xong trong `docs/learning/sprint-N.md`: vì sao làm vậy, khái niệm nào cần nắm, câu hỏi phỏng vấn liên quan. Trước khi merge, bạn đọc ghi chú và hỏi lại chỗ chưa hiểu. Với mỗi loại việc mới, ít nhất một lần bạn tự sửa một phần nhỏ để nắm tay nghề.
 
 ### 2.3 Quy trình Git
 
