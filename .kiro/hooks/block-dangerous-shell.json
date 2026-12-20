@@ -1,0 +1,17 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Block dangerous shell commands",
+      "description": "Runs .kiro/hooks/guard-shell.ps1 before every shell command and blocks destructive or high-impact commands (see the Never list in AGENTS.md). Project rules: .kiro/hooks/guard-config.json. Tests: .kiro/hooks/guard-shell.tests.ps1",
+      "trigger": "PreToolUse",
+      "matcher": "shell",
+      "action": {
+        "type": "command",
+        "command": "powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .kiro\\hooks\\guard-shell.ps1"
+      },
+      "timeout": 15,
+      "enabled": true
+    }
+  ]
+}

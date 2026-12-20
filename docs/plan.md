@@ -62,22 +62,19 @@ Bảng dưới kiểm tra plan theo những gì doanh nghiệp thường đòi h
 
 ### 2.1 Vai trò
 
-Từ 17/12/2026 dự án chạy theo mô hình một nhóm. Phần code do Dev team đảm nhận: một workflow wf-coder (phiên Kiro khác) làm thẳng trong thư mục chính. Kiro (phiên chính) làm tech lead, điều phối các sub-agent BA, reviewer, tester, SRE và mentor; mỗi agent làm trong worktree riêng. Quy tắc làm việc của nhóm ở [team.md](team.md).
+Từ 18/12/2026 dự án chạy theo mô hình một nhóm nhỏ: Kiro (phiên chat chính) làm tech lead và điều phối ba agent cố định là BA, dev và tester. Mỗi agent làm trong worktree riêng. Quy tắc làm việc của nhóm ở [team.md](team.md), luật chung cho mọi agent ở [AGENTS.md](../AGENTS.md). S1-01 đến S1-06 được viết trước đó, ngày 17/12/2026, bởi workflow wf-coder.
 
 | Vai trò | Người đảm nhận |
 |---|---|
-| Product owner: chốt phạm vi, ra quyết định, review và merge PR, người trực sự cố (on-call) | Bạn |
-| Tech lead: chia việc, review, tích hợp tài liệu, báo cáo tiến độ, gây sự cố trong game day | Kiro (phiên chính) |
-| Developer: viết code theo plan và đặc tả | Dev team (workflow wf-coder) |
-| BA: đặc tả nghiệp vụ, API, tiêu chí chấp nhận | Sub-agent BA |
-| Reviewer: review code của Dev team | Sub-agent REV |
-| Tester (QA): chiến lược test, test case, kiểm chứng độc lập | Sub-agent QA |
-| SRE: bản nháp chính sách vận hành, SLO, mẫu runbook | Sub-agent SRE |
-| Mentor: ghi chú học cho bạn | Sub-agent MENTOR |
+| Product owner: chốt phạm vi, trả lời câu hỏi nghiệp vụ, review và merge PR, người trực sự cố (on-call) | Bạn |
+| Tech lead: chia việc, duyệt đặc tả, review code, gộp branch, báo cáo tiến độ, gây sự cố trong game day | Kiro (phiên chat chính) |
+| BA: đặc tả nghiệp vụ, API, tiêu chí chấp nhận | Agent `ba` |
+| Developer: viết code và test theo đặc tả | Agent `dev` |
+| Tester (QA): kiểm chứng độc lập theo tiêu chí chấp nhận, báo bug | Agent `tester` |
 
 ### 2.2 Nguyên tắc học khi agent viết code
 
-Agent viết phần lớn code, nên bạn học bằng cách review. Commit của Dev team chỉ ghi phần đã kiểm chứng, không có mục giải thích cho người học, nên MENTOR-1 viết ghi chú cho từng task đã xong trong `docs/learning/sprint-N.md`: vì sao làm vậy, khái niệm nào cần nắm, câu hỏi phỏng vấn liên quan. Trước khi merge, bạn đọc ghi chú và hỏi lại chỗ chưa hiểu. Với mỗi loại việc mới, ít nhất một lần bạn tự sửa một phần nhỏ để nắm tay nghề.
+Agent viết phần lớn code, nên bạn học bằng cách review. Báo cáo bàn giao của dev có mục "Giải thích cho người học": vì sao làm vậy, khái niệm nào cần nắm, câu hỏi phỏng vấn liên quan. Tech lead gom các mục này vào `docs/learning/sprint-N.md`. Trước khi merge, bạn đọc ghi chú và hỏi lại chỗ chưa hiểu. Với mỗi loại việc mới, ít nhất một lần bạn tự sửa một phần nhỏ để nắm tay nghề.
 
 ### 2.3 Quy trình Git
 
@@ -193,7 +190,7 @@ Quyết định còn chờ bạn:
 | Giữ email Gmail trong commit hay đổi sang email noreply của GitHub | Chưa quyết định | Phải chốt trước khi push, vì repo public sẽ hiện email trong mọi commit |
 | Cho phép Kiro thao tác trên GitHub (tạo repo, push, branch protection, label, board, issue, mở PR) | Chưa cho phép | Đây là thao tác công khai, khó hoàn tác, nên cần bạn đồng ý rõ ràng |
 | Mục 13.1: tracing, dashboard DORA, Grafana Faro | Chưa quyết định | Ảnh hưởng tới số task và lịch ở mục 4.1 |
-| Có đưa `docs/agent-kit/` vào repo không | Chưa quyết định | Hiện đang bị bỏ qua trong `.gitignore` vì là bộ công cụ cá nhân, không thuộc dự án |
+| Có đưa `docs/agent-kit/` vào repo không | Đã quyết định (18/12/2026) | Không đưa bộ kit vào repo. Luật trong kit đã được cài thành `AGENTS.md` và `.kiro/hooks/` |
 
 Bạn sẽ học: Git flow, Conventional Commits, Docker Compose (service, volume, network, healthcheck), quản lý secret.
 

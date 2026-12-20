@@ -1,0 +1,22 @@
+{
+  "protectedPaths": [
+    "Devop2",
+    "Devops3",
+    "rutgon",
+    "splitly",
+    "C:\\Devops\\team",
+    "C:\\Devops\\plan",
+    "C:\\Devops\\.tmp",
+    "C:\\Devops\\agent-kit",
+    "C:\\Devops\\.kiro",
+    "C:\\Devops\\AGENTS.md",
+    "Dinh Chi Bao.pdf"
+  ],
+  "productionKubeContexts": [],
+  "blockedCommands": [
+    {
+      "name": "Kubernetes tools (FlashMart does not use Kubernetes; the cluster on this machine belongs to another project)",
+      "pattern": "\\bkubectl\\b|\\bhelm\\s+[a-z]|\\bkind\\s+(create|delete|get|load|export|build)\\b"
+    }
+  ]
+}

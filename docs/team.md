@@ -1,63 +1,152 @@
 # Nhóm dự án FlashMart: quy tắc làm việc
 
-> Áp dụng từ 17/12/2026. Cập nhật cùng ngày: phần code do Dev team (workflow wf-coder) đảm nhận, các agent của TL làm việc khác. Vai trò tổng quát ở [plan.md](plan.md) mục 2.1.
+> Áp dụng từ 18/12/2026, thay cho mô hình ngày 17/12 (Dev team là workflow wf-coder, cùng nhiều sub-agent tạm). Vai trò tổng quát ở [plan.md](plan.md) mục 2.1. Luật chung cho mọi agent ở [AGENTS.md](../AGENTS.md).
 
 ## 1. Thành viên
 
-| Vai trò | Mã | Phạm vi |
+| Vai trò | Ai | Làm gì | Không làm |
+|---|---|---|---|
+| Product owner (PO) | Bạn | Chốt phạm vi, trả lời câu hỏi nghiệp vụ, publish branch, mở và merge PR | |
+| Tech lead (TL) | Kiro, phiên chat chính | Chọn task theo plan, giao việc, duyệt đặc tả, review code, quyết định bug nào phải sửa, gộp branch, báo cáo cho PO | Push, merge |
+| BA | Agent `ba` (`.kiro/agents/ba.json`) | Viết đặc tả cho từng task: quy tắc nghiệp vụ, hợp đồng API, tình huống lỗi, tiêu chí chấp nhận dạng Given/When/Then, câu hỏi mở | Sửa code |
+| Dev | Agent `dev` (`.kiro/agents/dev.json`) | Code và viết test theo đặc tả; sửa bug tester báo | Sửa đặc tả hay tài liệu QA, push, merge |
+| Tester | Agent `tester` (`.kiro/agents/tester.json`) | Kiểm từng tiêu chí chấp nhận theo đặc tả, chạy lại toàn bộ test, viết thêm test, báo bug | Sửa code nguồn (`src/`) |
+
+TL duyệt đặc tả. Chỉ câu hỏi nghiệp vụ mới được chuyển cho PO (PO quyết định ngày 18/12/2026).
+
+## 2. Cách phối hợp
+
+Agent không nói chuyện trực tiếp với nhau, không nhớ gì từ lần chạy trước và không hỏi PO. Mọi trao đổi đi qua TL và qua file trong repo:
+
+| Từ | Tới | Qua |
 |---|---|---|
-| Product owner | PO (bạn) | Chốt phạm vi, quyết định, merge vào `main`, chuyển bug và yêu cầu sửa cho Dev team |
-| Tech lead | TL (Kiro, phiên chính) | Chia việc cho các agent bên dưới, review đầu ra, đưa tài liệu của nhóm vào branch của Dev team, báo cáo |
-| Dev team | DEV (workflow wf-coder, một phiên Kiro khác) | Toàn bộ code: mọi app, package, Dockerfile, Compose, CI. Làm thẳng trong thư mục chính `C:\Devops\Devop4`, commit vào branch `chore/sprint-0-foundation` |
-| BA Storefront & Checkout | BA-1 | Xem hàng, đặt hàng, flash sale, admin, audit log, trang web; hợp đồng API của `api` (trừ callback thanh toán) |
-| BA Payments & Jobs | BA-2 | Cổng thanh toán giả lập, callback, các job của worker, sự kiện audit |
-| Code reviewer | REV-1 | Review từng commit của Dev team theo plan, architecture và ADR |
-| QA lead | QA-1 | Chiến lược test, test case, bug template |
-| QA kiểm chứng | QA-2 | Chạy lại test và kiểm chứng acceptance criteria trên môi trường riêng, ghi bug |
-| QA E2E & tải | QA-3 | Test end-to-end, kiểm chứng kết quả k6 (khi Dev team làm xong web và k6) |
-| SRE | SRE-1 | Bản nháp tài liệu vận hành: chính sách sự cố, chính sách telemetry, SLO, mẫu runbook và postmortem |
-| Mentor | MENTOR-1 | Ghi chú học cho PO về từng task Dev team đã làm xong (plan mục 2.2) |
+| TL | BA, dev, tester | Lời giao việc: mã task, worktree, branch, tài liệu cần đọc, việc được phép làm trước |
+| BA | TL, dev | Đặc tả `docs/specs/<mã-task>-<tên>.md` |
+| Dev | TL, tester | Commit trên branch của task, báo cáo bàn giao |
+| Tester | TL, dev | Báo cáo `docs/qa/reports/<mã-task>.md`, bug trong `docs/qa/bugs/` |
+| TL | PO | Câu hỏi nghiệp vụ, PR sẵn sàng để merge, ghi chú học `docs/learning/sprint-N.md` |
 
-Agent chỉ được tạo khi tới lượt việc của mình (theo đợt ở mục 3). TL không nhắn được cho Dev team và không dừng được workflow đó, nên bug và yêu cầu sửa do PO chuyển cho Dev team.
+## 3. Quy trình một task
 
-## 2. Quy tắc chung cho các agent của TL
+1. TL giao task cho BA. BA viết đặc tả.
+2. TL duyệt đặc tả. Có câu hỏi nghiệp vụ thì TL hỏi PO.
+3. TL giao task kèm đặc tả cho dev. Dev code, viết test, chạy lint, typecheck, test.
+4. TL review code.
+5. Tester kiểm tra. Có bug thì quay lại bước 3. Sau 3 vòng vẫn chưa đạt thì TL báo PO.
+6. Đạt thì TL gộp đặc tả, code và kết quả test vào branch của task, rồi báo PO publish và merge PR.
 
-1. **Chỗ làm việc:** mỗi agent làm trong git worktree riêng `C:\Devops\Devop4\.worktrees\<tên>`, trên branch riêng do TL tạo từ commit mới nhất của Dev team. Thư mục chính là chỗ làm của Dev team: chỉ được đọc, không sửa file, không chạy lệnh git làm đổi trạng thái ở đó (`checkout`, `add`, `commit`, `stash`, `reset`, `merge`). Không sửa file ngoài worktree của mình.
-2. **Git:** commit theo Conventional Commits, ghi mã task trong message (ví dụ `docs(qa): verify stock reservation (S1-04)`). Không push, không merge, không đổi `git config`, không rewrite lịch sử.
-3. **Hạ tầng local:** PostgreSQL, Redis, Mailpit của project Compose `flashmart` thuộc Dev team. Được đọc; không xoá hay sửa dữ liệu database `flashmart`; không dùng database `flashmart_test` vì test tích hợp của Dev team chạy trên đó. Cần chạy test tích hợp thì tạo container tạm riêng, tên bắt đầu bằng mã agent (ví dụ `qa2-postgres`), map vào cổng còn trống của `127.0.0.1`, xoá khi xong. Không dừng hay xoá container nào mình không tạo, nhất là `flashmart-*`, `splitly-*`, `rutgon-*`.
-4. **Secret:** copy `C:\Devops\Devop4\.env` vào worktree nếu cần. Không commit `.env`, không in secret ra log hay báo cáo.
-5. **Môi trường:** Windows, PowerShell. Gọi `npm.cmd`, `npx.cmd` thay cho `npm`, `npx` (execution policy chặn file `.ps1`). Node.js 26, chạy TypeScript trực tiếp bằng `node`, test bằng `node --test`.
-6. **Phiên bản:** dependency mới phải ghim phiên bản chính xác và ghi vào `docs/versions.md`, có nguồn kiểm chứng.
-7. **Nguồn sự thật:** `docs/plan.md`, `docs/architecture.md`, các ADR và đặc tả trong `docs/specs/`. Code đã commit của Dev team là hiện trạng; thấy code lệch tài liệu, hoặc tài liệu mâu thuẫn, thiếu thông tin thì ghi vào báo cáo, không tự ý sửa plan, architecture hay code.
-8. **Không đoán quy tắc nghiệp vụ:** nếu đặc tả chưa nói, chọn phương án đơn giản nhất phù hợp với plan và ghi rõ là giả định.
+- **Đường tắt cho task kỹ thuật nhỏ** (CI, cấu hình, refactor, sửa bug nhỏ): bỏ bước 1 và 2. TL tự viết tiêu chí chấp nhận trong lời giao việc.
+- **Chạy song song:** trong lúc dev code task N, BA viết đặc tả task N+1 và tester kiểm task N-1.
+- **Ghi chú học** (plan.md mục 2.2): TL gom mục "Giải thích cho người học" trong báo cáo của dev vào `docs/learning/sprint-N.md`.
 
-## 3. Quy trình theo đợt
+## 4. Chỗ làm việc và branch
 
-| Đợt | Agent | Đầu ra |
+| Ai | Thư mục | Branch |
 |---|---|---|
-| 1 | BA-1, BA-2, QA-1 | Đặc tả và hợp đồng API của Sprint 1; chiến lược test, bug template, test case nháp |
-| 2 | REV-1, QA-2, SRE-1, MENTOR-1 | Review và kiểm chứng S1-01 đến S1-04; bản nháp tài liệu vận hành; ghi chú học Sprint 1 |
-| Lặp lại | REV-1, QA-2, MENTOR-1 | Mỗi khi Dev team commit xong một task: review, kiểm chứng, ghi chú học |
-| Khi có web và k6 | QA-3 | Test end-to-end, kiểm chứng S1-09 đến S1-12 |
+| PO, TL | `C:\Devops\Devop4` (thư mục chính, mở bằng GitHub Desktop) | `main` |
+| BA | `.worktrees/ba` | `docs/<mã-task>-spec`, branch nội bộ |
+| Dev | `.worktrees/dev` | `feat/<mã-task>-<tên>` (hoặc `fix/`, `chore/`...), là branch PO publish |
+| Tester | `.worktrees/tester` | `qa/<mã-task>`, branch nội bộ |
 
-Sau mỗi đợt, TL review đầu ra rồi đưa vào branch của Dev team bằng một commit chỉ chứa file tài liệu mới, chọn lúc Dev team vừa commit xong để không đụng phần code đang làm dở. Bug ghi ở `docs/qa/bugs/`; TL tổng hợp và báo PO để chuyển cho Dev team. Khi GitHub sẵn sàng, PO đẩy branch của Dev team lên và mở PR vào `main`; branch đã chứa cả Sprint 0 và Sprint 1 nên TL sẽ đề xuất cách tách PR theo sprint trước khi đẩy.
+- TL tạo branch và chuyển branch trong các worktree. Agent không tự chuyển sang branch khác, không sửa file ngoài worktree của mình.
+- Branch của dev tách từ đặc tả đã duyệt, hoặc từ `main` nếu đi đường tắt. Branch của tester tách từ commit dev bàn giao. Sau mỗi vòng test, TL gộp `qa/<mã-task>` vào branch của dev, nên test và báo cáo của tester đi cùng PR.
+- PO publish: trong GitHub Desktop chọn worktree `dev` ở mục Current worktree, bấm Publish branch rồi Create Pull Request. Merge bằng Squash and merge (CONTRIBUTING.md mục 3).
+- `.worktrees/` nằm trong `.gitignore`.
 
-## 4. Definition of Done theo vai trò
+## 5. Hướng dẫn cho từng vai trò
+
+### 5.1 BA
+
+- **Đầu vào:** lời giao việc của TL; task và acceptance criteria trong plan.md; architecture.md, ADR; code đã có trên `main` (là hiện trạng).
+- **Đầu ra:** `docs/specs/<mã-task>-<tên>.md` gồm, theo thứ tự:
+  1. phạm vi;
+  2. quy tắc nghiệp vụ (`BR-<nn>`);
+  3. hợp đồng API và dữ liệu: request, response, mã lỗi, header `Cache-Control`;
+  4. luồng và trạng thái;
+  5. tình huống lỗi;
+  6. metric và log cần có (architecture.md mục 7);
+  7. tiêu chí chấp nhận Given/When/Then (`AC-<mã-task>-<nn>`); mỗi acceptance criteria trong plan có ít nhất một AC;
+  8. giả định (`A-<nn>`);
+  9. câu hỏi mở, chia hai nhóm: nghiệp vụ (cho PO) và kỹ thuật (cho TL);
+  10. vấn đề phát hiện ở plan, architecture hoặc code.
+- Có hợp đồng API thì thêm file OpenAPI 3.1 trong `docs/specs/` và kiểm bằng `npx.cmd --yes @redocly/cli@2.94.0 lint <file>`.
+- Code đã có khác tài liệu: ghi vào mục "vấn đề phát hiện", không sửa code, plan hay architecture.
+- Dùng web ít: chỉ để kiểm chứng hành vi của thư viện hay dịch vụ, và ghi nguồn.
+
+### 5.2 Dev
+
+- **Đầu vào:** lời giao việc của TL; đặc tả (nếu có); acceptance criteria trong plan.md.
+- Mỗi task gồm: code; unit test; test tích hợp khi đụng PostgreSQL hoặc Redis; metric và log theo architecture.md mục 7; cập nhật tài liệu liên quan.
+- Dependency mới: chỉ gói TL cho phép trong lời giao việc. Kiểm phiên bản bằng `npm.cmd view <gói> version` và ghim chính xác. Image mới thì ghi vào `docs/versions.md`.
+- Tiêu chí quan trọng thì kiểm ngược (mutation check): tạm bỏ đoạn code chính, test phải fail, rồi trả lại như cũ.
+- Đặc tả sai hoặc thiếu: ghi vào báo cáo, không tự sửa `docs/specs/`.
+- Sửa bug: đọc file bug trong `docs/qa/bugs/`, viết test tái hiện bug trước, rồi mới sửa. Commit ghi mã bug, ví dụ `fix(api): release stock once (BUG-003)`.
+- Test tích hợp chạy trên infra chung: database `flashmart_test` và Redis database 15. TL chép sẵn `.env` vào worktree của dev.
+- Trước khi bàn giao, các lệnh sau đều exit 0: `npm.cmd run lint`, `npm.cmd run typecheck`, `npm.cmd test`, `npm.cmd run format:check`, và `npm.cmd run test:integration` nếu có đụng infra.
+- Báo cáo bàn giao phải có mục "Giải thích cho người học".
+
+### 5.3 Tester
+
+- **Đầu vào:** lời giao việc của TL: commit cần kiểm, đặc tả, danh sách AC.
+- Kiểm theo đặc tả và acceptance criteria, không dựa vào lời giải thích của dev.
+- Các việc:
+  1. Chạy lại lint, typecheck, unit test và test tích hợp trên môi trường riêng (mục 6).
+  2. Với mỗi AC, viết một hoặc nhiều test case `TC-<mã-task>-<nn>` truy vết về AC. Tự động hoá khi được, bằng test trong thư mục `test/` của app.
+  3. Thử thêm các tình huống biên và lỗi mà đặc tả chưa nói tới.
+  4. Ghi báo cáo `docs/qa/reports/<mã-task>.md`. Mỗi bug một file `docs/qa/bugs/BUG-<nnn>-<tên>.md` theo `docs/qa/bug-template.md`, có bước tái hiện, kết quả mong đợi, kết quả thực tế và bằng chứng.
+- Không sửa code trong `src/`. Thấy cần sửa thì ghi bug.
+- Dòng cuối của báo cáo là `VERDICT: PASS` hoặc `VERDICT: FAIL`.
+- Mẫu bug và chiến lược test: tester hoàn thiện ở đợt đầu, từ bản nháp của QA-1 trên branch `docs/s1-qa-strategy`.
+
+## 6. Môi trường dùng chung
+
+- Project Compose `flashmart` (PostgreSQL, Redis, Mailpit) do TL quản lý. Agent không dừng, không khởi động lại.
+- Dev dùng database `flashmart_test` và Redis database 15 của infra chung.
+- Tester dùng PostgreSQL và Redis tạm của riêng mình, để không đụng test của dev:
+
+```powershell
+$pw = [guid]::NewGuid().ToString('N')
+docker run --rm -d --name tester-postgres -e POSTGRES_USER=flashmart -e POSTGRES_PASSWORD=$pw -e POSTGRES_DB=flashmart -p 127.0.0.1:55440:5432 postgres:18.7-alpine
+docker run --rm -d --name tester-redis -p 127.0.0.1:56380:6379 redis:8.8.6-alpine
+docker exec tester-postgres pg_isready -U flashmart -d postgres   # chạy lại tới khi exit 0
+$env:POSTGRES_PORT = '55440'; $env:POSTGRES_PASSWORD = $pw; $env:TEST_REDIS_URL = 'redis://127.0.0.1:56380/15'
+npm.cmd run test:integration
+docker stop tester-postgres tester-redis   # nhờ --rm, container và dữ liệu bị xoá luôn
+```
+
+  Cách này đã chạy thử ngày 18/12/2026: 34/34 test tích hợp pass, database `flashmart_test` chung không bị đụng. Biến môi trường được ưu tiên hơn giá trị trong `.env`.
+- Chạy app để test end-to-end: dev dùng cổng mặc định (api 4000 và 9402, payment-mock 4002 và 9404). Tester dùng cổng riêng bằng biến môi trường:
+  - api: `PORT=4100`, `INTERNAL_PORT=9502`, `PAYMENT_BASE_URL=http://127.0.0.1:4102`;
+  - payment-mock: `PORT=4102`, `INTERNAL_PORT=9504`, `CALLBACK_URL=http://127.0.0.1:4100/api/payments/callback`;
+  - các biến `POSTGRES_*` và `REDIS_URL` trỏ tới container tạm ở trên.
+
+  Service mới (worker, web) làm theo cùng cách.
+- Secret khi chạy app (ví dụ `PAYMENT_HMAC_SECRET`, `CHAOS_TOKEN`): tạo giá trị ngẫu nhiên trong biến môi trường của lần chạy. Không ghi vào file, không in ra.
+
+## 7. Definition of Done theo vai trò
 
 | Vai trò | Xong khi |
 |---|---|
-| BA | Mỗi task được giao có quy tắc nghiệp vụ, hợp đồng dữ liệu, tình huống lỗi và tiêu chí chấp nhận dạng Given/When/Then; có danh sách giả định và câu hỏi mở |
-| Dev team | Theo plan mục 2.5: code có test; `npm.cmd run lint`, `npm.cmd run typecheck`, `npm.cmd test`, `npm.cmd run format:check` đều exit 0. TL không giao việc trực tiếp cho Dev team nên REV-1 và QA-2 kiểm lại |
-| Reviewer | Mỗi commit có kết luận (đạt, đạt kèm góp ý, cần sửa); mỗi góp ý có mức độ, vị trí file và dòng, lý do, cách sửa đề xuất |
-| QA | Mỗi acceptance criteria có ít nhất một test case truy vết được; kết quả kiểm chứng ghi rõ lệnh, môi trường và kết quả thật; bug ghi theo mẫu, có bước tái hiện |
-| SRE | Tài liệu khớp plan mục 6 đến 8 và code hiện có; ghi rõ là bản nháp chờ PO review |
-| Mentor | Mỗi task có khái niệm chính, chỉ tới đúng file và dòng code, cách tự chạy để thấy kết quả, câu hỏi phỏng vấn kèm gợi ý trả lời, một bài tập nhỏ |
+| BA | Đặc tả đủ 10 mục ở 5.1; mọi mã `BR`, `AC`, `A` được nhắc tới đều có định nghĩa; OpenAPI (nếu có) lint không lỗi |
+| Dev | Code chạy được, có test; các lệnh ở 5.2 đều exit 0; báo cáo có "Giải thích cho người học" |
+| Tester | Mỗi AC có ít nhất một test case truy vết được, có kết quả thật; bug ghi theo mẫu; báo cáo kết thúc bằng `VERDICT` |
+| TL | Đặc tả đã duyệt; code đã review; tester ra `VERDICT: PASS`; branch của task có đủ đặc tả, code, test và báo cáo QA; ghi chú học đã cập nhật |
 
-## 5. Mẫu báo cáo bàn giao
+## 8. Mẫu báo cáo bàn giao
 
-Mỗi agent của TL kết thúc bằng một báo cáo gồm:
-1. Đã làm gì: danh sách commit (hash và message).
-2. Kiểm chứng: lệnh đã chạy và kết quả thật.
-3. Giả định đã đặt và câu hỏi mở cho TL hoặc PO.
-4. Vấn đề phát hiện ở plan, architecture, code của Dev team hoặc phần việc của agent khác.
-5. Giải thích cho người học (bắt buộc với MENTOR-1): khái niệm chính, vì sao chọn cách làm này, câu hỏi phỏng vấn liên quan.
+Mỗi agent kết thúc bằng một báo cáo bằng tiếng Việt (rút gọn từ mẫu HANDOFF của agent-kit):
+
+1. **Đã làm:** commit (hash và message), file chính.
+2. **Kiểm chứng:** lệnh đã chạy và kết quả thật, dán đoạn output quan trọng.
+3. **Chưa kiểm chứng:** việc chưa chạy được và lý do.
+4. **Giả định và câu hỏi:** nghiệp vụ (cho PO) và kỹ thuật (cho TL), tách riêng.
+5. **Vấn đề phát hiện:** ở plan, architecture, đặc tả hoặc code có sẵn.
+6. **Giải thích cho người học** (bắt buộc với dev): khái niệm chính, vì sao làm như vậy, câu hỏi phỏng vấn kèm gợi ý trả lời.
+7. **Kết luận** (với tester): `VERDICT: PASS` hoặc `VERDICT: FAIL`.
+
+## 9. Giới hạn đã biết
+
+- Agent dừng khi cửa sổ chat của TL bị đóng hoặc máy khởi động lại. Vì vậy mỗi lần TL chỉ giao một task, và agent commit sau từng phần.
+- Lớp chặn với agent, đã kiểm ngày 18/12/2026 bằng agent `ba`: hook chặn lệnh nguy hiểm có chạy cho lệnh shell của agent, và luật cấm ghi trong file agent có hiệu lực (thông báo có `Source: subagent-profile`). `AGENTS.md` được Kiro tự nạp cho mọi agent, nên file agent chỉ khai báo thêm `docs/team.md`.
+- Hook dò theo chữ trong lệnh, nên chặn cả lệnh chỉ in ra một chuỗi khớp luật, kể cả commit message trong `git commit -m`. Trong lệnh shell và commit message, không ghi tên lệnh nguy hiểm, `.kiro/hooks`, `guard-config.json` hay `permissions.yaml`; tả bằng lời thường.
+- Không chạy `/goal` hay workflow khác song song với team này, để hai bên không cùng sửa một phần code.

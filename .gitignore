@@ -40,5 +40,10 @@ loadtest/results/
 .DS_Store
 Thumbs.db
 
-# Local copy of the AI agent kit. It is not part of this project (see docs/agent-kit/README.md).
+# Local copies of the AI agent kit. Not part of this project: its rules were installed into
+# AGENTS.md and the Kiro hooks folder on 2026-12-18.
 docs/agent-kit/
+agent-kit/
+
+# Git worktrees of the agent team (docs/team.md section 4).
+.worktrees/
