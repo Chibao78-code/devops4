@@ -2,7 +2,7 @@
 
 | Trường | Giá trị |
 |---|---|
-| Trạng thái | Mới |
+| Trạng thái | Đã sửa trên `feat/sprint-1` (commit `2f31c7d`, gộp ở `62910b3`, sau thời điểm tester gộp `3771c23`); tester chưa kiểm lại. Kiểm lại: gộp bản sửa vào branch QA, bỏ `todo` ở hai test dưới đây, chạy lại |
 | Severity | S2: metric mà alert `QueueBacklog` (job chờ lâu nhất > 5 phút, plan.md mục 6) dựa vào đo sai, nên alert có thể bắn giả |
 | Priority đề xuất | P1 (TL decision D32 yêu cầu sửa trong worker) |
 | Task, AC | S1-07; TL D32; đặc tả payments-and-jobs.md mục 6.7; AC-S1-07-10 |
@@ -63,3 +63,5 @@ Sai số đúng bằng thời gian hoãn (4 giây) và thời gian backoff (3 gi
 ## Nguyên nhân nghi ngờ và cách sửa đề xuất
 
 Nguyên nhân: `job.delay` không còn là độ trễ ban đầu khi job đã ở `wait` (xem bằng chứng). Hướng sửa, dev chọn và kiểm bằng hai test ở trên (bỏ `todo`): lấy mốc đến hạn từ dữ liệu không bị BullMQ xoá, ví dụ `job.opts.delay` cho lần chạy đầu và thời điểm lần thử trước kết thúc cộng backoff cho job retry; hoặc ghi mốc đến hạn khi job được chuyển sang `wait`. Đặc tả mục 6.7 nên ghi rõ cách tính sau khi sửa.
+
+Cập nhật 21/12/2026: đọc (không chạy) `feat/sprint-1` @ `fa0e29e`, commit `2f31c7d` thêm `readyAt(job)`: `timestamp + opts.delay` cho job chưa chạy lần nào, `processedOn + backoff` cho job retry. Cách này khớp hai test ở trên; cần một lượt kiểm lại có bỏ `todo`.

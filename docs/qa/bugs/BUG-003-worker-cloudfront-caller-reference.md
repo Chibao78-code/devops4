@@ -2,7 +2,7 @@
 
 | Trường | Giá trị |
 |---|---|
-| Trạng thái | Mới |
+| Trạng thái | Đã sửa trên `feat/sprint-1` (commit `8aeb294`, gộp ở `62910b3`, sau thời điểm tester gộp `3771c23`); tester chưa kiểm lại. Kiểm lại: gộp bản sửa vào branch QA, bỏ `todo` ở ba test dưới đây, chạy lại |
 | Severity | S3: chỉ ảnh hưởng chế độ `CDN_INVALIDATION_MODE=cloudfront` (staging) và chỉ sau khi Redis mất dữ liệu; hậu quả là trang trên CDN cũ thêm tối đa theo `s-maxage` |
 | Priority đề xuất | P2 (phải xong trước khi dùng CloudFront ở Sprint 5) |
 | Task, AC | S1-07; TL D33; BR-P85, BR-P86; AC-S1-07-08 |
@@ -60,4 +60,6 @@ Như mục "Kết quả thực tế"; unit test của dev (`apps/worker/test/uni
 
 ## Nguyên nhân nghi ngờ và cách sửa đề xuất
 
-D33 được chốt sau khi S1-07 xong; code và đặc tả (BR-P85 vẫn ghi `flashmart-cdn-{job.id}`) chưa được cập nhật. Sửa `callerReference` để dựng từ `product_id` và `requested_at` của payload, cập nhật unit test của dev, bỏ `todo` ở ba test trên. BA hoặc TL sửa BR-P85 theo D33.
+D33 được chốt sau khi S1-07 xong; ở commit tester kiểm (`3771c23`), code và đặc tả (BR-P85 vẫn ghi `flashmart-cdn-{job.id}`) chưa theo D33. Sửa `callerReference` để dựng từ `product_id` và `requested_at` của payload, cập nhật unit test của dev, bỏ `todo` ở ba test trên. BA hoặc TL sửa BR-P85 theo D33.
+
+Cập nhật 21/12/2026: đọc (không chạy) `feat/sprint-1` @ `fa0e29e`, commit `8aeb294` đã đổi `callerReference(change)` thành `flashmart-cdn-{product_id}-{requested_at ms}`. Cần một lượt kiểm lại có bỏ `todo`.
