@@ -8,6 +8,16 @@ const REDIS_BUCKETS = [0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.2
 
 export type CacheResult = 'hit' | 'miss' | 'error';
 
+/** `result` of flashmart_admin_login_attempts_total: exactly one per POST /api/admin/login. */
+export const LOGIN_RESULTS = ['success', 'failure', 'rate_limited', 'invalid'] as const;
+export type LoginResult = (typeof LOGIN_RESULTS)[number];
+/** `limiter` of flashmart_ratelimit_errors_total. */
+export const LIMITERS = ['orders', 'admin_login'] as const;
+export type Limiter = (typeof LIMITERS)[number];
+/** `action` of flashmart_admin_actions_total. */
+export const ADMIN_ACTIONS = ['product_update', 'flash_sale_create'] as const;
+export type AdminAction = (typeof ADMIN_ACTIONS)[number];
+
 export function createApiMetrics(registry: Registry, pool: Pool) {
   const registers = [registry];
 
@@ -71,6 +81,28 @@ export function createApiMetrics(registry: Registry, pool: Pool) {
     buckets: [1, 2, 5, 10, 30, 60, 120, 300, 600, 900],
     registers,
   });
+  // S1-08 section 6.1. Every series exists from the start, so increase() sees the first event.
+  const adminLoginAttempts = new Counter({
+    name: 'flashmart_admin_login_attempts_total',
+    help: 'POST /api/admin/login by result: success, failure (wrong username or password), rate_limited, invalid (malformed body).',
+    labelNames: ['result'],
+    registers,
+  });
+  for (const result of LOGIN_RESULTS) adminLoginAttempts.inc({ result }, 0);
+  const rateLimitErrors = new Counter({
+    name: 'flashmart_ratelimit_errors_total',
+    help: 'Rate limit checks that let the request through because Redis failed or was too slow, by limiter.',
+    labelNames: ['limiter'],
+    registers,
+  });
+  for (const limiter of LIMITERS) rateLimitErrors.inc({ limiter }, 0);
+  const adminActions = new Counter({
+    name: 'flashmart_admin_actions_total',
+    help: 'Admin changes committed to the database, by action: product_update, flash_sale_create.',
+    labelNames: ['action'],
+    registers,
+  });
+  for (const action of ADMIN_ACTIONS) adminActions.inc({ action }, 0);
   new Gauge({
     name: 'flashmart_db_pool_connections',
     help: 'PostgreSQL pool: total and idle connections, and queries waiting for a free connection.',
@@ -92,6 +124,9 @@ export function createApiMetrics(registry: Registry, pool: Pool) {
     ordersClosed,
     revenueVnd,
     paymentConfirmation,
+    adminLoginAttempts,
+    rateLimitErrors,
+    adminActions,
     /** Runs `fn` and records its duration as `query`. */
     timeQuery<T>(query: string, fn: () => PromiseLike<T>): Promise<T> {
       return timed(dbQueryDuration.startTimer({ query }), fn);

@@ -1,5 +1,6 @@
 // api entry point: wires configuration, PostgreSQL, Redis, telemetry and the HTTP servers.
 //   npm run dev -w @flashmart/api     (reads ../../.env, restarts on change)
+import { JobProducer } from '@flashmart/jobs';
 import {
   closeServer,
   createInternalServer,
@@ -12,14 +13,18 @@ import {
   loadConfigOrExit,
 } from '@flashmart/telemetry';
 import { createServer } from 'node:http';
+import { AdminAuth } from './admin-auth.ts';
+import { AdminProducts } from './admin-products.ts';
 import { createApp } from './app.ts';
 import { Catalog } from './catalog.ts';
+import { ClientIpResolver } from './client-ip.ts';
 import { apiEnv } from './config.ts';
 import { createDatabase, createPool } from './db/client.ts';
 import { createApiMetrics } from './metrics.ts';
 import { Orders } from './orders.ts';
 import { PaymentClient } from './payment-client.ts';
 import { Payments } from './payments.ts';
+import { RateLimits } from './rate-limit.ts';
 import { closeRedis, createRedis } from './redis.ts';
 
 const config = loadConfigOrExit(apiEnv, 'api');
@@ -36,6 +41,21 @@ const pool = createPool(config, logger, 'flashmart-api');
 const db = createDatabase(pool);
 const redis = createRedis(config.REDIS_URL, logger);
 const apiMetrics = createApiMetrics(metrics.registry, pool);
+// Jobs for the worker go to the same Redis as the cache (architecture.md section 6), added after
+// each transaction commits; a failure is logged and counted, never returned (TL decision D12).
+const jobs = new JobProducer({ connection: redis, logger, registry: metrics.registry });
+// Fixed windows in the same Redis; when Redis fails, requests go through (S1-08 BR-A26).
+const limits = new RateLimits({
+  redis,
+  metrics: apiMetrics,
+  logger,
+  config: {
+    windowSeconds: config.RATE_LIMIT_WINDOW_SECONDS,
+    ordersPerCustomer: config.RATE_LIMIT_ORDERS_PER_CUSTOMER,
+    ordersPerIp: config.RATE_LIMIT_ORDERS_PER_IP,
+    loginPerIp: config.RATE_LIMIT_LOGIN_PER_IP,
+  },
+});
 
 const health = new Health({
   postgres: () => pool.query('SELECT 1'),
@@ -55,19 +75,33 @@ const app = createApp({
       timeoutMs: config.PAYMENT_TIMEOUT_MS,
       metrics,
     }),
+    jobs,
+    limits,
   }),
   payments: new Payments({
     db,
     metrics: apiMetrics,
     logger,
     secret: config.PAYMENT_HMAC_SECRET,
+    jobs,
   }),
+  adminAuth: new AdminAuth({
+    db,
+    metrics: apiMetrics,
+    logger,
+    limits,
+    jwtSecret: config.JWT_SECRET,
+  }),
+  adminProducts: new AdminProducts({ db, redis, metrics: apiMetrics, logger, jobs }),
+  clientIp: new ClientIpResolver(config.TRUSTED_PROXY_CIDRS, config.CLIENT_IP_HEADER),
 });
 const server = createServer(app);
 const internal = createInternalServer({ metrics, health, logger });
 
 const shutdown = new GracefulShutdown({ logger, health });
 shutdown.addServer(server);
+// The queues share the Redis client, so they close first.
+shutdown.onCleanup('jobs', () => jobs.close());
 shutdown.onCleanup('redis', () => closeRedis(redis));
 shutdown.onCleanup('postgres', () => pool.end());
 shutdown.onCleanup('internal-server', () => closeServer(internal));

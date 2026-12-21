@@ -1,18 +1,21 @@
 # Nhóm dự án FlashMart: quy tắc làm việc
 
-> Áp dụng từ 18/12/2026, thay cho mô hình ngày 17/12 (Dev team là workflow wf-coder, cùng nhiều sub-agent tạm). Vai trò tổng quát ở [plan.md](plan.md) mục 2.1. Luật chung cho mọi agent ở [AGENTS.md](../AGENTS.md).
+> Áp dụng từ 18/12/2026, thay cho mô hình ngày 17/12 (Dev team là workflow wf-coder, cùng nhiều sub-agent tạm). Cập nhật 21/12/2026: người dùng giữ vai trò PO, CEO và CTO; chuyển sang máy mới; tech lead được huy động thêm agent. Vai trò tổng quát ở [plan.md](plan.md) mục 2.1. Luật chung cho mọi agent ở [AGENTS.md](../AGENTS.md).
 
 ## 1. Thành viên
 
 | Vai trò | Ai | Làm gì | Không làm |
 |---|---|---|---|
-| Product owner (PO) | Bạn | Chốt phạm vi, trả lời câu hỏi nghiệp vụ, publish branch, mở và merge PR | |
+| Product owner (PO) | Bạn | Chốt phạm vi và thứ tự task, trả lời câu hỏi nghiệp vụ, nghiệm thu, publish branch, mở và merge PR | |
+| CTO | Bạn | Duyệt việc nằm ngoài plan: đổi kiến trúc hoặc ADR, dependency ngoài plan, CI và bảo mật, quyền của agent, thao tác GitHub | |
+| CEO | Bạn | Ngân sách AWS, lịch, cắt phạm vi khi bị trễ | |
 | Tech lead (TL) | Kiro, phiên chat chính | Chọn task theo plan, giao việc, duyệt đặc tả, review code, quyết định bug nào phải sửa, gộp branch, báo cáo cho PO | Push, merge |
 | BA | Agent `ba` (`.kiro/agents/ba.json`) | Viết đặc tả cho từng task: quy tắc nghiệp vụ, hợp đồng API, tình huống lỗi, tiêu chí chấp nhận dạng Given/When/Then, câu hỏi mở | Sửa code |
-| Dev | Agent `dev` (`.kiro/agents/dev.json`) | Code và viết test theo đặc tả; sửa bug tester báo | Sửa đặc tả hay tài liệu QA, push, merge |
+| Dev | Agent `dev` (`.kiro/agents/dev.json`); TL có thể chạy nhiều dev song song, mỗi dev một mảng (`dev-backend`, `dev-worker`, `dev-web`, `dev-infra`) | Code và viết test theo đặc tả; sửa bug tester báo | Sửa đặc tả hay tài liệu QA, push, merge |
 | Tester | Agent `tester` (`.kiro/agents/tester.json`) | Kiểm từng tiêu chí chấp nhận theo đặc tả, chạy lại toàn bộ test, viết thêm test, báo bug | Sửa code nguồn (`src/`) |
+| Reviewer | Agent review có sẵn của Kiro, TL gọi khi cần | Review diff của một branch: hành vi, rủi ro, test còn thiếu | Sửa code |
 
-TL duyệt đặc tả. Chỉ câu hỏi nghiệp vụ mới được chuyển cho PO (PO quyết định ngày 18/12/2026).
+TL duyệt đặc tả và tự quyết trong phạm vi plan và ADR. Câu hỏi nghiệp vụ chuyển cho PO (PO quyết định ngày 18/12/2026); việc nằm ngoài plan chuyển cho CTO (21/12/2026).
 
 ## 2. Cách phối hợp
 
@@ -43,7 +46,7 @@ Agent không nói chuyện trực tiếp với nhau, không nhớ gì từ lần
 
 | Ai | Thư mục | Branch |
 |---|---|---|
-| PO, TL | `C:\Devops\Devop4` (thư mục chính, mở bằng GitHub Desktop) | `main` |
+| PO, TL | Thư mục gốc của repo (máy hiện tại: `C:\Users\a\Downloads\New folder\devops4`, mở bằng GitHub Desktop) | `main` |
 | BA | `.worktrees/ba` | `docs/<mã-task>-spec`, branch nội bộ |
 | Dev | `.worktrees/dev` | `feat/<mã-task>-<tên>` (hoặc `fix/`, `chore/`...), là branch PO publish |
 | Tester | `.worktrees/tester` | `qa/<mã-task>`, branch nội bộ |
@@ -100,6 +103,26 @@ Agent không nói chuyện trực tiếp với nhau, không nhớ gì từ lần
 
 ## 6. Môi trường dùng chung
 
+**Khi máy chưa có Docker (máy hiện tại, từ 21/12/2026).** PostgreSQL 18.7, Redis 8.12 và Mailpit chạy bằng bản portable, script `C:\Users\a\.flashmart-dev\infra.ps1` (ngoài repo, không cài gì vào hệ thống). Mỗi người chạy test tích hợp có một instance riêng, nên các lần chạy song song không xoá dữ liệu của nhau:
+
+| Instance | PostgreSQL | Redis | SMTP | Mailpit UI | Ai dùng |
+|---|---|---|---|---|---|
+| `shared` | 5432 | 6379 | 1025 | 8025 | TL, dev-backend |
+| `web` | 55450 | 56390 | 56035 | 58035 | dev-web |
+| `infra` | 55460 | 56400 | 56045 | 58045 | dev-infra |
+| `worker` | 55470 | 56410 | 56055 | 58055 | dev-worker |
+| `tester` | 55440 | 56380 | 56025 | 58025 | tester |
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\a\.flashmart-dev\infra.ps1 start -Instance tester   # status, stop
+$env:POSTGRES_PORT = '55440'; $env:POSTGRES_PASSWORD = 'flashmart-local-only'; $env:TEST_REDIS_URL = 'redis://127.0.0.1:56380/15'
+npm.cmd run test:integration
+```
+
+Redis cho Windows là bản build từ mã nguồn chính thức của dự án cộng đồng `redis-windows/redis-windows` (đã kiểm SHA256 theo release); chỉ dùng cho test ở máy này. Khi đã cài Docker Desktop thì dùng lại cách bên dưới.
+
+**Khi máy có Docker:**
+
 - Project Compose `flashmart` (PostgreSQL, Redis, Mailpit) do TL quản lý. Agent không dừng, không khởi động lại.
 - Dev dùng database `flashmart_test` và Redis database 15 của infra chung.
 - Tester dùng PostgreSQL và Redis tạm của riêng mình, để không đụng test của dev:
@@ -150,3 +173,4 @@ Mỗi agent kết thúc bằng một báo cáo bằng tiếng Việt (rút gọn
 - Lớp chặn với agent, đã kiểm ngày 18/12/2026 bằng agent `ba`: hook chặn lệnh nguy hiểm có chạy cho lệnh shell của agent, và luật cấm ghi trong file agent có hiệu lực (thông báo có `Source: subagent-profile`). `AGENTS.md` được Kiro tự nạp cho mọi agent, nên file agent chỉ khai báo thêm `docs/team.md`.
 - Hook dò theo chữ trong lệnh, nên chặn cả lệnh chỉ in ra một chuỗi khớp luật, kể cả commit message trong `git commit -m`. Trong lệnh shell và commit message, không ghi tên lệnh nguy hiểm, `.kiro/hooks`, `guard-config.json` hay `permissions.yaml`; tả bằng lời thường.
 - Không chạy `/goal` hay workflow khác song song với team này, để hai bên không cùng sửa một phần code.
+- Kiro chỉ nạp agent và hook từ `.kiro/` của thư mục đang mở, lúc phiên chat bắt đầu. Khi cấu hình team chưa có trên `main`, TL chạy các vai trò bằng sub-agent đa năng với cùng lời giao việc; luật cấm ghi theo vai trò trong file agent khi đó không có hiệu lực, nên TL review mọi diff trước khi gộp.

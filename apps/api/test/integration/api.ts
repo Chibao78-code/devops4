@@ -1,4 +1,5 @@
 // Starts the api in-process on a free port, wired like src/main.ts but against the test database.
+import { JobProducer } from '@flashmart/jobs';
 import {
   closeServer,
   createLogger,
@@ -10,8 +11,16 @@ import {
 import type { Redis } from 'ioredis';
 import { createServer } from 'node:http';
 import type { Pool } from 'pg';
+import { AdminAuth } from '../../src/admin-auth.ts';
+import { AdminProducts } from '../../src/admin-products.ts';
 import { createApp } from '../../src/app.ts';
 import { Catalog } from '../../src/catalog.ts';
+import {
+  ClientIpResolver,
+  DEFAULT_TRUSTED_PROXY_CIDRS,
+  parseCidrList,
+  type ClientIpHeader,
+} from '../../src/client-ip.ts';
 import { createDatabase, createPool } from '../../src/db/client.ts';
 import { runMigrations } from '../../src/db/migrate.ts';
 import { seed } from '../../src/db/seed.ts';
@@ -19,11 +28,13 @@ import { createApiMetrics } from '../../src/metrics.ts';
 import { Orders } from '../../src/orders.ts';
 import { PaymentClient } from '../../src/payment-client.ts';
 import { Payments } from '../../src/payments.ts';
+import { RateLimits, type RateLimitConfig } from '../../src/rate-limit.ts';
 import { closeRedis, createRedis, redisReady } from '../../src/redis.ts';
 import {
   createDatabaseIfMissing,
   TEST_DATABASE,
   TEST_HMAC_SECRET,
+  TEST_JWT_SECRET,
   TEST_REDIS_URL,
   testDatabaseConfig,
   truncateAll,
@@ -82,6 +93,14 @@ export interface TestApi {
   close(): Promise<void>;
 }
 
+/** The defaults of S1-08 section 2.1, so every test runs with the production numbers unless it says otherwise. */
+export const DEFAULT_RATE_LIMITS: RateLimitConfig = {
+  windowSeconds: 60,
+  ordersPerCustomer: 10,
+  ordersPerIp: 1_200,
+  loginPerIp: 5,
+};
+
 export interface StartOptions {
   /** Defaults to Redis database 15. Point it at a closed port to simulate Redis being down. */
   redisUrl?: string;
@@ -92,6 +111,12 @@ export interface StartOptions {
   paymentTimeoutMs?: number;
   /** Defaults to a silent logger. Pass memoryLogger().logger to check log events. */
   logger?: Logger;
+  /** Small limits and windows, as RATE_LIMIT_* would set them (S1-08 section 7). */
+  rateLimits?: Partial<RateLimitConfig>;
+  /** TRUSTED_PROXY_CIDRS; defaults to loopback, so the test client is a trusted proxy. */
+  trustedProxyCidrs?: string;
+  clientIpHeader?: ClientIpHeader;
+  jwtSecret?: string;
 }
 
 export async function startApi(options: StartOptions = {}): Promise<TestApi> {
@@ -103,7 +128,17 @@ export async function startApi(options: StartOptions = {}): Promise<TestApi> {
     await redisReady(redis);
   }
   const apiMetrics = createApiMetrics(metrics.registry, pool);
+  // Real BullMQ queues on the test Redis, like src/main.ts: jobs land in Redis database 15.
+  const jobs = new JobProducer({ connection: redis, logger, registry: metrics.registry });
   const db = createDatabase(pool);
+  const limits = new RateLimits({
+    redis,
+    metrics: apiMetrics,
+    logger,
+    config: { ...DEFAULT_RATE_LIMITS, ...options.rateLimits },
+  });
+  const trusted = parseCidrList(options.trustedProxyCidrs ?? DEFAULT_TRUSTED_PROXY_CIDRS);
+  if (trusted === undefined) throw new Error('trustedProxyCidrs is not a CIDR list');
   const app = createApp({
     logger,
     metrics,
@@ -117,13 +152,25 @@ export async function startApi(options: StartOptions = {}): Promise<TestApi> {
         timeoutMs: options.paymentTimeoutMs ?? 2_000,
         metrics,
       }),
+      jobs,
+      limits,
     }),
     payments: new Payments({
       db,
       metrics: apiMetrics,
       logger,
       secret: TEST_HMAC_SECRET,
+      jobs,
     }),
+    adminAuth: new AdminAuth({
+      db,
+      metrics: apiMetrics,
+      logger,
+      limits,
+      jwtSecret: options.jwtSecret ?? TEST_JWT_SECRET,
+    }),
+    adminProducts: new AdminProducts({ db, redis, metrics: apiMetrics, logger, jobs }),
+    clientIp: new ClientIpResolver(trusted, options.clientIpHeader ?? 'x-forwarded-for'),
   });
   const server = createServer(app);
   const { port } = await listen(server, 0, '127.0.0.1');
@@ -134,6 +181,7 @@ export async function startApi(options: StartOptions = {}): Promise<TestApi> {
     redis,
     async close() {
       await closeServer(server);
+      await jobs.close();
       await closeRedis(redis);
       if (options.pool === undefined) await pool.end();
     },
