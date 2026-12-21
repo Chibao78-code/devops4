@@ -271,9 +271,11 @@ describe('checkout through the real payment-mock (S1-05 end to end)', () => {
       chaosToken: 'e2e-test-chaos-token-0123',
       secret: TEST_HMAC_SECRET,
       callbackUrl: `${shop.url}/api/payments/callback`,
+      callbackDelayMs: 0,
       callbackTimeoutMs: 2_000,
       callbackMaxAttempts: 3,
-      callbackRetryBaseMs: 50,
+      callbackBackoffBaseMs: 50,
+      callbackBackoffMaxMs: 1_000,
     });
     mockServer.on('request', mock.app);
   });
