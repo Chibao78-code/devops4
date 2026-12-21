@@ -109,10 +109,42 @@ describe('parseYamlSubset', () => {
     });
   });
 
+  it('reads block scalars: | keeps line breaks, > folds them, - and + chomp', () => {
+    const yaml = [
+      'jobs:',
+      '  a:',
+      '    steps:',
+      '      - run: |',
+      '          set -euo pipefail',
+      '          echo "# not a comment" \'x\' [',
+      '',
+      '            indented',
+      '      - name: folded',
+      '        options: >-',
+      '          --health-cmd "pg_isready"',
+      '          --health-interval 5s',
+      '      - keep: |+',
+      '          a',
+      '',
+      '    after: done',
+    ].join('\n');
+    assert.deepEqual(parseYamlSubset(yaml), {
+      jobs: {
+        a: {
+          steps: [
+            { run: 'set -euo pipefail\necho "# not a comment" \'x\' [\n\n  indented\n' },
+            { name: 'folded', options: '--health-cmd "pg_isready" --health-interval 5s' },
+            { keep: 'a\n\n' },
+          ],
+          after: 'done',
+        },
+      },
+    });
+  });
+
   it('refuses what it does not support, with the line', () => {
     const cases: [string, RegExp][] = [
-      ['a: |\n  text', /line 1: block scalars/],
-      ['a:\n  b: >-\n    text', /line 2: block scalars/],
+      ['a: |2\n  text', /line 1: block scalar indentation/],
       ['a: {b: c}', /line 1: unsupported YAML/],
       ['a: !!str x', /line 1: unsupported YAML/],
       ['a: *missing', /line 1: unknown alias/],
@@ -130,10 +162,14 @@ describe('parseYamlSubset', () => {
     }
   });
 
-  it('reads the Compose files of this repository', () => {
-    for (const path of ['deploy/compose/compose.yaml', 'deploy/compose/tools.yaml']) {
+  it('reads the Compose files and the CI workflow of this repository', () => {
+    for (const path of [
+      'deploy/compose/compose.yaml',
+      'deploy/compose/tools.yaml',
+      '.github/workflows/ci.yml',
+    ]) {
       const parsed = parseYamlSubset(repoFile(path));
-      assert.ok(isYamlMap(parsed) && isYamlMap(parsed['services']), path);
+      assert.ok(isYamlMap(parsed), path);
     }
     const compose = parseYamlSubset(repoFile('deploy/compose/compose.yaml'));
     assert.ok(isYamlMap(compose) && isYamlMap(compose['services']));

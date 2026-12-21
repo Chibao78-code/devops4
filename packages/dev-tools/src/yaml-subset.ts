@@ -1,10 +1,11 @@
-// A parser for the part of YAML that the Compose files of this repository use. The repository has no
-// YAML package (new dependencies need the TL), and the checks only need the structure: block mappings
-// and sequences, flow sequences (also over several lines), plain and quoted scalars, comments, anchors,
-// aliases and the merge key `<<`. Anything else (flow mappings, block scalars, tags, several
-// documents) throws a YamlSubsetError with its line, so a check built on this parser fails loudly
-// instead of misreading a file. Scalars stay strings, because Compose's own types do not matter to
-// the checks; a key without a value is null.
+// A parser for the part of YAML that the Compose files and workflows of this repository use. The
+// repository has no YAML package (new dependencies need the TL), and the checks only need the
+// structure: block mappings and sequences, flow sequences (also over several lines), plain and quoted
+// scalars, block scalars (`|`, `>`, with `-` or `+`), comments, anchors, aliases and the merge key
+// `<<`. Anything else (flow mappings, tags, indentation indicators, several documents) throws a
+// YamlSubsetError with its line, so a check built on this parser fails loudly instead of misreading a
+// file. Scalars stay strings, because the checks do not need YAML's types; a key without a value is
+// null.
 
 export type YamlValue = string | null | YamlValue[] | YamlMap;
 export interface YamlMap {
@@ -27,9 +28,13 @@ interface Line {
   indent: number;
   /** The content after the indent, without comment and trailing spaces. */
   text: string;
+  /** The raw lines of a block scalar (`key: |`, `- >-`) that this line starts. */
+  block?: string[];
 }
 
 const ANCHOR_NAME = /^[^\s,[\]{}]+$/;
+/** The header of a block scalar at the end of a line: `|` or `>`, then an optional chomping sign. */
+const BLOCK_HEADER = /(?:^|:\s+|^-\s+)([|>])([-+]?)$/;
 
 export function isYamlMap(value: YamlValue | undefined): value is YamlMap {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -109,9 +114,20 @@ function logicalLines(text: string): Line[] {
     if (/^(---|\.\.\.)(\s|$)/.test(body) || body.startsWith('%')) {
       throw new YamlSubsetError(number, 'directives and several documents are not supported');
     }
-    // Checked here, before the scalar's own lines are read as YAML: `key: |`, `- >-` and the like.
+    // A block scalar keeps its lines as they are: they are text, not YAML (no comments, no quotes).
+    if (BLOCK_HEADER.test(body)) {
+      const block: string[] = [];
+      for (let next = raw[i + 1]; next !== undefined; next = raw[i + 1]) {
+        const nextIndent = (/^ */.exec(next)?.[0] ?? '').length;
+        if (next.trim() !== '' && nextIndent <= indentText.length) break;
+        block.push(next);
+        i += 1;
+      }
+      lines.push({ number, indent: indentText.length, text: body, block });
+      continue;
+    }
     if (/(?:^|:\s+|^-\s+)[|>][-+0-9]*$/.test(body)) {
-      throw new YamlSubsetError(number, 'block scalars (| and >) are not supported');
+      throw new YamlSubsetError(number, 'block scalar indentation indicators are not supported');
     }
     let depth = bracketDepth(body, number);
     while (depth > 0) {
@@ -282,7 +298,7 @@ class Parser {
         // A mapping that starts on the dash line: read that line again as its first key, at the
         // column of the key, so the next keys (indented to that column) join the same mapping.
         const column = indent + line.text.length - rest.length;
-        this.#lines[this.#pos] = { number: line.number, indent: column, text: rest };
+        this.#lines[this.#pos] = { ...line, indent: column, text: rest };
         items.push(this.#parseMapping(column));
       } else {
         this.#pos += 1;
@@ -306,7 +322,11 @@ class Parser {
       text = text.slice(anchored[0].length);
     }
     let value: YamlValue;
-    if (text !== '') {
+    if (line.block !== undefined) {
+      const header = /^([|>])([-+]?)$/.exec(text);
+      if (!header) throw new YamlSubsetError(line.number, `bad block scalar header: ${text}`);
+      value = blockScalarValue(header[1] as '|' | '>', header[2] ?? '', line.block, line.number);
+    } else if (text !== '') {
       value = this.#parseInline(text, line.number);
     } else {
       const next = this.#peek();
@@ -348,6 +368,47 @@ class Parser {
     }
     return parseScalar(text, line);
   }
+}
+
+/**
+ * The value of a block scalar. `|` keeps the line breaks; `>` folds the lines of a paragraph into one
+ * line (more indented lines keep their breaks). Chomping: clip (one final line break, the default),
+ * `-` strip (none), `+` keep (all).
+ */
+function blockScalarValue(style: '|' | '>', chomp: string, lines: string[], line: number): string {
+  const first = lines.find((text) => text.trim() !== '');
+  if (first === undefined) return chomp === '+' ? '\n'.repeat(lines.length) : '';
+  const indent = (/^ */.exec(first)?.[0] ?? '').length;
+  const content = lines.map((text) => {
+    if (text.trim() === '') return '';
+    if ((/^ */.exec(text)?.[0] ?? '').length < indent) {
+      throw new YamlSubsetError(line, 'a line of the block scalar is indented less than its first');
+    }
+    return text.slice(indent);
+  });
+  let trailing = 0;
+  while (content.at(-1) === '') {
+    content.pop();
+    trailing += 1;
+  }
+  const text = style === '|' ? content.join('\n') : fold(content);
+  if (chomp === '-') return text;
+  if (chomp === '+') return `${text}\n${'\n'.repeat(trailing)}`;
+  return `${text}\n`;
+}
+
+/** Folding of `>`: a line break between two lines of text becomes a space, an empty line a break. */
+function fold(lines: string[]): string {
+  let out = lines[0] ?? '';
+  for (let i = 1; i < lines.length; i += 1) {
+    const current = lines[i] as string;
+    const previous = lines[i - 1] as string;
+    if (current === '') out += '\n';
+    else if (previous === '') out += current;
+    else if (current.startsWith(' ') || previous.startsWith(' ')) out += `\n${current}`;
+    else out += ` ${current}`;
+  }
+  return out;
 }
 
 /** `<<` merges: keys written in the mapping win, then the first merged mapping, then the next. */

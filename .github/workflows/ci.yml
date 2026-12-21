@@ -68,7 +68,7 @@ jobs:
       - run: npm ci
       - run: npm test
 
-  # Integration tests against real PostgreSQL and Redis (S1-13), the same images as
+  # Integration tests against real PostgreSQL, Redis and Mailpit (S1-13), the same images as
   # deploy/compose/compose.yaml. The tests own the database flashmart_test and Redis database 15.
   integration:
     name: integration
@@ -98,12 +98,27 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
+      # The worker tests send and read the confirmation e-mails (S1-07, BUG-005); same image as
+      # compose.yaml.
+      mailpit:
+        image: axllent/mailpit:v1.35.1
+        ports:
+          - 1025:1025 # SMTP
+          - 8025:8025 # web UI and API, where the tests read the messages
+        options: >-
+          --health-cmd "/mailpit readyz"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     env:
       POSTGRES_HOST: 127.0.0.1
       POSTGRES_PORT: 5432
       POSTGRES_USER: flashmart
       POSTGRES_PASSWORD: flashmart-ci
       TEST_REDIS_URL: redis://127.0.0.1:6379/15
+      TEST_SMTP_HOST: 127.0.0.1
+      TEST_SMTP_PORT: 1025
+      TEST_MAILPIT_URL: http://127.0.0.1:8025
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
