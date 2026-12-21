@@ -9,6 +9,7 @@
 // result "duplicate" and changes nothing. The UNIQUE constraint makes this hold under concurrency.
 // Order status changes are conditional on pending_payment, so a late callback can never overwrite
 // an order the worker has already expired (section 5.3).
+import type { JobProducer } from '@flashmart/jobs';
 import type { Logger } from '@flashmart/telemetry';
 import { and, eq, sql } from 'drizzle-orm';
 import { createHmac, timingSafeEqual } from 'node:crypto';
@@ -100,6 +101,7 @@ export interface PaymentsDeps {
   metrics: ApiMetrics;
   logger: Logger;
   secret: string;
+  jobs: Pick<JobProducer, 'enqueueOrderPaid'>;
 }
 
 /** What the transaction decided (decision table, spec section 5.2, rows 5 to 9). */
@@ -287,8 +289,10 @@ export class Payments {
           },
           'order.paid',
         );
-        // The order-paid job (BR-P38) is enqueued here by task S1-07: after commit, never inside
-        // the transaction (spec section 5.3).
+        // The order-paid job (BR-P38, TL D12): after commit, never inside the transaction (spec
+        // section 5.3), and after the metrics above so a slow Redis cannot delay them. It never
+        // throws: a failure is logged as job.enqueue_failed and counted.
+        await this.#deps.jobs.enqueueOrderPaid(payload.order_id);
         break;
       }
       case 'payment_failed':

@@ -1,4 +1,5 @@
 // Starts the api in-process on a free port, wired like src/main.ts but against the test database.
+import { JobProducer } from '@flashmart/jobs';
 import {
   closeServer,
   createLogger,
@@ -103,6 +104,8 @@ export async function startApi(options: StartOptions = {}): Promise<TestApi> {
     await redisReady(redis);
   }
   const apiMetrics = createApiMetrics(metrics.registry, pool);
+  // Real BullMQ queues on the test Redis, like src/main.ts: jobs land in Redis database 15.
+  const jobs = new JobProducer({ connection: redis, logger, registry: metrics.registry });
   const db = createDatabase(pool);
   const app = createApp({
     logger,
@@ -117,12 +120,14 @@ export async function startApi(options: StartOptions = {}): Promise<TestApi> {
         timeoutMs: options.paymentTimeoutMs ?? 2_000,
         metrics,
       }),
+      jobs,
     }),
     payments: new Payments({
       db,
       metrics: apiMetrics,
       logger,
       secret: TEST_HMAC_SECRET,
+      jobs,
     }),
   });
   const server = createServer(app);
@@ -134,6 +139,7 @@ export async function startApi(options: StartOptions = {}): Promise<TestApi> {
     redis,
     async close() {
       await closeServer(server);
+      await jobs.close();
       await closeRedis(redis);
       if (options.pool === undefined) await pool.end();
     },
