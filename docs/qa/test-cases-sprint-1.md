@@ -1,19 +1,24 @@
-# Test case Sprint 1 (bản nháp)
+# Test case Sprint 1
 
-> Người viết: QA-1. Cập nhật 17/12/2026, bản nháp đợt 1.
-> Chiến lược: [test-strategy.md](test-strategy.md). Mẫu báo bug: [bug-template.md](bug-template.md).
-> AC nguồn: plan.md mục 5, Sprint 1. Mã AC của đặc tả BA (`AC-S1-<task>-<nn>`) được điền vào cột "AC liên quan" khi `docs/specs/` được merge.
+> Người viết: QA-1 (bản nháp 17/12/2026); tester thêm cột "Trạng thái" và cập nhật phần cách đọc ngày 21/12/2026.
+> Chiến lược: [test-strategy.md](test-strategy.md). Mẫu báo bug: [bug-template.md](bug-template.md). Bug: [bugs/](bugs/). Kết quả chi tiết và bảng AC → TC của đặc tả: [reports/sprint-1-wave-1.md](reports/sprint-1-wave-1.md).
+> AC nguồn: plan.md mục 5, Sprint 1. Ánh xạ mã AC của đặc tả (`AC-S1-<task>-<nn>`) sang TC nằm trong báo cáo của từng đợt kiểm; cột "AC liên quan" dưới đây chưa điền.
 
 ## 1. Cách đọc
 
 - **Mã:** `TC-S1-<task>-<nn>`. Không dùng lại mã đã xoá.
-- **Loại:** `unit`; `integration` (PostgreSQL, Redis thật); `contract` (đối chiếu OpenAPI); `e2e` (trình duyệt, k6, hoặc cả stack trong Docker); `manual`.
+- **Loại:** `unit`; `integration` (PostgreSQL, Redis thật); `contract` (đối chiếu OpenAPI); `e2e` (trình duyệt, k6, hoặc cả stack); `manual`.
 - **Priority:** P1 chạy trong mọi lần regression và chặn release; P2 chạy trong regression cuối sprint; P3 chạy khi có thời gian (test-strategy.md mục 7.3).
-- **Phụ trách:** người viết hoặc chạy test, đề xuất theo team.md (QA-2: integration và contract; QA-3: E2E, k6, manual trên chế độ full; Dev: unit test của package mình).
+- **Phụ trách:** người viết hoặc chạy test, đề xuất theo team.md (QA-2: integration và contract; QA-3: E2E, k6, manual trên chế độ full; Dev: unit test của package mình). Từ 18/12/2026 tester làm cả ba phần QA.
 - **Cần đặc tả / quyết định:** điểm phải chốt trước khi case thành bản chính thức. Mã `Q-nn` tra ở mục 5. Dấu `—` nghĩa là không phụ thuộc.
-- **Hiện trạng** (chỉ có ở S1-01, task duy nhất đã có code): test tự động đã có trong `packages/telemetry/test/`.
+- **Hiện trạng** (chỉ có ở S1-01, viết ngày 17/12): test tự động đã có trong `packages/telemetry/test/`.
+- **Trạng thái:** kết quả của lần kiểm gần nhất, ghi kèm ngày ở tiêu đề cột.
+  - `Pass`: đã chạy, đạt. Ghi chú trong ngoặc nói cách kiểm khi không phải hộp đen qua Caddy, ví dụ `(integration)`, `(unit)`, `(đọc Dockerfile)`.
+  - `Fail: BUG-nnn (Sx)`: đã chạy, không đạt; xem file bug. `Fail một phần`: phần lớn đạt, một kết quả mong đợi không đạt.
+  - `Chưa kiểm được: <lý do>`: máy này thiếu công cụ (Docker, CI) hoặc thiếu task phụ thuộc (web S1-09).
+  - `Chưa chạy: <lý do>`: task chưa gộp vào branch đang kiểm, hoặc case P3 chưa tới lượt.
 - **`API_URL`:** api gọi thẳng trong test integration. **`BASE_URL`:** cổng vào Caddy (test-strategy.md mục 5.3).
-- **ĐK chung** (điều kiện trước của mọi case integration): database `flashmart_test_<chủ>` đã migrate và seed; dữ liệu đơn đã reset (test-strategy.md mục 4.3); Redis DB riêng đã xoá; mọi công tắc chaos tắt; secret của test có trong biến môi trường; api, worker, payment-mock chạy với cấu hình mặc định.
+- **ĐK chung** (điều kiện trước của mọi case integration): database `flashmart_test` và Redis DB 15 của instance portable của người chạy, đã migrate và seed (test-strategy.md mục 4); mọi công tắc chaos tắt; secret của test có trong biến môi trường; api, worker, payment-mock chạy với cấu hình mặc định.
 
 ## 2. Truy vết AC của plan → test case
 
@@ -54,23 +59,23 @@
 
 AC trong plan: "Có unit test; mọi service dùng chung".
 
-| ID | Tiêu đề | Loại | Priority | Phụ trách | Hiện trạng | Cần đặc tả / quyết định | AC liên quan |
-|---|---|---|---|---|---|---|---|
-| TC-S1-01-01 | Log JSON đúng các trường của architecture.md mục 7.3 | unit | P1 | DEV-1 | Có | — | |
-| TC-S1-01-02 | Log che dữ liệu nhạy cảm | unit | P1 | DEV-1 | Một phần | TL, DEV-1: Q-26 | |
-| TC-S1-01-03 | `request_id` qua AsyncLocalStorage | unit | P1 | DEV-1 | Có | — | |
-| TC-S1-01-04 | Metrics HTTP theo route mẫu và access log | unit | P1 | DEV-1 | Có | — | |
-| TC-S1-01-05 | Helper kiểm label bị cấm | unit | P1 | DEV-1 | Một phần | TL, DEV-1: Q-30 | |
-| TC-S1-01-06 | `flashmart_build_info` và `flashmart_chaos_fault_enabled` | unit | P2 | DEV-1 | Có | — | |
-| TC-S1-01-07 | `/readyz` theo kiểm tra phụ thuộc | unit | P1 | DEV-1 | Có | — | |
-| TC-S1-01-08 | Tắt máy an toàn (unit) | unit | P1 | DEV-1 | Có | — | |
-| TC-S1-01-09 | Đọc cấu hình bằng zod | unit | P2 | DEV-1 | Có | — | |
-| TC-S1-01-10 | Khoá an toàn của chaos | unit | P1 | DEV-1 | Có | — | |
-| TC-S1-01-11 | Endpoint của cổng nội bộ | unit | P1 | DEV-1 | Gần đủ | — | |
-| TC-S1-01-12 | Ghi log khi process crash | unit | P3 | DEV-1 | Chưa | — | |
-| TC-S1-01-13 | Mọi service dùng chung `packages/telemetry` | integration | P1 | QA-2 | Chưa (đợt 2) | — | |
-| TC-S1-01-14 | Log của các service không lộ dữ liệu nhạy cảm | integration | P1 | QA-2 | Chưa (đợt 2) | TL, DEV-1: Q-26 | |
-| TC-S1-01-15 | Metrics của các service không có label bị cấm | integration | P1 | QA-2 | Chưa (đợt 2) | — | |
+| ID | Tiêu đề | Loại | Priority | Phụ trách | Hiện trạng | Cần đặc tả / quyết định | AC liên quan | Trạng thái (21/12/2026) |
+|---|---|---|---|---|---|---|---|---|
+| TC-S1-01-01 | Log JSON đúng các trường của architecture.md mục 7.3 | unit | P1 | DEV-1 | Có | — | | Pass |
+| TC-S1-01-02 | Log che dữ liệu nhạy cảm | unit | P1 | DEV-1 | Một phần | TL, DEV-1: Q-26 | | Pass theo danh sách của architecture.md 7.3; cấp lồng 2 và `x-signature` không bị che, chờ Q-26 |
+| TC-S1-01-03 | `request_id` qua AsyncLocalStorage | unit | P1 | DEV-1 | Có | — | | Pass |
+| TC-S1-01-04 | Metrics HTTP theo route mẫu và access log | unit | P1 | DEV-1 | Có | — | | Pass |
+| TC-S1-01-05 | Helper kiểm label bị cấm | unit | P1 | DEV-1 | Một phần | TL, DEV-1: Q-30 | | Pass |
+| TC-S1-01-06 | `flashmart_build_info` và `flashmart_chaos_fault_enabled` | unit | P2 | DEV-1 | Có | — | | Pass |
+| TC-S1-01-07 | `/readyz` theo kiểm tra phụ thuộc | unit | P1 | DEV-1 | Có | — | | Pass |
+| TC-S1-01-08 | Tắt máy an toàn (unit) | unit | P1 | DEV-1 | Có | — | | Pass (unit); SIGTERM thật chưa kiểm được trên Windows |
+| TC-S1-01-09 | Đọc cấu hình bằng zod | unit | P2 | DEV-1 | Có | — | | Pass |
+| TC-S1-01-10 | Khoá an toàn của chaos | unit | P1 | DEV-1 | Có | — | | Pass |
+| TC-S1-01-11 | Endpoint của cổng nội bộ | unit | P1 | DEV-1 | Gần đủ | — | | Pass |
+| TC-S1-01-12 | Ghi log khi process crash | unit | P3 | DEV-1 | Chưa | — | | Chưa chạy (P3) |
+| TC-S1-01-13 | Mọi service dùng chung `packages/telemetry` | integration | P1 | QA-2 | Chưa (đợt 2) | — | | Pass |
+| TC-S1-01-14 | Log của các service không lộ dữ liệu nhạy cảm | integration | P1 | QA-2 | Chưa (đợt 2) | TL, DEV-1: Q-26 | | Pass |
+| TC-S1-01-15 | Metrics của các service không có label bị cấm | integration | P1 | QA-2 | Chưa (đợt 2) | — | | Pass |
 
 #### TC-S1-01-01 · Log JSON đúng các trường của architecture.md mục 7.3
 - **Điều kiện trước:** logger tạo bằng `createLogger` với `service`, `env`, `version`, ghi vào stream trong bộ nhớ.
@@ -211,15 +216,15 @@ AC trong plan: "Có unit test; mọi service dùng chung".
 
 AC trong plan: "Chạy lại migrate và seed nhiều lần không lỗi".
 
-| ID | Tiêu đề | Loại | Priority | Phụ trách | Cần đặc tả / quyết định | AC liên quan |
-|---|---|---|---|---|---|---|
-| TC-S1-02-01 | Migrate trên database trống tạo đúng schema | integration | P1 | DEV-2, QA-2 | — | |
-| TC-S1-02-02 | Chạy migrate lặp lại | integration | P1 | DEV-2, QA-2 | — | |
-| TC-S1-02-03 | Chạy seed lặp lại | integration | P1 | DEV-2, QA-2 | BA-1, DEV-2: Q-02 | |
-| TC-S1-02-04 | Seed khi đã có đơn hàng | integration | P2 | QA-2 | BA-1, DEV-2: Q-02 | |
-| TC-S1-02-05 | Ràng buộc, và chỗ cố ý chưa có ràng buộc | integration | P2 | QA-2 | — | |
-| TC-S1-02-06 | Migration chỉ thêm, không xoá hay đổi tên | manual | P2 | QA-2 | — | |
-| TC-S1-02-07 | Dữ liệu seed an toàn | integration | P2 | QA-2 | — | |
+| ID | Tiêu đề | Loại | Priority | Phụ trách | Cần đặc tả / quyết định | AC liên quan | Trạng thái (21/12/2026) |
+|---|---|---|---|---|---|---|---|
+| TC-S1-02-01 | Migrate trên database trống tạo đúng schema | integration | P1 | DEV-2, QA-2 | — | | Pass |
+| TC-S1-02-02 | Chạy migrate lặp lại | integration | P1 | DEV-2, QA-2 | — | | Pass |
+| TC-S1-02-03 | Chạy seed lặp lại | integration | P1 | DEV-2, QA-2 | BA-1, DEV-2: Q-02 | | Pass |
+| TC-S1-02-04 | Seed khi đã có đơn hàng | integration | P2 | QA-2 | BA-1, DEV-2: Q-02 | | Pass |
+| TC-S1-02-05 | Ràng buộc, và chỗ cố ý chưa có ràng buộc | integration | P2 | QA-2 | — | | Pass |
+| TC-S1-02-06 | Migration chỉ thêm, không xoá hay đổi tên | manual | P2 | QA-2 | — | | Pass (đọc migration) |
+| TC-S1-02-07 | Dữ liệu seed an toàn | integration | P2 | QA-2 | — | | Pass |
 
 #### TC-S1-02-01 · Migrate trên database trống tạo đúng schema
 - **Điều kiện trước:** database `flashmart_test_<chủ>` vừa tạo, trống.
@@ -270,16 +275,16 @@ AC trong plan: "Chạy lại migrate và seed nhiều lần không lỗi".
 
 AC trong plan: "Test kiểm tra đúng header cho từng route".
 
-| ID | Tiêu đề | Loại | Priority | Phụ trách | Cần đặc tả / quyết định | AC liên quan |
-|---|---|---|---|---|---|---|
-| TC-S1-03-01 | `GET /api/public/products`: hợp đồng và header | integration, contract | P1 | QA-2 | BA-1: Q-01, Q-31 | |
-| TC-S1-03-02 | `GET /api/public/products/:id`: hợp đồng và header | integration, contract | P1 | QA-2 | BA-1: Q-01 | |
-| TC-S1-03-03 | Cache-aside bằng Redis | integration | P1 | QA-2 | — | |
-| TC-S1-03-04 | Sản phẩm không tồn tại, id sai định dạng | integration | P2 | QA-2 | BA-1: Q-09 | |
-| TC-S1-03-05 | Phản hồi 5xx của api có `no-store` | integration | P1 | QA-2 | — | |
-| TC-S1-03-06 | Redis lỗi khi xem sản phẩm | integration | P2 | QA-2 | BA-1: Q-06 | |
-| TC-S1-03-07 | Sản phẩm đang flash sale | integration | P2 | QA-2 | BA-1: Q-10 | |
-| TC-S1-03-08 | Công tắc `cache_errors` | integration | P3 | QA-2 | — | |
+| ID | Tiêu đề | Loại | Priority | Phụ trách | Cần đặc tả / quyết định | AC liên quan | Trạng thái (21/12/2026) |
+|---|---|---|---|---|---|---|---|
+| TC-S1-03-01 | `GET /api/public/products`: hợp đồng và header | integration, contract | P1 | QA-2 | BA-1: Q-01, Q-31 | | Pass |
+| TC-S1-03-02 | `GET /api/public/products/:id`: hợp đồng và header | integration, contract | P1 | QA-2 | BA-1: Q-01 | | Pass |
+| TC-S1-03-03 | Cache-aside bằng Redis | integration | P1 | QA-2 | — | | Pass |
+| TC-S1-03-04 | Sản phẩm không tồn tại, id sai định dạng | integration | P2 | QA-2 | BA-1: Q-09 | | Pass |
+| TC-S1-03-05 | Phản hồi 5xx của api có `no-store` | integration | P1 | QA-2 | — | | Pass (integration) |
+| TC-S1-03-06 | Redis lỗi khi xem sản phẩm | integration | P2 | QA-2 | BA-1: Q-06 | | Pass (integration) |
+| TC-S1-03-07 | Sản phẩm đang flash sale | integration | P2 | QA-2 | BA-1: Q-10 | | Pass |
+| TC-S1-03-08 | Công tắc `cache_errors` | integration | P3 | QA-2 | — | | Chưa chạy: công tắc `cache_errors` chưa có (P3) |
 
 #### TC-S1-03-01 · `GET /api/public/products`: hợp đồng và header
 - **Điều kiện trước:** ĐK chung.
@@ -330,17 +335,17 @@ AC trong plan: "Test kiểm tra đúng header cho từng route".
 
 AC trong plan: "Test 200 request đồng thời không làm tồn kho âm".
 
-| ID | Tiêu đề | Loại | Priority | Phụ trách | Cần đặc tả / quyết định | AC liên quan |
-|---|---|---|---|---|---|---|
-| TC-S1-04-01 | 200 request đặt hàng đồng thời không làm tồn kho âm | integration | P1 | QA-2 | BA-1: Q-03, Q-05, Q-07 | |
-| TC-S1-04-02 | Ca âm: bản bán vượt phải bị phát hiện | integration | P2 | QA-2 | — | |
-| TC-S1-04-03 | Đặt hàng thành công | integration, contract | P1 | QA-2 | BA-1: Q-03 | |
-| TC-S1-04-04 | Hết hàng: 409 và rollback | integration | P1 | QA-2 | BA-1: Q-03 | |
-| TC-S1-04-05 | Đơn nhiều sản phẩm: một sản phẩm hết thì rollback cả đơn | integration | P1 | QA-2 | BA-1: Q-03 | |
-| TC-S1-04-06 | Kiểm tra input | integration | P2 | QA-2 | BA-1: Q-03, Q-04 | |
-| TC-S1-04-07 | Giá và giới hạn của flash sale | integration | P2 | QA-2 | BA-1: Q-10 | |
-| TC-S1-04-08 | Cổng thanh toán lỗi hoặc chậm khi tạo phiên | integration | P2 | QA-2 | BA-1, BA-2: Q-07 | |
-| TC-S1-04-09 | Xem trạng thái đơn; header của `/api/orders*` | integration, contract | P1 | QA-2 | BA-1: Q-08 | |
+| ID | Tiêu đề | Loại | Priority | Phụ trách | Cần đặc tả / quyết định | AC liên quan | Trạng thái (21/12/2026) |
+|---|---|---|---|---|---|---|---|
+| TC-S1-04-01 | 200 request đặt hàng đồng thời không làm tồn kho âm | integration | P1 | QA-2 | BA-1: Q-03, Q-05, Q-07 | | Pass |
+| TC-S1-04-02 | Ca âm: bản bán vượt phải bị phát hiện | integration | P2 | QA-2 | — | | Pass |
+| TC-S1-04-03 | Đặt hàng thành công | integration, contract | P1 | QA-2 | BA-1: Q-03 | | Pass |
+| TC-S1-04-04 | Hết hàng: 409 và rollback | integration | P1 | QA-2 | BA-1: Q-03 | | Pass |
+| TC-S1-04-05 | Đơn nhiều sản phẩm: một sản phẩm hết thì rollback cả đơn | integration | P1 | QA-2 | BA-1: Q-03 | | Pass |
+| TC-S1-04-06 | Kiểm tra input | integration | P2 | QA-2 | BA-1: Q-03, Q-04 | | Fail một phần: BUG-004 (S3) |
+| TC-S1-04-07 | Giá và giới hạn của flash sale | integration | P2 | QA-2 | BA-1: Q-10 | | Pass |
+| TC-S1-04-08 | Cổng thanh toán lỗi hoặc chậm khi tạo phiên | integration | P2 | QA-2 | BA-1, BA-2: Q-07 | | Pass |
+| TC-S1-04-09 | Xem trạng thái đơn; header của `/api/orders*` | integration, contract | P1 | QA-2 | BA-1: Q-08 | | Pass |
 
 #### TC-S1-04-01 · 200 request đặt hàng đồng thời không làm tồn kho âm
 - **Điều kiện trước:** ĐK chung; sản phẩm flash sale có `initial = available = 100`; 200 `customer_ref` khác nhau (`qa-<runId>-1` đến `qa-<runId>-200`); rate limit không chặn test (ngưỡng theo IP cho phép 200 request trong một cửa sổ, hoặc có cấu hình riêng cho test, Q-05); payment-mock chạy, hoặc `POST /sessions` được thay bằng stub, để bước tạo phiên không làm request lỗi; pool kết nối của api theo cấu hình thật.
@@ -413,14 +418,14 @@ AC trong plan: "Test 200 request đồng thời không làm tồn kho âm".
 
 AC trong plan: "Callback sai chữ ký bị từ chối".
 
-| ID | Tiêu đề | Loại | Priority | Phụ trách | Cần đặc tả / quyết định | AC liên quan |
-|---|---|---|---|---|---|---|
-| TC-S1-05-01 | Tạo phiên thanh toán đúng hợp đồng | contract | P1 | QA-2 | BA-2: Q-01, Q-22 | |
-| TC-S1-05-02 | Trang thanh toán và callback thành công | e2e | P1 | QA-3 | BA-2: Q-22 | |
-| TC-S1-05-03 | Callback sai chữ ký bị từ chối | integration | P1 | QA-2 | BA-2: Q-16 | |
-| TC-S1-05-04 | Test vector HMAC chung cho phía ký và phía kiểm | unit | P1 | DEV-4, DEV-3 | BA-2: Q-16 | |
-| TC-S1-05-05 | Thanh toán thất bại | integration | P2 | QA-2 | BA-2: Q-18 | |
-| TC-S1-05-06 | Công tắc chaos của payment-mock | integration | P2 | QA-2 | BA-2: Q-23 | |
+| ID | Tiêu đề | Loại | Priority | Phụ trách | Cần đặc tả / quyết định | AC liên quan | Trạng thái (21/12/2026) |
+|---|---|---|---|---|---|---|---|
+| TC-S1-05-01 | Tạo phiên thanh toán đúng hợp đồng | contract | P1 | QA-2 | BA-2: Q-01, Q-22 | | Pass |
+| TC-S1-05-02 | Trang thanh toán và callback thành công | e2e | P1 | QA-3 | BA-2: Q-22 | | Pass (qua Caddy, không trình duyệt) |
+| TC-S1-05-03 | Callback sai chữ ký bị từ chối | integration | P1 | QA-2 | BA-2: Q-16 | | Pass |
+| TC-S1-05-04 | Test vector HMAC chung cho phía ký và phía kiểm | unit | P1 | DEV-4, DEV-3 | BA-2: Q-16 | | Pass (unit) |
+| TC-S1-05-05 | Thanh toán thất bại | integration | P2 | QA-2 | BA-2: Q-18 | | Pass |
+| TC-S1-05-06 | Công tắc chaos của payment-mock | integration | P2 | QA-2 | BA-2: Q-23 | | Pass |
 
 #### TC-S1-05-01 · Tạo phiên thanh toán đúng hợp đồng
 - **Điều kiện trước:** payment-mock chạy; api có thể thay đích gọi bằng stub ghi lại request.
@@ -474,14 +479,14 @@ AC trong plan: "Callback sai chữ ký bị từ chối".
 
 AC trong plan: "Gửi cùng callback 2 lần chỉ xử lý 1 lần, metric duplicate tăng".
 
-| ID | Tiêu đề | Loại | Priority | Phụ trách | Cần đặc tả / quyết định | AC liên quan |
-|---|---|---|---|---|---|---|
-| TC-S1-06-01 | Gửi cùng callback 2 lần liên tiếp | integration | P1 | QA-2 | BA-2: Q-16 | |
-| TC-S1-06-02 | Callback trùng đến đồng thời | integration | P1 | QA-2 | BA-2: Q-16 | |
-| TC-S1-06-03 | Callback thành công đến sau khi đơn đã hết hạn | integration | P2 | QA-2 | BA-2: Q-15, Q-17 | |
-| TC-S1-06-04 | Callback bất thường | integration | P2 | QA-2 | BA-2: Q-17 | |
-| TC-S1-06-05 | Metric và header của callback | integration | P2 | QA-2 | — | |
-| TC-S1-06-06 | Callback trùng từ đầu đến cuối bằng chaos | e2e | P2 | QA-3 | — | |
+| ID | Tiêu đề | Loại | Priority | Phụ trách | Cần đặc tả / quyết định | AC liên quan | Trạng thái (21/12/2026) |
+|---|---|---|---|---|---|---|---|
+| TC-S1-06-01 | Gửi cùng callback 2 lần liên tiếp | integration | P1 | QA-2 | BA-2: Q-16 | | Pass |
+| TC-S1-06-02 | Callback trùng đến đồng thời | integration | P1 | QA-2 | BA-2: Q-16 | | Pass |
+| TC-S1-06-03 | Callback thành công đến sau khi đơn đã hết hạn | integration | P2 | QA-2 | BA-2: Q-15, Q-17 | | Pass |
+| TC-S1-06-04 | Callback bất thường | integration | P2 | QA-2 | BA-2: Q-17 | | Pass |
+| TC-S1-06-05 | Metric và header của callback | integration | P2 | QA-2 | — | | Pass |
+| TC-S1-06-06 | Callback trùng từ đầu đến cuối bằng chaos | e2e | P2 | QA-3 | — | | Pass (qua API, chưa có web) |
 
 #### TC-S1-06-01 · Gửi cùng callback 2 lần liên tiếp
 - **Điều kiện trước:** ĐK chung; một đơn `pending_payment`; callback hợp lệ `C` có một `provider_txn_id`.
@@ -520,18 +525,18 @@ AC trong plan: "Gửi cùng callback 2 lần chỉ xử lý 1 lần, metric dupl
 
 AC trong plan: "Đơn không thanh toán tự huỷ sau 15 phút và trả lại tồn kho".
 
-| ID | Tiêu đề | Loại | Priority | Phụ trách | Cần đặc tả / quyết định | AC liên quan |
-|---|---|---|---|---|---|---|
-| TC-S1-07-01 | Đơn không thanh toán tự huỷ và trả tồn kho | integration | P1 | QA-2 | BA-2, DEV-3, DEV-4: Q-15 | |
-| TC-S1-07-02 | Cấu hình mặc định là 15 phút | integration | P1 | QA-2 | — | |
-| TC-S1-07-03 | Đợi 15 phút thật | manual | P2 | QA-3 | — | |
-| TC-S1-07-04 | Thanh toán và hết hạn xảy ra cùng lúc | integration | P1 | QA-2 | BA-2: Q-15, Q-17 | |
-| TC-S1-07-05 | Job hết hạn chạy lặp, hoặc gặp đơn đã thanh toán | integration | P1 | QA-2 | — | |
-| TC-S1-07-06 | Email xác nhận | integration | P1 | QA-2 | BA-2: Q-19 | |
-| TC-S1-07-07 | Job xoá cache khi đổi giá | integration | P2 | QA-2 | BA-2: Q-20 | |
-| TC-S1-07-08 | Job metric nghiệp vụ | integration | P2 | QA-2 | BA-2: Q-21 | |
-| TC-S1-07-09 | Gửi email lỗi | integration | P3 | QA-2 | BA-2: Q-20 | |
-| TC-S1-07-10 | Worker tắt máy an toàn khi đang xử lý job | e2e | P2 | QA-3 | DEV-4: Q-29 | |
+| ID | Tiêu đề | Loại | Priority | Phụ trách | Cần đặc tả / quyết định | AC liên quan | Trạng thái (21/12/2026) |
+|---|---|---|---|---|---|---|---|
+| TC-S1-07-01 | Đơn không thanh toán tự huỷ và trả tồn kho | integration | P1 | QA-2 | BA-2, DEV-3, DEV-4: Q-15 | | Pass (đợi 15 phút thật) |
+| TC-S1-07-02 | Cấu hình mặc định là 15 phút | integration | P1 | QA-2 | — | | Pass |
+| TC-S1-07-03 | Đợi 15 phút thật | manual | P2 | QA-3 | — | | Pass (không có trang trạng thái đơn: S1-09) |
+| TC-S1-07-04 | Thanh toán và hết hạn xảy ra cùng lúc | integration | P1 | QA-2 | BA-2: Q-15, Q-17 | | Pass (integration) |
+| TC-S1-07-05 | Job hết hạn chạy lặp, hoặc gặp đơn đã thanh toán | integration | P1 | QA-2 | — | | Pass (integration) |
+| TC-S1-07-06 | Email xác nhận | integration | P1 | QA-2 | BA-2: Q-19 | | Pass |
+| TC-S1-07-07 | Job xoá cache khi đổi giá | integration | P2 | QA-2 | BA-2: Q-20 | | Fail: BUG-003 (S3); đổi giá và revalidate của web chưa kiểm được (S1-08, S1-09) |
+| TC-S1-07-08 | Job metric nghiệp vụ | integration | P2 | QA-2 | BA-2: Q-21 | | Gauge nghiệp vụ: Pass; `flashmart_queue_oldest_waiting_seconds`: Fail, BUG-002 (S2) |
+| TC-S1-07-09 | Gửi email lỗi | integration | P3 | QA-2 | BA-2: Q-20 | | Pass (integration) |
+| TC-S1-07-10 | Worker tắt máy an toàn khi đang xử lý job | e2e | P2 | QA-3 | DEV-4: Q-29 | | Chưa kiểm được: cần container Linux |
 
 #### TC-S1-07-01 · Đơn không thanh toán tự huỷ và trả tồn kho
 - **Điều kiện trước:** ĐK chung; api và worker chạy với thời gian sống của đơn rút ngắn cho test, ví dụ 3 giây (tên biến theo Q-15).
@@ -590,17 +595,17 @@ AC trong plan: "Đơn không thanh toán tự huỷ sau 15 phút và trả lại
 
 AC trong plan: "Đổi giá tạo job xoá cache; vượt rate limit trả 429".
 
-| ID | Tiêu đề | Loại | Priority | Phụ trách | Cần đặc tả / quyết định | AC liên quan |
-|---|---|---|---|---|---|---|
-| TC-S1-08-01 | Đăng nhập admin và kiểm JWT | integration | P1 | QA-2 | BA-1: Q-11 | |
-| TC-S1-08-02 | Giới hạn đăng nhập admin sai | integration | P2 | QA-2 | BA-1: Q-11 | |
-| TC-S1-08-03 | Đổi giá tạo job xoá cache | integration | P1 | QA-2 | — | |
-| TC-S1-08-04 | Đổi tồn kho | integration | P1 | QA-2 | BA-1: Q-12 | |
-| TC-S1-08-05 | Tạo flash sale | integration | P2 | QA-2 | BA-1: Q-10 | |
-| TC-S1-08-06 | Vượt rate limit theo `customer_ref` trả 429 | integration | P1 | QA-2 | BA-1: Q-05 | |
-| TC-S1-08-07 | Giới hạn theo IP và header IP giả | integration | P1 | QA-2 | BA-1: Q-05 | |
-| TC-S1-08-08 | Rate limiter khi Redis lỗi | integration | P2 | QA-2 | BA-1: Q-06 | |
-| TC-S1-08-09 | Route admin cần xác thực và không cache | integration, contract | P1 | QA-2 | — | |
+| ID | Tiêu đề | Loại | Priority | Phụ trách | Cần đặc tả / quyết định | AC liên quan | Trạng thái (21/12/2026) |
+|---|---|---|---|---|---|---|---|
+| TC-S1-08-01 | Đăng nhập admin và kiểm JWT | integration | P1 | QA-2 | BA-1: Q-11 | | Chưa chạy: S1-08 chưa gộp |
+| TC-S1-08-02 | Giới hạn đăng nhập admin sai | integration | P2 | QA-2 | BA-1: Q-11 | | Chưa chạy: S1-08 chưa gộp |
+| TC-S1-08-03 | Đổi giá tạo job xoá cache | integration | P1 | QA-2 | — | | Chưa chạy: S1-08 chưa gộp |
+| TC-S1-08-04 | Đổi tồn kho | integration | P1 | QA-2 | BA-1: Q-12 | | Chưa chạy: S1-08 chưa gộp |
+| TC-S1-08-05 | Tạo flash sale | integration | P2 | QA-2 | BA-1: Q-10 | | Chưa chạy: S1-08 chưa gộp |
+| TC-S1-08-06 | Vượt rate limit theo `customer_ref` trả 429 | integration | P1 | QA-2 | BA-1: Q-05 | | Chưa chạy: S1-08 chưa gộp |
+| TC-S1-08-07 | Giới hạn theo IP và header IP giả | integration | P1 | QA-2 | BA-1: Q-05 | | Chưa chạy: S1-08 chưa gộp |
+| TC-S1-08-08 | Rate limiter khi Redis lỗi | integration | P2 | QA-2 | BA-1: Q-06 | | Chưa chạy: S1-08 chưa gộp |
+| TC-S1-08-09 | Route admin cần xác thực và không cache | integration, contract | P1 | QA-2 | — | | Chưa chạy: S1-08 chưa gộp |
 
 #### TC-S1-08-01 · Đăng nhập admin và kiểm JWT
 - **Điều kiện trước:** ĐK chung; tài khoản admin của seed, mật khẩu trong `.env` của người chạy test.
@@ -661,15 +666,15 @@ AC trong plan: "Đổi giá tạo job xoá cache; vượt rate limit trả 429".
 
 AC trong plan: "Mua được một đơn bằng trình duyệt".
 
-| ID | Tiêu đề | Loại | Priority | Phụ trách | Cần đặc tả / quyết định | AC liên quan |
-|---|---|---|---|---|---|---|
-| TC-S1-09-01 | Mua một đơn bằng trình duyệt | e2e | P1 | QA-3 | BA-1: Q-04, Q-24 | |
-| TC-S1-09-02 | Trang chủ và trang sản phẩm | e2e | P2 | QA-3 | BA-1: Q-24 | |
-| TC-S1-09-03 | Hết hàng trên giao diện | e2e | P2 | QA-3 | BA-1: Q-24 | |
-| TC-S1-09-04 | Thanh toán thất bại trên giao diện | e2e | P3 | QA-3 | BA-2: Q-18 | |
-| TC-S1-09-05 | Trang lỗi hiển thị `request_id` | e2e | P2 | QA-3 | BA-1: Q-24 | |
-| TC-S1-09-06 | Admin tối thiểu | e2e | P2 | QA-3 | BA-1: Q-24 | |
-| TC-S1-09-07 | SSR chuyển tiếp `x-request-id` sang api | integration | P2 | QA-3 | — | |
+| ID | Tiêu đề | Loại | Priority | Phụ trách | Cần đặc tả / quyết định | AC liên quan | Trạng thái (21/12/2026) |
+|---|---|---|---|---|---|---|---|
+| TC-S1-09-01 | Mua một đơn bằng trình duyệt | e2e | P1 | QA-3 | BA-1: Q-04, Q-24 | | Chưa chạy: S1-09 chưa có |
+| TC-S1-09-02 | Trang chủ và trang sản phẩm | e2e | P2 | QA-3 | BA-1: Q-24 | | Chưa chạy: S1-09 chưa có |
+| TC-S1-09-03 | Hết hàng trên giao diện | e2e | P2 | QA-3 | BA-1: Q-24 | | Chưa chạy: S1-09 chưa có |
+| TC-S1-09-04 | Thanh toán thất bại trên giao diện | e2e | P3 | QA-3 | BA-2: Q-18 | | Chưa chạy: S1-09 chưa có |
+| TC-S1-09-05 | Trang lỗi hiển thị `request_id` | e2e | P2 | QA-3 | BA-1: Q-24 | | Chưa chạy: S1-09 chưa có |
+| TC-S1-09-06 | Admin tối thiểu | e2e | P2 | QA-3 | BA-1: Q-24 | | Chưa chạy: S1-09 chưa có |
+| TC-S1-09-07 | SSR chuyển tiếp `x-request-id` sang api | integration | P2 | QA-3 | — | | Chưa chạy: S1-09 chưa có |
 
 #### TC-S1-09-01 · Mua một đơn bằng trình duyệt
 - **Điều kiện trước:** chế độ full (hoặc dev với web chạy bản build production); `BASE_URL` đã qua bước kiểm "đúng app"; Chromium của Playwright 1.66.0; chaos tắt.
@@ -715,14 +720,14 @@ AC trong plan: "Mua được một đơn bằng trình duyệt".
 
 AC trong plan: "Trình duyệt chỉ gọi một origin, không cần CORS".
 
-| ID | Tiêu đề | Loại | Priority | Phụ trách | Cần đặc tả / quyết định | AC liên quan |
-|---|---|---|---|---|---|---|
-| TC-S1-10-01 | Trình duyệt chỉ gọi một origin, không cần CORS | e2e | P1 | QA-3 | TL, DEV-5: Q-25 | |
-| TC-S1-10-02 | Định tuyến theo path | integration | P1 | QA-3 | — | |
-| TC-S1-10-03 | Caddy sinh `x-request-id` | integration | P1 | QA-3 | BA-1: Q-14 | |
-| TC-S1-10-04 | `Cache-Control` theo bảng cache, gọi qua Caddy | integration | P1 | QA-3 | BA-1, TL: Q-09 | |
-| TC-S1-10-05 | Health, metrics, chaos chỉ ở cổng nội bộ 94xx | integration | P1 | QA-3 | — | |
-| TC-S1-10-06 | API quản trị của Caddy đóng; metrics ở 9180 | integration | P2 | QA-3 | — | |
+| ID | Tiêu đề | Loại | Priority | Phụ trách | Cần đặc tả / quyết định | AC liên quan | Trạng thái (21/12/2026) |
+|---|---|---|---|---|---|---|---|
+| TC-S1-10-01 | Trình duyệt chỉ gọi một origin, không cần CORS | e2e | P1 | QA-3 | TL, DEV-5: Q-25 | | Chưa kiểm được: cần web (S1-09) và Playwright |
+| TC-S1-10-02 | Định tuyến theo path | integration | P1 | QA-3 | — | | Pass |
+| TC-S1-10-03 | Caddy sinh `x-request-id` | integration | P1 | QA-3 | BA-1: Q-14 | | Fail: BUG-001 (S3) |
+| TC-S1-10-04 | `Cache-Control` theo bảng cache, gọi qua Caddy | integration | P1 | QA-3 | BA-1, TL: Q-09 | | Pass cho api và `/pay/*`; dòng của web chờ S1-09 |
+| TC-S1-10-05 | Health, metrics, chaos chỉ ở cổng nội bộ 94xx | integration | P1 | QA-3 | — | | Pass |
+| TC-S1-10-06 | API quản trị của Caddy đóng; metrics ở 9180 | integration | P2 | QA-3 | — | | Pass |
 
 #### TC-S1-10-01 · Trình duyệt chỉ gọi một origin, không cần CORS
 - **Điều kiện trước:** như TC-S1-09-01.
@@ -772,15 +777,15 @@ AC trong plan: "Trình duyệt chỉ gọi một origin, không cần CORS".
 
 AC trong plan: "`docker compose --profile app up --build` chạy đủ".
 
-| ID | Tiêu đề | Loại | Priority | Phụ trách | Cần đặc tả / quyết định | AC liên quan |
-|---|---|---|---|---|---|---|
-| TC-S1-11-01 | Toàn bộ app chạy bằng Compose | e2e | P1 | QA-3 | TL, DEV-5: Q-25 | |
-| TC-S1-11-02 | Container không chạy bằng root | integration | P1 | QA-3 | — | |
-| TC-S1-11-03 | Image có HEALTHCHECK dùng cổng nội bộ | integration | P2 | QA-3 | — | |
-| TC-S1-11-04 | Không có secret trong image | integration | P1 | QA-3 | — | |
-| TC-S1-11-05 | Tắt máy an toàn trong container: request đang chạy không bị rơi | e2e | P1 | QA-3 | — | |
-| TC-S1-11-06 | Phiên bản build vào image | integration | P2 | QA-3 | — | |
-| TC-S1-11-07 | Cổng chỉ bind `127.0.0.1`; có giới hạn tài nguyên | integration | P2 | QA-3 | — | |
+| ID | Tiêu đề | Loại | Priority | Phụ trách | Cần đặc tả / quyết định | AC liên quan | Trạng thái (21/12/2026) |
+|---|---|---|---|---|---|---|---|
+| TC-S1-11-01 | Toàn bộ app chạy bằng Compose | e2e | P1 | QA-3 | TL, DEV-5: Q-25 | | Chưa kiểm được: không có Docker; web chưa có Dockerfile |
+| TC-S1-11-02 | Container không chạy bằng root | integration | P1 | QA-3 | — | | Pass (đọc Dockerfile); chưa chạy container |
+| TC-S1-11-03 | Image có HEALTHCHECK dùng cổng nội bộ | integration | P2 | QA-3 | — | | Pass (đọc Dockerfile); chưa chạy container |
+| TC-S1-11-04 | Không có secret trong image | integration | P1 | QA-3 | — | | Pass (đọc `.dockerignore`); chưa build |
+| TC-S1-11-05 | Tắt máy an toàn trong container: request đang chạy không bị rơi | e2e | P1 | QA-3 | — | | Chưa kiểm được: cần Docker |
+| TC-S1-11-06 | Phiên bản build vào image | integration | P2 | QA-3 | — | | Pass (đọc Dockerfile, `check:images`) |
+| TC-S1-11-07 | Cổng chỉ bind `127.0.0.1`; có giới hạn tài nguyên | integration | P2 | QA-3 | — | | Pass (đọc `compose.yaml`) |
 
 #### TC-S1-11-01 · Toàn bộ app chạy bằng Compose
 - **Điều kiện trước:** cổng Caddy không trùng Splitly (test-strategy.md mục 5.3); PostgreSQL, Redis, Mailpit `healthy`; chế độ dev đã tắt.
@@ -828,17 +833,17 @@ AC trong plan: "`docker compose --profile app up --build` chạy đủ".
 
 AC trong plan: "Smoke pass trên local".
 
-| ID | Tiêu đề | Loại | Priority | Phụ trách | Cần đặc tả / quyết định | AC liên quan |
-|---|---|---|---|---|---|---|
-| TC-S1-12-01 | Smoke pass trên local | e2e | P1 | QA-3 | BA-2: Q-22 | |
-| TC-S1-12-02 | Ca âm của smoke | e2e | P1 | QA-3 | — | |
-| TC-S1-12-03 | Baseline | e2e | P2 | QA-3 | BA-1: Q-02, Q-05 | |
-| TC-S1-12-04 | Flash-sale và bất biến tồn kho sau tải | e2e | P2 | QA-3 | — | |
-| TC-S1-12-05 | Kịch bản k6 đúng quy ước | manual | P2 | QA-3 | — | |
+| ID | Tiêu đề | Loại | Priority | Phụ trách | Cần đặc tả / quyết định | AC liên quan | Trạng thái (21/12/2026) |
+|---|---|---|---|---|---|---|---|
+| TC-S1-12-01 | Smoke pass trên local | e2e | P1 | QA-3 | BA-2: Q-22 | | Pass (`WEB_PAGES=false`) |
+| TC-S1-12-02 | Ca âm của smoke | e2e | P1 | QA-3 | — | | Pass |
+| TC-S1-12-03 | Baseline | e2e | P2 | QA-3 | BA-1: Q-02, Q-05 | | Chưa chạy |
+| TC-S1-12-04 | Flash-sale và bất biến tồn kho sau tải | e2e | P2 | QA-3 | — | | Chưa chạy |
+| TC-S1-12-05 | Kịch bản k6 đúng quy ước | manual | P2 | QA-3 | — | | Pass |
 
 #### TC-S1-12-01 · Smoke pass trên local
 - **Điều kiện trước:** chế độ full; `BASE_URL` qua bước kiểm "đúng app"; dữ liệu seed; chaos tắt.
-- **Các bước:** chạy kịch bản `smoke` bằng `grafana/k6:2.4.0`, đích `http://host.docker.internal:<cổng Caddy>` (đề xuất chạy qua service `k6` trong `deploy/compose/tools.yaml`, test-strategy.md mục 3.6).
+- **Các bước:** chạy kịch bản `smoke` bằng `grafana/k6:2.4.0`, đích `http://host.docker.internal:<cổng Caddy>` (đề xuất chạy qua service `k6` trong `deploy/compose/tools.yaml`; khi chưa có Docker dùng binary k6 2.4.0, test-strategy.md mục 3).
 - **Kết quả mong đợi:** 1 VU trong 1 phút; mọi bước (trang chủ, sản phẩm, đặt hàng, thanh toán, kiểm đơn đã thanh toán) có check pass; `http_req_failed` bằng 0; `checks` đạt 100%; k6 thoát mã 0.
 
 #### TC-S1-12-02 · Ca âm của smoke
@@ -865,13 +870,13 @@ AC trong plan: "Smoke pass trên local".
 
 AC trong plan: "CI pass".
 
-| ID | Tiêu đề | Loại | Priority | Phụ trách | Cần đặc tả / quyết định | AC liên quan |
-|---|---|---|---|---|---|---|
-| TC-S1-13-01 | Job integration xanh trong CI | manual | P1 | QA-3, TL | TL: Q-27 | |
-| TC-S1-13-02 | Ca âm: CI bắt được lỗi cố ý | manual | P1 | QA-3 | — | |
-| TC-S1-13-03 | Ổn định khi chạy lại và đổi thứ tự | integration | P2 | QA-2 | — | |
-| TC-S1-13-04 | Lint OpenAPI và kiểm hợp đồng trong CI | contract | P1 | QA-2 | BA-1, BA-2: Q-01 | |
-| TC-S1-13-05 | Vệ sinh test trong CI | manual | P2 | QA-1 | — | |
+| ID | Tiêu đề | Loại | Priority | Phụ trách | Cần đặc tả / quyết định | AC liên quan | Trạng thái (21/12/2026) |
+|---|---|---|---|---|---|---|---|
+| TC-S1-13-01 | Job integration xanh trong CI | manual | P1 | QA-3, TL | TL: Q-27 | | Fail (mô phỏng): BUG-005 (S2); CI chưa chạy được |
+| TC-S1-13-02 | Ca âm: CI bắt được lỗi cố ý | manual | P1 | QA-3 | — | | Chưa kiểm được: cần CI |
+| TC-S1-13-03 | Ổn định khi chạy lại và đổi thứ tự | integration | P2 | QA-2 | — | | Pass (2 lượt liên tiếp trên instance tester) |
+| TC-S1-13-04 | Lint OpenAPI và kiểm hợp đồng trong CI | contract | P1 | QA-2 | BA-1, BA-2: Q-01 | | Một phần: lint OpenAPI pass ở máy này, chưa có trong CI |
+| TC-S1-13-05 | Vệ sinh test trong CI | manual | P2 | QA-1 | — | | Pass (đọc `ci.yml`, actionlint) |
 
 #### TC-S1-13-01 · Job integration xanh trong CI
 - **Điều kiện trước:** `ci.yml` có job integration với service container `postgres:18.7-alpine` và `redis:8.8.6-alpine` (có healthcheck), biến môi trường của test. Nếu repo chưa lên GitHub (S0-01), chạy đúng các lệnh của job ở local với database test riêng.
@@ -902,13 +907,13 @@ AC trong plan: "CI pass".
 
 AC trong plan: "Tra được ai đổi giá lúc nào bằng một câu LogQL".
 
-| ID | Tiêu đề | Loại | Priority | Phụ trách | Cần đặc tả / quyết định | AC liên quan |
-|---|---|---|---|---|---|---|
-| TC-S1-14-01 | Đổi giá ghi một sự kiện `admin.product.updated` | integration | P1 | QA-2 | BA-1: Q-13 | |
-| TC-S1-14-02 | Đổi tồn kho ghi sự kiện audit | integration | P1 | QA-2 | BA-1: Q-12, Q-13 | |
-| TC-S1-14-03 | Tạo flash sale ghi `admin.flash_sale.created` | integration | P2 | QA-2 | BA-1: Q-13 | |
-| TC-S1-14-04 | Thao tác bị từ chối không ghi audit; cập nhật không đổi giá trị | integration | P2 | QA-2 | BA-1: Q-13 | |
-| TC-S1-14-05 | Tra ai đổi giá lúc nào bằng một câu LogQL | manual | P1 | QA-3 | TL: Q-28; BA-1: Q-13 | |
+| ID | Tiêu đề | Loại | Priority | Phụ trách | Cần đặc tả / quyết định | AC liên quan | Trạng thái (21/12/2026) |
+|---|---|---|---|---|---|---|---|
+| TC-S1-14-01 | Đổi giá ghi một sự kiện `admin.product.updated` | integration | P1 | QA-2 | BA-1: Q-13 | | Chưa chạy: S1-14 chưa gộp |
+| TC-S1-14-02 | Đổi tồn kho ghi sự kiện audit | integration | P1 | QA-2 | BA-1: Q-12, Q-13 | | Chưa chạy: S1-14 chưa gộp |
+| TC-S1-14-03 | Tạo flash sale ghi `admin.flash_sale.created` | integration | P2 | QA-2 | BA-1: Q-13 | | Chưa chạy: S1-14 chưa gộp |
+| TC-S1-14-04 | Thao tác bị từ chối không ghi audit; cập nhật không đổi giá trị | integration | P2 | QA-2 | BA-1: Q-13 | | Chưa chạy: S1-14 chưa gộp |
+| TC-S1-14-05 | Tra ai đổi giá lúc nào bằng một câu LogQL | manual | P1 | QA-3 | TL: Q-28; BA-1: Q-13 | | Chưa chạy: S1-14 chưa gộp |
 
 #### TC-S1-14-01 · Đổi giá ghi một sự kiện `admin.product.updated`
 - **Điều kiện trước:** ĐK chung; admin đã đăng nhập; stdout của api được thu lại.
