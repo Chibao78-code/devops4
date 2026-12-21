@@ -43,9 +43,18 @@ Values the services read from `.env` (an empty value means the service default):
 | `CHAOS_ENABLED`, `CHAOS_TOKEN` | every service | Off by default |
 | `CADDY_HTTP_PORT`, `CADDY_METRICS_PORT`, `ORIGIN_VERIFY_SECRET` | caddy | `ORIGIN_VERIFY_SECRET` stays empty locally |
 | `APP_ENV`, `LOG_LEVEL`, `PAYMENT_CALLBACK_*`, `EMAIL_*`, `CDN_INVALIDATION_MODE`, `CLOUDFRONT_DISTRIBUTION_ID`, `CLIENT_IP_HEADER` | see `.env.example` | |
+| `RATE_LIMIT_*` | api | Empty means the default (S1-08 section 2.1); tests that need other limits set them here |
+| `API_TIMEOUT_MS` | web | |
 
 Addresses between services (`http://api:4000`, `redis://redis:6379`, `mailpit:1025`...) are set in
 `compose.yaml`, not in `.env`: the values in `.env.example` are for services running on the host.
+
+`npm run check:compose-env` (also part of `npm test`, no Docker needed) compares `compose.yaml` with
+`.env.example` and with what each service reads (the zod config schema of each app, the Caddyfile):
+it fails when a variable an app requires gets no value in its service, when a service gets a
+variable its process does not read, when a variable of `.env.example` that an app reads is not
+passed to it, or when `compose.yaml` interpolates a variable that `.env.example` does not list.
+Rules: `packages/dev-tools/src/compose-env.ts`.
 
 Check the running stack:
 
