@@ -38,6 +38,8 @@ export class PaymentClient {
     orderId: string;
     amountVnd: number;
     returnUrl: string;
+    /** The order's expires_at: the session closes with the order (BR-P02, A-03). */
+    expiresAt: Date;
   }): Promise<PaymentSession> {
     const { baseUrl, timeoutMs, metrics } = this.#options;
     let response;
@@ -53,6 +55,7 @@ export class PaymentClient {
             order_id: input.orderId,
             amount_vnd: input.amountVnd,
             return_url: input.returnUrl,
+            expires_at: input.expiresAt.toISOString(),
           }),
         },
       );
