@@ -1,7 +1,7 @@
 # FlashMart: Thiết kế kiến trúc
 
 > Tài liệu làm việc nội bộ. Kế hoạch triển khai: [plan.md](plan.md)
-> Cập nhật: 17/12/2026, phiên bản 1.0
+> Cập nhật: 21/12/2026, phiên bản 1.1 (đồng bộ với code Sprint 1: mục 5.3, 5.5, 6, 7.2, 7.4, 9.1, 9.4, 10.2, 13)
 
 ## 1. Bối cảnh
 
@@ -163,54 +163,77 @@ admin_users  (id uuid PK, username text UNIQUE, password_hash text)
 
 ### 5.3 Thanh toán
 
+Chi tiết ở [payments-and-jobs.md](specs/payments-and-jobs.md) mục 4 và 5.
+
 1. Người dùng (hoặc k6) thanh toán trên payment-mock.
-2. payment-mock gọi `POST /api/payments/callback`. Header `X-Signature` là HMAC-SHA256 của body.
-3. api kiểm tra chữ ký. Sai chữ ký thì trả 401 và tăng metric `invalid_signature`.
+2. payment-mock gọi thẳng `POST /api/payments/callback` của api (không qua Caddy) và gửi lại tới khi nhận 2xx. Mỗi lần gửi được ký lại:
+   - `X-Timestamp`: giờ Unix, tính bằng giây, lúc ký lần gửi đó.
+   - `X-Signature: sha256=<hex thường>`: HMAC-SHA256, khoá `PAYMENT_HMAC_SECRET`, của chuỗi gồm `X-Timestamp`, dấu `.` và byte nguyên văn của body.
+3. api đọc raw body (lớn hơn 16 KiB thì trả 413), kiểm định dạng hai header, chỉ nhận khi `|giờ hiện tại − X-Timestamp| ≤ 300` giây, rồi so HMAC bằng `timingSafeEqual`; chỉ sau đó mới parse JSON. Thiếu hoặc sai header, timestamp lệch quá 300 giây, sai chữ ký: trả 401 `{"error":"invalid_signature"}` và tăng `flashmart_payment_callbacks_total{result="invalid_signature"}`; lý do chỉ ghi vào log. Timestamp nằm trong phần được ký, nên một callback bị bắt lại chỉ dùng được trong 300 giây.
 4. Ghi vào bảng `payments`. Nếu trùng `provider_txn_id` thì trả 200, không xử lý lại, tăng metric `duplicate`.
-5. Cập nhật đơn từ `pending_payment` sang `paid` (có điều kiện trạng thái), tạo job `order-paid`.
+5. Cập nhật đơn, luôn kèm điều kiện trạng thái `pending_payment`:
+   - `succeeded`: đơn sang `paid`; sau commit tạo job `order-paid`.
+   - `failed`: đơn sang `payment_failed` và được cộng lại tồn kho trong cùng transaction.
+   - Đơn không còn `pending_payment` (đã hết hạn, đã thanh toán): chỉ giữ dòng `payments` và ghi log, không đổi đơn, không đụng tồn kho.
 6. worker gửi email xác nhận qua Mailpit.
 
 ### 5.4 Hết hạn thanh toán
 
 Đến `expires_at`, worker kiểm tra đơn. Nếu đơn vẫn `pending_payment` thì trong một transaction: chuyển sang `expired` và cộng lại tồn kho.
 
-### 5.5 Đổi giá
+### 5.5 Đổi giá, tồn kho và flash sale
 
-1. Admin gọi `PATCH /api/admin/products/:id` → api cập nhật PostgreSQL và xoá Redis `product:{id}`.
-2. api tạo job `cdn-invalidation` cho sản phẩm đó.
-3. worker xoá cache theo đúng thứ tự từ trong ra ngoài:
-   1. Cache phía server của Next.js: gọi endpoint nội bộ của web để revalidate theo tag `product:{id}`, ở chế độ không trả nội dung cũ.
-   2. CloudFront: gọi `CreateInvalidation` cho `/products/{id}`, `/api/public/products/{id}`, `/`, `/api/public/products` (staging). Ở local chỉ ghi log.
-4. Khi giá trên CDN khớp origin, freshness-exporter đưa metric độ cũ về 0.
+1. Admin gọi `PATCH /api/admin/products/:id` (giá, tồn kho) hoặc `POST /api/admin/flash-sales`. api ghi PostgreSQL trong một transaction. Sau commit: xoá Redis `product:{id}`, tạo job `cdn-invalidation`, ghi sự kiện audit.
+2. Job `cdn-invalidation` của sản phẩm đó:
+   - Đổi giá hoặc tồn kho: một job chạy ngay, `reason=product_updated`, `requested_at` là lúc commit.
+   - Tạo flash sale: ba job `reason=flash_sale`. Một job chạy ngay (`requested_at` là lúc commit), để trang sản phẩm đang cache hiện ngay dòng "Flash sale … từ …". Hai job hẹn giờ chạy đúng `starts_at` và `ends_at`, lúc giá hiển thị đổi; `requested_at` của chúng là chính mốc đó, nên `lag_ms` trong log đo từ lúc giá đổi.
+   - Tạo job lỗi hoặc quá 1 giây không làm hỏng request, vì thay đổi đã commit: api ghi log `job.enqueue_failed`, tăng `flashmart_queue_enqueue_failures_total{queue}` và trả `cdn_invalidation: "enqueue_failed"` để trang admin cảnh báo.
+3. worker chạy từng job một và xoá cache theo đúng thứ tự từ trong ra ngoài:
+   1. Cache phía server của Next.js: gọi endpoint nội bộ `POST :9401/internal/revalidate` của web với tag `product:{id}`. web gọi `revalidateTag(tag, { expire: 0 })`, ở chế độ không trả nội dung cũ (mục 6).
+   2. Chỉ khi bước 1 trả 200: CloudFront `CreateInvalidation` cho `/products/{id}`, `/api/public/products/{id}`, `/`, `/api/public/products` (staging, `CDN_INVALIDATION_MODE=cloudfront`). `CallerReference` là `flashmart-cdn-{product_id}-{requested_at tính bằng epoch ms}`: mỗi thay đổi một giá trị, giữ nguyên qua các lần retry của job, kể cả khi job được tạo lại sau khi Redis mất dữ liệu. Ở local chỉ ghi log danh sách path.
+   3. Lỗi ở bước nào thì lần chạy đó lỗi, và BullMQ chạy lại cả hai bước; mỗi job chạy tối đa 5 lần.
+4. Khi giá trên CDN khớp origin, freshness-exporter đưa metric độ cũ về 0 (S5-11).
 
 Nếu chỉ xoá CloudFront mà quên Next.js, CloudFront sẽ lấy lại đúng trang cũ từ web. Đây là kiểu sự cố cache kéo dài nhiều giờ rất hay gặp.
 
 ## 6. Chiến lược cache
 
+Bảng ghi header mà origin thật sự gửi ở Sprint 1. Trang của web dùng header Next.js 16.5 tự sinh (được chấp nhận ở D26); route của api và payment-mock tự đặt header.
+
 | Path | `Cache-Control` từ origin | Invalidation |
 |---|---|---|
-| `/` | `public, s-maxage=30, stale-while-revalidate=60` | Không cần, TTL ngắn |
-| `/products/:id` | `public, s-maxage=600, stale-while-revalidate=60` | Khi đổi giá hoặc tồn kho |
-| `/api/public/products` | `public, s-maxage=30` | Không cần |
-| `/api/public/products/:id` | `public, s-maxage=600` | Khi đổi giá hoặc tồn kho |
-| `/_next/static/*` | `public, max-age=31536000, immutable` | Không cần, tên file có hash |
-| `/checkout`, `/orders/*`, `/admin*`, `/pay/*`, `/api/orders*`, `/api/admin/*`, `/api/payments/*` | `private, no-store` | Không cache |
-| Mọi phản hồi 5xx | `no-store` | Công tắc `cache_errors` cố ý vi phạm điều này |
+| `/` | `s-maxage=30, stale-while-revalidate=630` | Nằm trong 4 path của job `cdn-invalidation`; TTL ngắn nên không bắt buộc |
+| `/products/:id` | `s-maxage=600, stale-while-revalidate=60` | Khi đổi giá hoặc tồn kho; khi tạo flash sale, lúc sale bắt đầu và lúc kết thúc |
+| `/api/public/products` | `public, s-maxage=30` | Nằm trong 4 path của job `cdn-invalidation`; TTL ngắn nên không bắt buộc |
+| `/api/public/products/:id` | `public, s-maxage=600` | Như `/products/:id` |
+| `/_next/static/*` | `public, max-age=31536000, immutable` | Không cần, tên file có hash. Sau mỗi deploy có invalidation `/*` (mục 10.2) |
+| `/images/*` | `public, max-age=86400` | Không cần, ảnh không đổi theo giá |
+| `/checkout`, `/orders/*`, `/admin` | `private, no-cache, no-store, max-age=0, must-revalidate` | Không cache |
+| `/pay/*`, `/api/orders*`, `/api/admin/*`, `/api/payments/*` | `private, no-store` | Không cache |
+| Mọi phản hồi 5xx | Có `no-store`, không có `public` hay `s-maxage` | Công tắc `cache_errors` (mở rộng, chưa có code) cố ý vi phạm điều này |
 
-- Redis: `product:{id}` (cache-aside, TTL 60 giây), `ratelimit:orders:{customer_ref}`, `ratelimit:orders-ip:{ip}`, các key của BullMQ.
+- Trang ISR: Next.js sinh `s-maxage=<revalidate>, stale-while-revalidate=<expireTime − revalidate>` và không thêm `public`. `expireTime: 660` trong `apps/web/next.config.ts` dùng chung cho mọi trang, nên trang sản phẩm có `stale-while-revalidate=60` và trang chủ có `630`. Trang dynamic (`force-dynamic`) nhận `private, no-cache, no-store, max-age=0, must-revalidate`. `/images/*` là path public duy nhất mà web tự đặt `Cache-Control`, bằng `headers()` của `next.config.ts`.
+- Không đặt `Cache-Control` của trang bằng `headers()` của `next.config.ts`: header đó gắn theo path chứ không theo status, nên sẽ dính cả vào trang lỗi và CloudFront sẽ giữ trang lỗi.
+- Lỗi của api (4xx và 5xx) có `no-store`, hoặc giữ `private, no-store` trên route private. Phản hồi lỗi do Caddy tự sinh có `no-store`.
+- Redis: `product:{id}` (cache-aside, TTL 60 giây; danh sách `/api/public/products` không cache trong Redis), `ratelimit:orders:{customer_ref}`, `ratelimit:orders-ip:{ip}`, `ratelimit:admin-login-ip:{ip}`, các key `bull:*` của BullMQ.
 - Tồn kho hiển thị trên trang sản phẩm có thể cũ tới 10 phút nếu invalidation lỗi. Khi đặt hàng, tồn kho luôn được kiểm tra lại trong database, nên cache cũ không làm bán sai.
 
 Giá sản phẩm đi qua ba lớp cache:
 
 | Lớp | Thời gian sống | Cách xoá khi đổi giá |
 |---|---|---|
-| Redis (trong api) | 60 giây | api xoá key `product:{id}` |
+| Redis (trong api) | 60 giây | api xoá key `product:{id}` sau commit |
 | Cache phía server của Next.js (trang sản phẩm dùng ISR, `revalidate = 600`) | 600 giây | worker gọi revalidate theo tag `product:{id}` |
-| CloudFront | Theo `s-maxage` | worker gọi `CreateInvalidation` |
+| CloudFront | Theo `s-maxage`, cộng thời gian `stale-while-revalidate` | worker gọi `CreateInvalidation` |
 
-Lưu ý khi làm:
-- Với trang dùng ISR, Next.js tự sinh header `Cache-Control` (`s-maxage` theo `revalidate`, kèm `stale-while-revalidate`). Header thực tế có thể khác bảng trên; kiểm tra bằng `curl -I` và chỉnh cấu hình cache của Next.js cho khớp. Route handler (`/api/...`) thì tự đặt header được.
-- Trang public không được đặt cookie, nếu không CloudFront sẽ cache kém hoặc cache nhầm theo người dùng.
+Cache của Next.js ở Sprint 1:
+- `/products/[id]` không render lúc build (`generateStaticParams` trả `[]`). Request đầu tiên render trang rồi giữ trong cache của Next.js, trên đĩa của server web (mất khi chạy container mới). Trong 600 giây sau đó, request nhận bản cache mà không gọi api. Lời gọi api lúc render gắn tag `product:{id}`, nên trang mang tag này.
+- Revalidate theo tag: Next.js chỉ cho gọi `revalidateTag` trong Route Handler hoặc Server Function. Vì vậy cổng nội bộ 9401 kiểm token và body, rồi chuyển tiếp tới Route Handler `/internal/revalidate` trên cổng app; Route Handler kiểm lại và gọi `revalidateTag(tag, { expire: 0 })`. Với `expire: 0`, request kế tiếp chờ render lại bằng dữ liệu mới thay vì nhận bản cũ. Trên cổng app, mọi path `/internal/*` trả 404 khi thiếu hoặc sai token; Caddy cũng trả 404 cho các path này.
+- Data cache của `fetch` không được dùng lại: Next.js đưa mọi header của lời gọi (trừ `traceparent`, `tracestate`) vào khoá cache, mà `x-request-id` khác nhau ở mỗi request. Bản 1 chấp nhận điều này (D36): cache trang ISR mới là lớp giữ trang; mỗi lần render ghi thêm một file vào `.next/cache/fetch-cache`.
+- `/` là khung HTML tĩnh, dựng lúc `next build` (`revalidate = 30`). Trình duyệt tự tải danh sách từ `/api/public/products`, vì lúc build không có api.
+- `/checkout`, `/orders/[id]`, `/admin` là trang dynamic; dữ liệu do trình duyệt gọi `/api/*` qua Caddy.
+- Mọi link là thẻ `<a>` thường (không dùng `next/link`), nên mỗi lần mở trang là một GET HTML theo bảng trên và không có request `?_rsc=` đi qua CDN.
+- Trang public không đặt cookie (không phản hồi nào của web có `Set-Cookie`), nếu không CloudFront sẽ cache kém hoặc cache nhầm theo người dùng.
 
 ## 7. Telemetry
 
@@ -228,31 +251,40 @@ Lưu ý khi làm:
 
 | Metric | Loại | Label | Nguồn |
 |---|---|---|---|
-| `http_server_request_duration_seconds` | histogram | method, route, status_code | web, api, payment-mock |
+| `http_server_request_duration_seconds` | histogram | method, route, status_code | web, api, payment-mock (cổng app; không đo cổng nội bộ 94xx) |
 | `http_server_active_requests` | gauge | | web, api, payment-mock |
-| `flashmart_http_client_request_duration_seconds` | histogram | target, operation, outcome | web, api |
+| `flashmart_http_client_request_duration_seconds` | histogram | target, operation, outcome (success, error, timeout) | web (`target="api"`, `operation="get_product"`), api (`payment-mock`, `create_session`), payment-mock (`api`, `payment_callback`), worker (`web`, `revalidate`) |
 | `flashmart_db_query_duration_seconds` | histogram | query (tên truy vấn cố định) | api, worker |
 | `flashmart_db_pool_connections` | gauge | state (total, idle, waiting) | api, worker |
-| `flashmart_redis_command_duration_seconds` | histogram | command | api |
-| `flashmart_cache_requests_total` | counter | cache, result (hit, miss) | api |
+| `flashmart_redis_command_duration_seconds` | histogram | command (get, set, del, ratelimit) | api (`ratelimit` là cả khối `MULTI` của rate limit) |
+| `flashmart_cache_requests_total` | counter | cache (product), result (hit, miss, error) | api (`error`: Redis lỗi, api đọc PostgreSQL) |
 | `flashmart_orders_created_total` | counter | | api |
 | `flashmart_orders_paid_total` | counter | | api |
-| `flashmart_orders_closed_total` | counter | reason (expired, payment_failed) | api, worker |
+| `flashmart_orders_closed_total` | counter | reason (expired, payment_failed) | api (`payment_failed`), worker (`expired`) |
 | `flashmart_revenue_vnd_total` | counter | | api |
 | `flashmart_checkout_rejected_total` | counter | reason (out_of_stock, rate_limited, invalid) | api |
 | `flashmart_payment_callbacks_total` | counter | result (processed, duplicate, invalid_signature) | api |
-| `flashmart_payment_confirmation_seconds` | histogram | | api (từ lúc cổng thanh toán báo thành công tới lúc đơn chuyển sang `paid`; dùng cho SLO "Xác nhận thanh toán") |
+| `flashmart_payment_confirmation_seconds` | histogram | | api (từ lúc cổng thanh toán báo thành công tới lúc đơn chuyển sang `paid`; tử số của SLI cho SLO "Xác nhận thanh toán") |
+| `flashmart_payment_sessions_completed_total` | counter | status (succeeded, failed) | payment-mock (mỗi phiên hoàn tất đúng một lần, kể cả khi chaos bỏ callback; mẫu số của SLI cho SLO "Xác nhận thanh toán") |
+| `flashmart_admin_login_attempts_total` | counter | result (success, failure, rate_limited, invalid) | api (mỗi `POST /api/admin/login` đúng một lần; alert `AdminLoginFailuresHigh` đếm `failure` và `rate_limited`) |
+| `flashmart_admin_actions_total` | counter | action (product_update, flash_sale_create) | api (sau commit, khi có thay đổi) |
+| `flashmart_ratelimit_errors_total` | counter | limiter (orders, admin_login) | api (Redis lỗi hoặc chậm, request được cho qua) |
+| `flashmart_queue_enqueue_failures_total` | counter | queue (order-expiry, order-paid, cdn-invalidation) | api (producer của `packages/jobs`: tạo job sau commit lỗi hoặc quá 1 giây) |
+| `flashmart_revalidations_total` | counter | result (revalidated, unauthorized, invalid, failed) | web (mỗi `POST /internal/revalidate` trên cổng 9401) |
+| `flashmart_page_render_errors_total` | counter | route, render_type (request, revalidate) | web (lỗi render phía server; `revalidate`: lần render lại nền lỗi, người dùng vẫn nhận trang cũ) |
 | `flashmart_inventory_available_units` | gauge | sku | worker |
 | `flashmart_inventory_oversold_units` | gauge | sku | worker (số đã bán trừ tồn kho ban đầu, chỉ tính phần dương; dùng cho alert InventoryOversold) |
 | `flashmart_orders_pending_stuck` | gauge | | worker |
-| `flashmart_queue_jobs` | gauge | queue, state | worker |
-| `flashmart_queue_job_duration_seconds` | histogram | queue, status | worker |
-| `flashmart_queue_oldest_waiting_seconds` | gauge | queue | worker |
-| `flashmart_cdn_stale_seconds` | gauge | object | freshness-exporter |
-| `flashmart_cdn_probe_success` | gauge | object | freshness-exporter |
+| `flashmart_queue_jobs` | gauge | queue, state (waiting, active, delayed, failed) | worker (đọc Redis lúc scrape) |
+| `flashmart_queue_job_duration_seconds` | histogram | queue, status (completed, retried, failed) | worker |
+| `flashmart_queue_oldest_waiting_seconds` | gauge | queue | worker (job cũ nhất trong danh sách `wait`, tính từ lúc job sẵn sàng chạy; job delayed và job đang chờ retry không tính) |
+| `flashmart_cdn_stale_seconds` | gauge | object | freshness-exporter (S5-11, chưa có code) |
+| `flashmart_cdn_probe_success` | gauge | object | freshness-exporter (S5-11, chưa có code) |
 | `flashmart_build_info` | gauge (luôn bằng 1) | version, commit | mọi service |
-| `flashmart_chaos_fault_enabled` | gauge | fault | mọi service |
+| `flashmart_chaos_fault_enabled` | gauge | fault | mọi service (Sprint 1 chỉ payment-mock có công tắc, nên chỉ payment-mock có series) |
 | Metrics mặc định của Node.js (event loop lag, heap, GC) | nhiều loại | | mọi service |
+
+k6 (S1-12) có thêm hai metric riêng, hiện chỉ nằm trong summary của k6, chưa vào Prometheus: `flashmart_journeys_completed` (counter, số lượt mua hàng đủ bước) và `flashmart_payment_confirmation` (trend, mili giây, từ lúc trả lời hoàn tất thanh toán tới lúc `GET /api/orders/:id` thấy `paid`, đo phía client). Metric thứ hai khác `flashmart_payment_confirmation_seconds` của api.
 
 ### 7.3 Log
 
@@ -281,10 +313,17 @@ Mỗi dòng log là một JSON object ghi ra stdout:
 
 ### 7.4 request_id
 
-- Caddy sinh `x-request-id` nếu request chưa có.
-- web chuyển tiếp header này khi gọi api; api đưa nó vào dữ liệu job; worker ghi lại khi xử lý job.
-- Trang lỗi hiển thị mã này để người dùng báo lại.
-- Ở staging, log thêm `x-amz-cf-id` do CloudFront gửi kèm, để đối chiếu với CloudFront.
+- Caddy giữ `x-request-id` của client khi giá trị khớp `^[A-Za-z0-9._:-]{1,128}$` (cùng mẫu với `requestIdFrom` của telemetry). Thiếu, rỗng, sai mẫu hoặc có nhiều header (giá trị ghép có dấu phẩy nên sai mẫu) thì Caddy thay bằng một UUID mới (D30, [S1-10-gateway.md](specs/S1-10-gateway.md) BR-G10). Upstream và phản hồi, kể cả phản hồi lỗi do Caddy tự sinh, mang đúng một header với giá trị đó; access log của Caddy có trường `request_id`.
+- Mỗi service kiểm lại theo cùng mẫu khi nhận request (middleware `requestContext` của telemetry; web bọc sự kiện `request` của server Next.js): giữ id hợp lệ, nếu không thì sinh UUID; trả id trong header phản hồi; mọi dòng log của request có `request_id`.
+- Ai chuyển id cho ai:
+  - Trình duyệt: các trang client (danh sách ở trang chủ, checkout, trang đơn, admin) sinh UUID mới cho mỗi lời gọi `/api/*`. Caddy giữ id đó, nên giao diện hiện được mã yêu cầu kể cả khi không có phản hồi.
+  - web, lúc render trang sản phẩm, gửi `x-request-id` của request trang khi gọi api.
+  - api gửi id khi gọi `POST /sessions` của payment-mock; payment-mock lưu id vào phiên và gửi lại trong mọi callback của phiên.
+  - api đưa id vào payload của job: `order-expiry` (id của request đặt hàng, cũng lưu ở `orders.request_id` để job tạo lại lúc worker khởi động mang lại id này), `order-paid` (id của request callback, tức id của request đặt hàng), `cdn-invalidation` (id của request admin).
+  - worker chạy mỗi job trong context của `request_id` trong payload, nên log của job mang id đó. Job `order-paid` chép id sang job `email`. Job `cdn-invalidation` gửi id khi gọi revalidate của web, và web ghi `cache.revalidated` với id đó.
+  - Kết quả: chuỗi phía server của một đơn (đặt hàng, tạo phiên, callback, `paid`, email) có chung một `request_id`. Request người mua bấm thanh toán trên trang `/pay/*` có id riêng do Caddy giữ hoặc sinh; sự kiện của request này mang `order_id` để nối lại.
+- Trang lỗi hiển thị mã này để người dùng báo lại: trang lỗi của web (`digest` của lỗi là request id khi lời gọi api lúc render lỗi), trang lỗi và JSON lỗi do Caddy sinh, trang lỗi của payment-mock. Lỗi JSON của api có trường `request_id`, trừ 401 của callback thanh toán (body giống nhau cho mọi lý do, payments-and-jobs.md BR-P24); mọi phản hồi của api vẫn có header `x-request-id`.
+- Request có header `x-amz-cf-id` (CloudFront gửi ở staging) thì access log của web, api, payment-mock có thêm trường `cf_id`, để đối chiếu với log của CloudFront. Access log của Caddy không ghi header nào. Phản hồi CloudFront lấy từ cache giữ `x-request-id` của request đã điền cache, nên ở staging tra một request cụ thể bằng `x-amz-cf-id`.
 
 ### 7.5 Health check
 
@@ -329,11 +368,12 @@ Region `ap-southeast-1`, VPC `10.40.0.0/16`, một public subnet, internet gatew
 | Security group | Gắn vào | Cho phép vào | Từ |
 |---|---|---|---|
 | `staging-edge` | staging | TCP 80 (Caddy) | CloudFront managed prefix list `com.amazonaws.global.cloudfront.origin-facing` |
-| `staging-internal` | staging | TCP 4000 (api, cho freshness-exporter đọc giá gốc), 8080, 9100, 9121, 9180, 9187, 9401–9404, 12345 (Alloy) | SG `monitoring` |
+| `staging-internal` | staging | TCP 4000 (api, cho freshness-exporter đọc giá gốc), 8080 (cAdvisor), 9100, 9121, 9180, 9187, 9401–9404, 12345 (Alloy) | SG `monitoring` |
 | `monitoring` | monitoring | TCP 3100 (Loki nhận log) | SG `staging-internal` |
 | Tất cả | | Không mở 22, không mở cổng quản trị nào ra Internet | |
 
 - Prefix list của CloudFront được tính như 55 rule, trong khi quota mặc định là 60 rule mỗi SG. Vì vậy staging phải tách làm hai SG; gộp chung sẽ vượt quota và `terraform apply` báo lỗi.
+- SG `staging-edge` mở cổng 80 của máy, còn Caddy trong container nghe `CADDY_HTTP_PORT` (mặc định 8080). Compose của staging vì vậy phải publish `80:8080` trên địa chỉ của máy; Compose ở local chỉ publish `127.0.0.1:8080:8080`. Cổng 8080 trong SG `staging-internal` là của cAdvisor (mục 3.4), không phải của Caddy.
 - Chiều ra cho phép tất cả, để kéo image, gọi Telegram và AWS API.
 
 ### 9.2 EC2
@@ -353,15 +393,19 @@ Region `ap-southeast-1`, VPC `10.40.0.0/16`, một public subnet, internet gatew
 
 ### 9.4 CloudFront
 
-| Path | Cache policy (managed) |
-|---|---|
-| `/_next/static/*` | CachingOptimized |
-| `/api/public/*` | UseOriginCacheControlHeaders |
-| `/api/*`, `/pay/*`, `/checkout*`, `/orders/*`, `/admin*` | CachingDisabled |
-| Mặc định | UseOriginCacheControlHeaders |
+| Path | Cache policy (managed) | Origin request policy |
+|---|---|---|
+| `/_next/static/*` | CachingOptimized | Không cần (file tĩnh) |
+| `/api/public/*` | UseOriginCacheControlHeaders | Tự tạo: chỉ header `x-request-id` và `CloudFront-Viewer-Address` |
+| `/api/*`, `/pay/*`, `/checkout*`, `/orders/*`, `/admin*` | CachingDisabled | Managed `AllViewerAndCloudFrontHeaders-2022-06` |
+| Mặc định | UseOriginCacheControlHeaders | Tự tạo, như `/api/public/*` |
 
 - Behavior `/api/public/*` phải đứng trước `/api/*`, vì CloudFront chọn behavior khớp đầu tiên theo thứ tự.
-- Origin: tên DNS của Elastic IP staging, HTTP cổng 80, header `X-Origin-Verify` chứa giá trị bí mật. Caddy trả 403 cho request thiếu header.
+- Origin request policy chọn header của người xem được gửi tới origin mà không đưa vào khoá cache. Hai header bắt buộc phải tới origin:
+  - `x-request-id`: Caddy giữ id mà trình duyệt hoặc k6 gửi (mục 7.4). Không có header này thì Caddy sinh id mới; khi trình duyệt không nhận được phản hồi, mã yêu cầu nó hiện sẽ không có trong log nào.
+  - `CloudFront-Viewer-Address`: ở staging api đặt `CLIENT_IP_HEADER=cloudfront-viewer-address` và lấy IP thật từ header này cho rate limit. Thiếu header thì api lấy địa chỉ của Caddy làm IP cho mọi người dùng, và giới hạn theo IP (1200 đơn mỗi phút) thành một giới hạn chung.
+- `AllViewerAndCloudFrontHeaders-2022-06` gửi mọi header, cookie và query của người xem (kể cả `Authorization` của admin và `x-request-id`), cộng các header CloudFront, trong đó có `CloudFront-Viewer-Address` ([AWS](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/using-managed-origin-request-policies.html)).
+- Origin: tên DNS của Elastic IP staging, HTTP cổng 80, header `X-Origin-Verify` chứa giá trị bí mật. Khi `ORIGIN_VERIFY_SECRET` được đặt, Caddy trả 403 cho request thiếu header hoặc sai giá trị, và xoá header trước khi chuyển tới app.
 - Đoạn từ CloudFront tới origin dùng HTTP nên chưa được mã hoá. Lab chấp nhận điều này vì không có dữ liệu thật (ghi trong ADR 0009).
 - TTL cache cho lỗi 5xx đặt bằng 0. Mặc định CloudFront cache lỗi 10 giây.
 - Giá trị header bí mật do Terraform sinh nên nằm trong Terraform state; bucket state phải private và mã hoá.
@@ -419,10 +463,12 @@ Lưu ý: workflow có bộ lọc path mà bị bỏ qua thì GitHub coi check đ
 ### 10.2 Deploy và rollback staging
 
 1. Merge vào `main`, `images.yml` đẩy image với tag `sha-xxxxxxx`.
-2. Chạy `deploy/scripts/deploy-staging.sh <tag>` từ Ubuntu WSL. Script dùng `aws ssm send-command` để máy staging chạy migration, đổi `IMAGE_TAG`, chạy `docker compose pull` và `docker compose up -d`, rồi chờ `/readyz` của mọi service.
-3. Script lưu tag đang chạy và tag trước đó vào Parameter Store (`/flashmart/staging/deployed_tag`, `/flashmart/staging/previous_tag`).
-4. Rollback: `deploy/scripts/rollback-staging.sh` deploy lại `previous_tag`.
-5. Annotation deploy trên Grafana sinh tự động từ `flashmart_build_info`.
+2. Chạy `deploy/scripts/deploy-staging.sh <tag>` từ Ubuntu WSL. Trước khi đổi gì, script đọc `/flashmart/staging/origin_verify_secret` và dừng nếu giá trị rỗng hoặc ngắn hơn 32 ký tự: Caddy chỉ kiểm `X-Origin-Verify` khi `ORIGIN_VERIFY_SECRET` khác rỗng, nên thiếu biến sẽ tắt việc kiểm mà không báo lỗi ([S1-10-gateway.md](specs/S1-10-gateway.md) BR-G33).
+3. Script dùng `aws ssm send-command` để máy staging chạy migration, đổi `IMAGE_TAG`, chạy `docker compose pull` và `docker compose up -d`, rồi chờ `/readyz` của mọi service.
+4. Khi mọi service đã sẵn sàng, script tạo invalidation `/*` trên CloudFront. HTML đang cache (trang sản phẩm tới 600 giây, trang chủ tới 30 giây, cộng thời gian `stale-while-revalidate`) trỏ tới `/_next/static/<hash>` của bản build cũ, mà origin mới không còn các file đó ([S1-09-web.md](specs/S1-09-web.md) I-05). Một path có `*` chỉ tính là một path trong 1.000 path miễn phí mỗi tháng ([AWS](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/PayingForInvalidation.html)).
+5. Script lưu tag đang chạy và tag trước đó vào Parameter Store (`/flashmart/staging/deployed_tag`, `/flashmart/staging/previous_tag`).
+6. Rollback: `deploy/scripts/rollback-staging.sh` deploy lại `previous_tag` qua cùng các bước, kể cả invalidation `/*`.
+7. Annotation deploy trên Grafana sinh tự động từ `flashmart_build_info`.
 
 Migration chỉ được thêm (thêm bảng, thêm cột có giá trị mặc định), không xoá hay đổi tên trong cùng một lần deploy. Nhờ vậy rollback image không làm hỏng database.
 
@@ -451,12 +497,20 @@ Migration chỉ được thêm (thêm bảng, thêm cột có giá trị mặc �
 
 ## 13. Chế độ chạy local
 
-| Chế độ | Chạy trong Docker | Chạy trực tiếp trên Windows | Dùng khi |
+| Chế độ | PostgreSQL, Redis, Mailpit | web, api, worker, payment-mock, Caddy | Dùng khi |
 |---|---|---|---|
-| dev | PostgreSQL, Redis, Mailpit, Caddy, observability | web, api, worker, payment-mock (`npm run dev`) | Viết code, cần reload nhanh |
-| full | Tất cả (`--profile app`) | Không | Kiểm thử giống staging, xem log trong Loki |
+| dev, không có Docker (máy hiện tại, từ 21/12/2026) | Bản portable (PostgreSQL 18.7, Redis 8.12, Mailpit), mỗi người một instance với bộ cổng riêng ([team.md](team.md) mục 6): `powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\a\.flashmart-dev\infra.ps1 start -Instance <tên>` (script ngoài repo; thêm `status`, `stop`) | Chạy trực tiếp trên Windows (xem dưới) | Viết code, test tích hợp, test E2E |
+| dev, có Docker | `npm run infra:up` (Compose không có profile chỉ chạy ba service này) | Chạy trực tiếp trên Windows (xem dưới) | Như trên |
+| full | Trong Compose | Trong Compose, profile `app`: `docker compose -f deploy/compose/compose.yaml --env-file .env --profile app up --build -d --wait` chạy thêm `migrate` (migration rồi seed), api, worker, payment-mock, web, Caddy ([deploy/compose/README.md](../deploy/compose/README.md)) | Kiểm thử giống staging; từ Sprint 3 xem log trong Loki |
 
-- Ở chế độ dev, Prometheus và Caddy gọi app qua `host.docker.internal`. Log của app chỉ hiện ở terminal, không vào Loki.
+Chạy trực tiếp trên Windows ([docs/qa/test-strategy.md](qa/test-strategy.md) mục 5.2 có các bước đầy đủ):
+- api, worker, payment-mock: `npm run dev -w @flashmart/<service>` (đọc `.env`, tự chạy lại khi sửa code) hoặc `node src/main.ts` với biến môi trường của lần chạy; các biến `POSTGRES_PORT`, `REDIS_URL`, `SMTP_PORT` trỏ tới cổng của instance. Migration và seed: `npm run db:migrate`, `npm run db:seed`.
+- web: `npm run build -w @flashmart/web` rồi `npm run start -w @flashmart/web`, script này chạy `server.js` của bản standalone (Next.js báo `next start` không dùng được với `output: 'standalone'`). `npm run dev -w @flashmart/web` (`next dev`) render lại mọi request, nên không thử được cache ISR.
+- Caddy: binary chính thức 2.11.9 (docs/versions.md), `caddy run --config deploy/caddy/Caddyfile --adapter caddyfile`; đổi cổng và upstream bằng `CADDY_HTTP_PORT`, `CADDY_METRICS_PORT`, `API_UPSTREAM`, `PAYMENT_UPSTREAM`, `WEB_UPSTREAM` ([deploy/caddy/README.md](../deploy/caddy/README.md)). Caddy nối tới api qua loopback, nên `TRUSTED_PROXY_CIDRS` mặc định đã đúng.
+- Khi nhiều người cùng chạy trên một máy, mỗi người dùng bộ cổng app và cổng nội bộ riêng, đặt bằng `PORT`, `INTERNAL_PORT` và các biến upstream của Caddy.
+- Profile `app` và các service chạy trực tiếp dùng cùng cổng mặc định, nên không chạy cả hai một lúc.
+
+- Ở chế độ dev, log của app chỉ hiện ở terminal, không vào Loki.
 - node_exporter và cAdvisor trên Docker Desktop đo VM Linux của Docker Desktop, không đo Windows. Số liệu hạ tầng chính xác xem ở staging.
 
 ## 14. Cấu trúc repo

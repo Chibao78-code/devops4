@@ -1,6 +1,6 @@
 # Đặc tả: Admin, rate limit và audit log (S1-08, S1-14)
 
-> Tác giả: agent `ba`. Trạng thái: bản nháp chờ TL duyệt. Cập nhật: 21/12/2026.
+> Tác giả: agent `ba`. Trạng thái: TL đã trả lời các câu hỏi (D24; câu hỏi cho PO dùng đề xuất của BA theo D31); đã đối chiếu với code Sprint 1 và ghi D35. Cập nhật: 21/12/2026.
 > Hợp đồng máy đọc được: [api-openapi.yaml](api-openapi.yaml) (OpenAPI 3.1, mọi route của api).
 > Nguồn: [plan.md](../plan.md) mục 5 (S1-08, S1-14), 6 (AdminLoginFailuresHigh, InventoryOversold), 7, 8.2; [architecture.md](../architecture.md) mục 4, 5.2, 5.5, 6, 7, 9.5, 12; quyết định của TL D5, D12, D16, D17, D18 (21/12/2026); [payments-and-jobs.md](payments-and-jobs.md) mục 6.5, 6.6, 7; code hiện có của `apps/api/src` (S1-01 → S1-06).
 
@@ -12,7 +12,7 @@
 | `GET /api/admin/products`, `PATCH /api/admin/products/:id` (giá, tồn kho theo delta, D18), `POST /api/admin/flash-sales` | Worker xử lý job `cdn-invalidation` (payments-and-jobs.md mục 6.5) |
 | Tài khoản `admin` trong seed và script in hash mật khẩu (D16) | Định tuyến của Caddy, header `X-Forwarded-For` do Caddy đặt ([S1-10-gateway.md](S1-10-gateway.md)) |
 | Rate limit `POST /api/orders` theo `customer_ref` và theo IP thật, rate limit đăng nhập, hợp đồng 429 (D17) | Rule alert `AdminLoginFailuresHigh` (S4-13), `InventoryOversold` (S4-03); mục này chỉ nêu metric mà rule cần |
-| Xoá Redis `product:{id}` và tạo job `cdn-invalidation` (D5, D12) | Loki, Alloy: câu LogQL chạy được từ Sprint 3 (S3-01, S3-02) |
+| Xoá Redis `product:{id}` và tạo job `cdn-invalidation` (D5, D12, D35) | Loki, Alloy: câu LogQL chạy được từ Sprint 3 (S3-01, S3-02) |
 | Sự kiện audit `admin.*` (S1-14), metric và log của phần trên | Tạo hoặc xoá sản phẩm, nhiều tài khoản admin, phân quyền (không có ở bản 1) |
 
 Ký hiệu: `BR-Axx` quy tắc nghiệp vụ; `AC-S1-08-nn`, `AC-S1-14-nn` tiêu chí chấp nhận; `A-xx` giả định (mục 8); `Q-xx` câu hỏi mở (mục 9); `I-xx` vấn đề phát hiện (mục 10). Mã `A`, `Q`, `I` chỉ có nghĩa trong file này; mã của file khác ghi kèm tên file. `BR-Pxx` là quy tắc của payments-and-jobs.md.
@@ -104,17 +104,17 @@ Ký hiệu: `BR-Axx` quy tắc nghiệp vụ; `AC-S1-08-nn`, `AC-S1-14-nn` tiêu
 | BR-A40 | Lỗi kiểu, khoảng, thứ tự thời gian: 400 `invalid_request` kèm `problems` |
 | BR-A41 | Một transaction: `SELECT price_vnd FROM products WHERE id = $1 FOR UPDATE` (khoá để hai lệnh tạo sale cùng sản phẩm chạy lần lượt); `sale_price_vnd >= price_vnd` thì 409 `sale_price_not_lower` kèm `price_vnd`; có sale khác của cùng sản phẩm giao thời gian (`starts_at < $ends_at AND ends_at > $starts_at`, kể cả sale đã kết thúc) thì 409 `flash_sale_overlap` kèm `flash_sale_id`; không thì `INSERT` rồi commit |
 | BR-A42 | Không cho hai sale chồng thời gian vì code đặt hàng và trang sản phẩm chỉ lấy một sale (`apps/api/src/orders.ts` và `catalog.ts` dùng `find`), nên khi chồng nhau giá sale sẽ phụ thuộc thứ tự dòng |
-| BR-A43 | Sau commit: xoá Redis `product:{id}` (view sản phẩm có trường `flash_sale` là sale đang chạy hoặc sắp tới), rồi tạo hai job `cdn-invalidation` với `reason=flash_sale` (D5): một job `delay = max(0, starts_at − now)`, một job `delay = max(0, ends_at − now)` (BR-A51) |
-| BR-A44 | Phản hồi 201: `FlashSale` (mục 3.3) kèm `cdn_invalidation` (`scheduled` khi cả hai job được tạo, `enqueue_failed` khi có ít nhất một job lỗi). Bản 1 không có API sửa hay xoá flash sale (A-07) |
+| BR-A43 | Sau commit: xoá Redis `product:{id}` (view sản phẩm có trường `flash_sale` là sale đang chạy hoặc sắp tới), rồi tạo ba job `cdn-invalidation` với `reason=flash_sale`: một job chạy ngay, để trang sản phẩm đang cache hiện ngay sale sắp tới (D35); một job `delay = max(0, starts_at − now)` và một job `delay = max(0, ends_at − now)` (D5, BR-A51) |
+| BR-A44 | Phản hồi 201: `FlashSale` (mục 3.3) kèm `cdn_invalidation` (`scheduled` khi cả ba job được tạo, `enqueue_failed` khi có ít nhất một job lỗi; job lỗi không ngăn hai job còn lại). Bản 1 không có API sửa hay xoá flash sale (A-07) |
 
 ### 2.7 Xoá cache sau thay đổi
 
 | Mã | Quy tắc |
 |---|---|
 | BR-A50 | Chỉ sau commit (architecture.md mục 5.5, D12): (1) `DEL product:{id}`; (2) tạo job. Giá hoặc tồn kho đổi: một job `cdn-invalidation` chạy ngay, payload `{"product_id", "reason": "product_updated", "requested_at": <lúc commit>, "request_id"}` (payments-and-jobs.md mục 6.5, `jobId` tự sinh, attempts và backoff theo mục 6.1) |
-| BR-A51 | Job của flash sale: `requested_at` là mốc giá đổi (`starts_at` hoặc `ends_at`), không phải lúc tạo sale, để `lag_ms` của `cdn.invalidation.succeeded` đo đúng độ trễ từ lúc giá đổi (thay đổi tương ứng ở payments-and-jobs.md mục 6.5) |
+| BR-A51 | Hai job hẹn giờ của flash sale: `requested_at` là mốc giá đổi (`starts_at` hoặc `ends_at`), không phải lúc tạo sale, để `lag_ms` của `cdn.invalidation.succeeded` đo đúng độ trễ từ lúc giá đổi (thay đổi tương ứng ở payments-and-jobs.md mục 6.5). Job chạy ngay lúc tạo sale (D35): `requested_at` là lúc commit, như BR-A50. Ba giá trị khác nhau, nên `CallerReference` của CloudFront cũng khác nhau (payments-and-jobs.md BR-P85, D33) |
 | BR-A52 | `DEL` lỗi (Redis lỗi hoặc quá 500 ms): log `cache.invalidate_failed` mức `warn`, vẫn tạo job, vẫn trả thành công. Bản cũ trong Redis hết hạn sau tối đa 60 giây |
-| BR-A53 | Tạo job lỗi hoặc quá 2 giây: log `job.enqueue_failed` mức `error` (có `queue`, `product_id`), tăng `flashmart_job_enqueue_failures_total{queue="cdn-invalidation"}`, vẫn trả thành công vì thay đổi đã commit (D12). Phản hồi báo `cdn_invalidation: "enqueue_failed"` để giao diện admin cảnh báo; khắc phục bằng job `reason=manual` theo runbook |
+| BR-A53 | Tạo job lỗi hoặc quá 1 giây (`ENQUEUE_TIMEOUT_MS` của producer trong `packages/jobs`): log `job.enqueue_failed` mức `error` (có `queue`, `product_id`), tăng `flashmart_queue_enqueue_failures_total{queue="cdn-invalidation"}`, vẫn trả thành công vì thay đổi đã commit (D12). Phản hồi báo `cdn_invalidation: "enqueue_failed"` để giao diện admin cảnh báo; khắc phục bằng job `reason=manual` theo runbook |
 | BR-A54 | Đổi giá ở local: worker chỉ revalidate Next.js và ghi log danh sách path CloudFront (`CDN_INVALIDATION_MODE=log`, D14). Trang sản phẩm có giá mới ngay sau khi job chạy xong, không phải chờ `revalidate = 600` |
 
 ### 2.8 Audit log (S1-14)
@@ -216,12 +216,13 @@ Thứ tự từ trong ra ngoài (Redis, Next.js, CloudFront) theo architecture.m
 ### 4.2 Flash sale
 
 ```
-tạo sale lúc T0 ─────────── starts_at ─────────────────────── ends_at
-   │ COMMIT, DEL product:{id}   │ job cdn-invalidation chạy        │ job cdn-invalidation chạy
-   │ add 2 job (delay)          │ trang hiện giá sale              │ trang về giá thường
+tạo sale lúc T0 ─────────────────── starts_at ──────────────────────── ends_at
+   │ COMMIT, DEL product:{id}       │ job cdn-invalidation chạy        │ job cdn-invalidation chạy
+   │ add 1 job ngay + 2 job (delay) │ trang hiện giá sale              │ trang về giá thường
+   │ job ngay chạy: trang hiện "Flash sale … từ …"
 ```
 
-Trong lúc chờ, view sản phẩm trong Redis đã có `flash_sale` (sale sắp tới) và web tự so `starts_at`, `ends_at` với giờ hiện tại khi render (S1-09-web.md BR-W12), nên chỉ cần xoá cache ở hai mốc.
+View sản phẩm trong Redis đã có `flash_sale` (sale sắp tới) và web tự so `starts_at`, `ends_at` với giờ hiện tại khi render (S1-09-web.md BR-W12). Nhưng trang sản phẩm có thể đang nằm trong cache của Next.js (600 giây) và của CloudFront, nên chỉ xoá Redis thì người mua chưa thấy sale sắp tới. Vì vậy job chạy ngay xoá hai lớp cache đó lúc tạo sale (D35), và hai job hẹn giờ xoá lại ở hai mốc giá đổi (D5).
 
 ### 4.3 Rate limit đặt hàng
 
@@ -253,7 +254,7 @@ POST /api/admin/login → INCR admin-login-ip → >5: 429
 | 7 | Sale chồng thời gian, giá sale không thấp hơn | 409 `flash_sale_overlap`, `sale_price_not_lower` | Rollback | | (access log) |
 | 8 | Hai admin đổi cùng sản phẩm cùng lúc | 200 cả hai, lần lượt | Khoá dòng làm hai thay đổi nối tiếp; `old_*` của lần sau là `new_*` của lần trước | | 2 dòng audit |
 | 9 | `DEL product:{id}` lỗi | 200 / 201 | Đã commit | | `cache.invalidate_failed` |
-| 10 | Tạo job lỗi | 200 / 201, `cdn_invalidation: "enqueue_failed"` | Đã commit | `flashmart_job_enqueue_failures_total{queue}` +1 | `job.enqueue_failed` |
+| 10 | Tạo job lỗi | 200 / 201, `cdn_invalidation: "enqueue_failed"` | Đã commit | `flashmart_queue_enqueue_failures_total{queue}` +1 | `job.enqueue_failed` |
 | 11 | Redis lỗi khi kiểm rate limit | Xử lý bình thường | | `flashmart_ratelimit_errors_total{limiter}` +1 | `ratelimit.error` |
 | 12 | PostgreSQL lỗi | 500 `internal_error`, `private, no-store` | Rollback | | error handler ghi `err` |
 | 13 | Đặt hàng vượt rate limit | 429 | Không có đơn | `flashmart_checkout_rejected_total{reason="rate_limited"}` +1 | `checkout.rejected` (`reason=rate_limited`, `limit`) |
@@ -268,12 +269,12 @@ Mã `admin.auth.rejected` dùng `expired` khi `jose` báo `ERR_JWT_EXPIRED`, `mi
 |---|---|---|---|
 | `flashmart_admin_login_attempts_total` | counter | `result` (`success`, `failure`, `rate_limited`, `invalid`) | Mỗi `POST /api/admin/login`, đúng một lần |
 | `flashmart_ratelimit_errors_total` | counter | `limiter` (`orders`, `admin_login`) | BR-A26 |
-| `flashmart_job_enqueue_failures_total` | counter | `queue` (5 tên queue ở payments-and-jobs.md mục 6.1) | Mọi lần api tạo job lỗi (D12), kể cả `order-expiry` và `order-paid` |
+| `flashmart_queue_enqueue_failures_total` | counter | `queue` (`order-expiry`, `order-paid`, `cdn-invalidation`: ba queue api tạo job; series có sẵn với giá trị 0) | Mọi lần api tạo job lỗi hoặc quá 1 giây (D12, D34), kể cả `order-expiry` và `order-paid`. Producer của `packages/jobs` đặt và tăng metric này |
 | `flashmart_admin_actions_total` | counter | `action` (`product_update`, `flash_sale_create`) | Sau commit, khi có thay đổi |
 
 - Alert `AdminLoginFailuresHigh` (plan mục 6, "hơn 10 lần đăng nhập admin sai trong 5 phút", S4-13) nên dùng `sum(increase(flashmart_admin_login_attempts_total{result=~"failure|rate_limited"}[5m])) > 10`. Phải tính cả `rate_limited`: với ngưỡng 5 lần mỗi phút, một IP chỉ tạo được tối đa 5 lần `failure` mỗi phút, phần còn lại thành 429 (Q-03).
 - Alert `InventoryOversold` dùng `flashmart_inventory_oversold_units{sku}` của worker (payments-and-jobs.md mục 6.6). Phần của S1-08 là giữ đúng bất biến ở BR-A32, BR-A33.
-- Metric có sẵn được dùng thêm: `flashmart_checkout_rejected_total{reason="rate_limited"}`; `flashmart_db_query_duration_seconds{query}` với tên `admin_get_user`, `admin_list_products`, `admin_lock_product`, `admin_update_price`, `admin_update_stock`, `admin_lock_product_for_sale`, `admin_find_overlapping_sale`, `admin_insert_flash_sale`; `flashmart_redis_command_duration_seconds{command}` với `ratelimit` (cả khối `MULTI`) và `del`.
+- Metric có sẵn được dùng thêm: `flashmart_checkout_rejected_total{reason="rate_limited"}`; `flashmart_db_query_duration_seconds{query}` với tên `admin_get_user`, `admin_list_products`, `admin_list_flash_sales`, `admin_lock_product`, `admin_update_price`, `admin_update_stock`, `admin_lock_product_for_sale`, `admin_find_overlapping_sale`, `admin_insert_flash_sale`; `flashmart_redis_command_duration_seconds{command}` với `ratelimit` (cả khối `MULTI`) và `del`.
 - Không label nào chứa username, IP, `customer_ref`, id sản phẩm hay `sku` (architecture.md mục 7.1). `sku` chỉ là label ở gauge tồn kho của worker, đã có giới hạn 50 series.
 
 ### 6.2 Sự kiện log mới (nguồn: api)
@@ -345,10 +346,10 @@ Test tích hợp chạy api thật với PostgreSQL và Redis của instance ri�
 - When gửi lần lượt: `{}`; `{"price_vnd": 0}`; `{"price_vnd": 20000001}`; `{"price_vnd": 1.5}`; `{"price_vnd": "590000"}`; `{"stock_delta": 0}`; `{"stock": 10}`; id không phải UUID; UUID không tồn tại; `{"price_vnd": <giá hiện tại>}`
 - Then 8 lần đầu 400 `invalid_request` có `problems` (riêng id sai dạng là 404); UUID lạ 404 `product_not_found`; lần cuối 200 với `changed=[]`, `cdn_invalidation="not_needed"`; database, Redis và queue không đổi ở mọi lần
 
-**AC-S1-08-10** Tạo flash sale (BR-A41, BR-A43, D5)
+**AC-S1-08-10** Tạo flash sale (BR-A41, BR-A43, D5, D35)
 - Given sản phẩm Y giá 790000, không có sale
 - When `POST /api/admin/flash-sales` với `sale_price_vnd=590000`, `starts_at = now + 2 phút`, `ends_at = now + 1 giờ`, `per_order_limit=2`
-- Then 201 khớp `FlashSaleCreated`, `cdn_invalidation="scheduled"`; có dòng `flash_sales` đúng giá trị; key `product:Y` bị xoá; queue có 2 job `delayed` `reason=flash_sale` cho Y, delay khoảng 120 giây và 3600 giây (sai số 5 giây), `requested_at` bằng `starts_at` và `ends_at`
+- Then 201 khớp `FlashSaleCreated`, `cdn_invalidation="scheduled"`; có dòng `flash_sales` đúng giá trị; key `product:Y` bị xoá; queue có 3 job `reason=flash_sale` cho Y: một job không delay với `requested_at` là lúc commit (D35), và hai job `delayed` đến hạn khoảng 120 giây và 3600 giây sau (sai số 5 giây) với `requested_at` bằng `starts_at` và `ends_at`
 
 **AC-S1-08-11** Flash sale không hợp lệ (BR-A40, BR-A41)
 - Given Y đã có sale của AC-S1-08-10
@@ -373,7 +374,7 @@ Test tích hợp chạy api thật với PostgreSQL và Redis của instance ri�
 **AC-S1-08-15** Tạo job lỗi không làm hỏng request (BR-A52, BR-A53, D12)
 - Given api kết nối PostgreSQL bình thường nhưng Redis không truy cập được
 - When đổi giá X
-- Then 200 với `cdn_invalidation="enqueue_failed"`; giá đã đổi trong database; `flashmart_job_enqueue_failures_total{queue="cdn-invalidation"}` +1; log `cache.invalidate_failed` và `job.enqueue_failed`; vẫn có `admin.product.updated` với `cdn_invalidation="enqueue_failed"`
+- Then 200 với `cdn_invalidation="enqueue_failed"`; giá đã đổi trong database; `flashmart_queue_enqueue_failures_total{queue="cdn-invalidation"}` +1; log `cache.invalidate_failed` và `job.enqueue_failed`; vẫn có `admin.product.updated` với `cdn_invalidation="enqueue_failed"`
 
 **AC-S1-08-16** Không cache, không cookie trên route admin (mục 3.1)
 - Given token hợp lệ
@@ -435,28 +436,28 @@ Test tích hợp chạy api thật với PostgreSQL và Redis của instance ri�
 
 ### 9.1 Nghiệp vụ (cho PO)
 
-| Mã | Hỏi | Đề xuất của BA |
-|---|---|---|
-| Q-01 | Ngưỡng rate limit: một khách tối đa 10 đơn mỗi phút, một IP 1200 đơn mỗi phút, đăng nhập sai 5 lần mỗi phút thì khoá tới hết phút? | Giữ như A-05 |
-| Q-02 | Giá tối đa 20 000 000 đồng, tồn kho tối đa 10 000 000 cái; giá sale phải thấp hơn giá thường lúc tạo; không cho hai sale chồng thời gian. Có đúng ý không? | Giữ |
+| Mã | Hỏi | Đề xuất của BA | Quyết định |
+|---|---|---|---|
+| Q-01 | Ngưỡng rate limit: một khách tối đa 10 đơn mỗi phút, một IP 1200 đơn mỗi phút, đăng nhập sai 5 lần mỗi phút thì khoá tới hết phút? | Giữ như A-05 | D31: dùng đề xuất của BA tới khi PO quyết |
+| Q-02 | Giá tối đa 20 000 000 đồng, tồn kho tối đa 10 000 000 cái; giá sale phải thấp hơn giá thường lúc tạo; không cho hai sale chồng thời gian. Có đúng ý không? | Giữ | D31: dùng đề xuất của BA tới khi PO quyết |
 
 ### 9.2 Kỹ thuật (cho TL)
 
-| Mã | Hỏi | Đề xuất của BA |
-|---|---|---|
-| Q-03 | Alert `AdminLoginFailuresHigh` đếm cả `result="rate_limited"` (mục 6.1)? | Có, nếu không alert gần như không bắn được từ một IP |
-| Q-04 | AC-S1-14-05 kiểm bằng PowerShell ở Sprint 1 và chỉ đánh dấu đạt phần LogQL ở Sprint 3? | Có |
-| Q-05 | Cho phép thêm script `admin:hash` vào `apps/api/package.json` và khối upsert admin trong `seed.ts`? | Có, theo D16 |
-| Q-06 | `CLIENT_IP_HEADER` là biến mới so với D17. Đồng ý cách mỗi môi trường chỉ đọc một header? | Có (BR-A21) |
+| Mã | Hỏi | Đề xuất của BA | Quyết định của TL |
+|---|---|---|---|
+| Q-03 | Alert `AdminLoginFailuresHigh` đếm cả `result="rate_limited"` (mục 6.1)? | Có, nếu không alert gần như không bắn được từ một IP | D24: có |
+| Q-04 | AC-S1-14-05 kiểm bằng PowerShell ở Sprint 1 và chỉ đánh dấu đạt phần LogQL ở Sprint 3? | Có | D24: có |
+| Q-05 | Cho phép thêm script `admin:hash` vào `apps/api/package.json` và khối upsert admin trong `seed.ts`? | Có, theo D16 | D24: có (đã có trong code) |
+| Q-06 | `CLIENT_IP_HEADER` là biến mới so với D17. Đồng ý cách mỗi môi trường chỉ đọc một header? | Có (BR-A21) | D24: có (đã có trong code) |
 
 ## 10. Vấn đề phát hiện
 
 | Mã | Ở đâu | Vấn đề | Đề xuất |
 |---|---|---|---|
-| I-01 | architecture.md mục 7.2 | Chưa có `flashmart_admin_login_attempts_total`, `flashmart_ratelimit_errors_total`, `flashmart_job_enqueue_failures_total`, `flashmart_admin_actions_total` | TL thêm vào bảng sau khi duyệt mục 6.1 |
-| I-02 | architecture.md mục 9.5, `.env.example` | Thiếu các biến ở mục 2.1 (`RATE_LIMIT_*`, `TRUSTED_PROXY_CIDRS`, `CLIENT_IP_HEADER`) | Dev thêm vào `.env.example` khi code |
-| I-03 | Compose (S1-11) | Trong Compose, api thấy Caddy bằng IP của mạng Docker, không phải loopback. Để `TRUSTED_PROXY_CIDRS` mặc định thì mọi request qua Caddy dùng chung một IP (của Caddy) | S1-11 đặt subnet cố định cho mạng app và đặt `TRUSTED_PROXY_CIDRS` bằng subnet đó (S1-10-gateway.md BR-G22) |
+| I-01 | architecture.md mục 7.2 | Chưa có `flashmart_admin_login_attempts_total`, `flashmart_ratelimit_errors_total`, `flashmart_queue_enqueue_failures_total`, `flashmart_admin_actions_total` | Đã thêm vào architecture.md mục 7.2 (D34, 21/12/2026) |
+| I-02 | architecture.md mục 9.5, `.env.example` | Thiếu các biến ở mục 2.1 (`RATE_LIMIT_*`, `TRUSTED_PROXY_CIDRS`, `CLIENT_IP_HEADER`) | Đã có trong `.env.example` (S1-08). Các biến này không phải secret nên không thuộc architecture.md mục 9.5 |
+| I-03 | Compose (S1-11) | Trong Compose, api thấy Caddy bằng IP của mạng Docker, không phải loopback. Để `TRUSTED_PROXY_CIDRS` mặc định thì mọi request qua Caddy dùng chung một IP (của Caddy) | Đã làm theo S1-10-gateway.md BR-G22 (D30), hẹp hơn đề xuất ban đầu là tin cả subnet: mạng `app` có subnet cố định `10.89.0.0/24`, Caddy có địa chỉ cố định `10.89.0.10`, api đặt `TRUSTED_PROXY_CIDRS=10.89.0.10/32`. Chỉ Caddy được tin; gateway của mạng Docker và các container khác (web lúc render, payment-mock) không được tin (`deploy/compose/compose.yaml`) |
 | I-04 | S1-12 (k6), architecture.md mục 11 | Mỗi `customer_ref` tối đa 10 đơn mỗi phút. Baseline khoảng 0,75 đơn mỗi giây cần ít nhất 5 VU đặt hàng, hoặc `customer_ref` mới cho mỗi vòng | Ghi vào việc giao S1-12 |
 | I-05 | payments-and-jobs.md mục 6.5 | `requested_at` được định nghĩa là "lúc api commit thay đổi"; với job flash sale hẹn giờ, giá trị này làm `lag_ms` thành hàng giờ | Đã sửa theo BR-A51 khi ghi D5 vào đặc tả đó |
-| I-06 | payments-and-jobs.md BR-P38, D12 | D12 yêu cầu đếm lỗi tạo job, BR-P38 chỉ nói ghi log | Dùng chung `flashmart_job_enqueue_failures_total` (mục 6.1) cho `order-expiry`, `order-paid` |
+| I-06 | payments-and-jobs.md BR-P38, D12 | D12 yêu cầu đếm lỗi tạo job, BR-P38 chỉ nói ghi log | Dùng chung `flashmart_queue_enqueue_failures_total` (mục 6.1) cho `order-expiry`, `order-paid`; BR-P38 đã ghi (21/12/2026) |
 | I-07 | `apps/api/src/catalog.ts`, `orders.ts` | Hai nơi chọn sale bằng `find` trên danh sách; nếu dữ liệu có sale chồng nhau (nhập tay vào database) thì giá phụ thuộc thứ tự | BR-A41 chặn ở API; không sửa code |

@@ -1,6 +1,6 @@
 # Đặc tả: web (S1-09)
 
-> Tác giả: agent `ba`. Trạng thái: bản nháp chờ TL duyệt. Cập nhật: 21/12/2026.
+> Tác giả: agent `ba`. Trạng thái: TL đã trả lời Q-04 → Q-08 (D25 → D29) và quyết thêm D35, D36; đã đối chiếu với code S1-09 và báo cáo của dev-web. Cập nhật: 21/12/2026.
 > Hợp đồng api mà web gọi: [api-openapi.yaml](api-openapi.yaml). Định tuyến và `x-request-id` ở cổng vào: [S1-10-gateway.md](S1-10-gateway.md).
 > Nguồn: [plan.md](../plan.md) mục 5 (S1-09), 7; [architecture.md](../architecture.md) mục 3.1, 5, 6, 7, 12; quyết định của TL D6, D10, D15, D16, D19 (21/12/2026); [S1-08-admin-rate-limit-audit.md](S1-08-admin-rate-limit-audit.md); [payments-and-jobs.md](payments-and-jobs.md) mục 3.4, 6.5, I-06; [docs/qa/test-cases-sprint-1.md](../qa/test-cases-sprint-1.md) (TC-S1-09-*, câu hỏi Q-04, Q-09, Q-24); code hiện có của `apps/api/src`, `apps/payment-mock/src`, `packages/telemetry`; tài liệu Next.js 16.5 (`next@16.5.3`, tra ngày 21/12/2026): [revalidateTag](https://nextjs.org/docs/app/api-reference/functions/revalidateTag), [instrumentation.js](https://nextjs.org/docs/app/api-reference/file-conventions/instrumentation), [headers](https://nextjs.org/docs/app/api-reference/config/next-config-js/headers), [Custom Server](https://nextjs.org/docs/app/guides/custom-server).
 
@@ -29,9 +29,10 @@ Ký hiệu: `BR-Wxx` quy tắc; `AC-S1-09-nn` tiêu chí chấp nhận; `A-xx`, 
 | `INTERNAL_PORT` | `9401` | | Cổng nội bộ (mục 2.9), lắng nghe trên `BIND_HOST` |
 | `API_INTERNAL_URL` | `http://127.0.0.1:4000` | URL `http`/`https` | Cổng app của api cho lời gọi lúc render. Compose: `http://api:4000` |
 | `API_TIMEOUT_MS` | `3000` | 500 → 10000 | Timeout một lần gọi api lúc render |
-| `REVALIDATE_TOKEN` | bắt buộc (Q-08) | ít nhất 16 ký tự | Cùng giá trị với worker (BR-P84). Staging: SSM `/flashmart/staging/revalidate_token` |
+| `REVALIDATE_TOKEN` | bắt buộc (Q-08, D29) | ít nhất 16 ký tự | Cùng giá trị với worker (BR-P84). Staging: SSM `/flashmart/staging/revalidate_token` |
+| `NEXT_MANUAL_SIG_HANDLE` | không đặt (Dockerfile của web đặt `true`) | giá trị bất kỳ khác rỗng | Có giá trị thì Next.js để SIGTERM, SIGINT cho web tự xử lý (BR-W72) |
 
-`APP_ENV`, `VERSION`, `GIT_SHA`, `LOG_LEVEL`, `BIND_HOST` như mọi service (`baseEnv`). Ba biến mới chưa có trong `.env.example` (I-07). `next.config.ts` đặt `output: 'standalone'`, `expireTime: 660` (BR-W81), `poweredByHeader: false`, `transpilePackages: ['@flashmart/telemetry']` (I-04); không bật `cacheComponents` (A-06).
+`APP_ENV`, `VERSION`, `GIT_SHA`, `LOG_LEVEL`, `BIND_HOST` như mọi service (`baseEnv`). Các biến mới đã có trong `.env.example`. `next.config.ts` đặt `output: 'standalone'` (với `outputFileTracingRoot` là gốc monorepo), `expireTime: 660` (BR-W81), `poweredByHeader: false`, `transpilePackages: ['@flashmart/telemetry']` (I-04), `headers()` cho `/images/*` và `/admin` (BR-W67, BR-W81), `agentRules: false` và `experimental.agentUpgrade: false` (để `next dev` không tự ghi file `apps/web/AGENTS.md`); không bật `cacheComponents` (A-06). Bản production chạy `server.js` của thư mục standalone (`npm run start -w @flashmart/web`), vì Next.js báo `next start` không dùng được với `output: 'standalone'`.
 
 ### 2.2 Trang và dữ liệu
 
@@ -46,7 +47,7 @@ Ký hiệu: `BR-Wxx` quy tắc; `AC-S1-09-nn` tiêu chí chấp nhận; `A-xx`, 
 | Mã | Quy tắc |
 |---|---|
 | BR-W01 | `/products/[id]` không gọi api lúc build (`generateStaticParams` trả `[]`): trang được render ở request đầu tiên rồi nằm trong cache của Next.js 600 giây hoặc tới khi tag `product:{id}` bị revalidate. `id` không khớp `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$` (UUID chữ thường, dạng api trả) thì 404 ngay, không gọi api. api trả 404 thì `notFound()` (A-08). api lỗi hoặc quá `API_TIMEOUT_MS` thì ném lỗi (BR-W51), để Next.js không lưu trang lỗi vào cache |
-| BR-W02 | Lời gọi lúc render dùng `instrumentedFetch` của telemetry (`target="api"`, `operation="get_product"`, timeout `API_TIMEOUT_MS`) với `next: { revalidate: 600, tags: ['product:{id}'] }`, nên một lần revalidate tag xoá cả dữ liệu lẫn trang |
+| BR-W02 | Lời gọi lúc render dùng `instrumentedFetch` của telemetry (`target="api"`, `operation="get_product"`, timeout `API_TIMEOUT_MS`) với `next: { revalidate: 600, tags: ['product:{id}'] }`, nên một lần revalidate tag xoá cả dữ liệu lẫn trang. Data cache của `fetch` không bao giờ được dùng lại: Next.js đưa mọi header của lời gọi (trừ `traceparent`, `tracestate`) vào khoá cache, mà lời gọi mang `x-request-id` khác nhau ở mỗi request (BR-W53). D36 chấp nhận điều này: cache trang ISR mới là lớp giữ trang và tránh gọi api; mỗi lần render ghi thêm một file vào `.next/cache/fetch-cache`, mất khi chạy container mới |
 | BR-W03 | `/` không gọi api trên server: Next.js dựng sẵn trang không có tham số ngay lúc `next build`, khi đó không có api (build image ở S1-11, CI); dựng trang rỗng thì CloudFront sẽ giữ trang rỗng sau mỗi lần deploy (A-02, Q-04). Trình duyệt tải danh sách (CloudFront giữ 30 giây) rồi hiện 50 sản phẩm theo thứ tự api trả (`sku`): ảnh, tên, giá (BR-W12), nhãn "Flash sale" hoặc "Hết hàng", link tới `/products/{id}` |
 | BR-W04 | `/checkout`, `/orders/[id]`, `/admin` đặt `export const dynamic = 'force-dynamic'` (để có `private, no-store`, BR-W81) và không gọi api trên server. Dữ liệu do trình duyệt gọi `/api/*` cùng origin qua Caddy (D19): không request nào tới origin khác, không cần CORS |
 | BR-W05 | Mỗi lời gọi api từ trình duyệt: URL tương đối, `cache: 'no-store'`, header `x-request-id` là UUID v4 mới (`crypto.randomUUID()`), timeout 15 giây cho `POST /api/orders` (lớn hơn timeout 10 giây api → payment-mock của GD-2) và 10 giây cho lời gọi khác. Caddy giữ id hợp lệ này (S1-10-gateway.md BR-G10), nên giao diện biết mã yêu cầu kể cả khi không có phản hồi |
@@ -59,7 +60,7 @@ Ký hiệu: `BR-Wxx` quy tắc; `AC-S1-09-nn` tiêu chí chấp nhận; `A-xx`, 
 |---|---|
 | BR-W10 | Giá thường là `price_vnd`, giá sale là `flash_sale.sale_price_vnd`. api chỉ trả sale đang chạy hoặc sắp tới (`apps/api/src/catalog.ts`) |
 | BR-W11 | Tồn kho: `available > 0` hiện "Còn {available}"; `available = 0` hiện "Hết hàng" và tắt nút mua. Số này có thể cũ tới 10 phút (architecture.md mục 6); api kiểm lại khi đặt (409, BR-W33) |
-| BR-W12 | Sale được coi là đang chạy khi `starts_at ≤ now < ends_at`, với `now` là giờ lúc render: trên server với `/products/[id]` (lúc ISR render), trong trình duyệt với `/` và `/checkout`. Đang chạy: giá sale nổi bật, giá thường gạch ngang, "Kết thúc lúc {ends_at}", "Tối đa {per_order_limit} cái mỗi đơn". `now < starts_at`: giá thường và dòng "Flash sale {giá sale} từ {starts_at}". `now ≥ ends_at` (view cũ còn trong cache): như không có sale. Cache chỉ bị xoá ở hai mốc `starts_at`, `ends_at` (D5, BR-A43), nên quy tắc này là điều kiện để lần render ở mốc đó hiện đúng giá. Trang sản phẩm không đếm ngược trong trình duyệt (HTML được cache; đếm theo đồng hồ trình duyệt dễ lệch với lúc render) |
+| BR-W12 | Sale được coi là đang chạy khi `starts_at ≤ now < ends_at`, với `now` là giờ lúc render: trên server với `/products/[id]` (lúc ISR render), trong trình duyệt với `/` và `/checkout`. Đang chạy: giá sale nổi bật, giá thường gạch ngang, "Kết thúc lúc {ends_at}", "Tối đa {per_order_limit} cái mỗi đơn". `now < starts_at`: giá thường và dòng "Flash sale {giá sale} từ {starts_at}". `now ≥ ends_at` (view cũ còn trong cache): như không có sale. Cache bị xoá lúc tạo sale (D35) và ở hai mốc `starts_at`, `ends_at` (D5, BR-A43), nên quy tắc này là điều kiện để mỗi lần render sau khi xoá hiện đúng giá và đúng dòng sale sắp tới. Trang sản phẩm không đếm ngược trong trình duyệt (HTML được cache; đếm theo đồng hồ trình duyệt dễ lệch với lúc render) |
 | BR-W13 | Ô số lượng: số nguyên từ 1 tới `min(10, available, per_order_limit nếu sale đang chạy)`, mặc định 1. Giá trị ngoài khoảng (kể cả lấy từ URL) được đưa về mức gần nhất trong khoảng |
 | BR-W14 | Giá trên web chỉ để xem. Tổng tiền thật do api tính lúc đặt (giá sale nếu sale đang chạy theo giờ PostgreSQL) và trả trong `total_vnd`; trang đơn hiện `unit_price_vnd`, `total_vnd` của api |
 
@@ -117,8 +118,8 @@ Ký hiệu: `BR-Wxx` quy tắc; `AC-S1-09-nn` tiêu chí chấp nhận; `A-xx`, 
 | BR-W50 | Thông báo lỗi của lời gọi từ trình duyệt hiện "Mã yêu cầu: {id}" (`data-testid="request-id"`), lấy theo thứ tự: `request_id` trong body JSON (của api, hoặc lỗi do Caddy sinh, S1-10-gateway.md BR-G50); header phản hồi `x-request-id`; id trình duyệt đã gửi (BR-W05) khi không có phản hồi. Kèm nút "Thử lại" và link "Về trang chủ" |
 | BR-W51 | Lỗi lúc server render `/products/[id]`: khi lời gọi api lỗi, web ném lỗi có thuộc tính `digest` bằng request id của request đang render (BR-W53). Next.js giữ nguyên `digest` có sẵn (mã nguồn `create-error-handler.tsx`, A-09), nên `app/error.tsx` hiện `error.digest` làm mã yêu cầu (phần tử `request-id`). Lỗi khác có `digest` do Next.js tự sinh; mã đó tra ra request id qua `page.render_failed` (BR-W54). Trang sản phẩm không có `loading.tsx`, nên lỗi xảy ra trước khi gửi HTML và phản hồi là HTTP 500 có `no-store` (BR-W82). `app/global-error.tsx` hiện cùng nội dung khi lỗi nằm ở layout gốc |
 | BR-W52 | Trang 404 (`app/not-found.tsx`): "Không tìm thấy trang" và link về trang chủ |
-| BR-W53 | Mỗi request vào cổng app chạy trong `runWithRequestContext` của telemetry với request id là `x-request-id` nhận được khi khớp `^[A-Za-z0-9._:-]{1,128}$`, không thì UUID mới (`requestIdFrom`); phản hồi có header `x-request-id` đó. `instrumentedFetch` tự gắn id vào lời gọi api, nên lần render ISR do request R gây ra (lần đầu, hoặc chạy lại sau khi hết hạn) gọi api với chính R (architecture.md mục 7.4). Server standalone của Next.js không có middleware đo được phản hồi (Proxy chạy trước khi render) và không dùng chung được với custom server (tài liệu Custom Server), nên `register()` bọc sự kiện `request` của HTTP server cổng app (bỏ qua server nội bộ) bằng `requestContext` và `httpTelemetry` của telemetry, với nhãn `route` theo bảng mục 3.3 (I-01, I-03, Q-06) |
-| BR-W54 | `onRequestError` của `instrumentation.ts` ghi `page.render_failed` mức `error` (`route` theo mục 3.3, `digest`, `request_id` từ `request.headers`, `render_type` là `request` hoặc `revalidate` khi `context.revalidateReason` có giá trị, `err`) và tăng `flashmart_page_render_errors_total`. Lần chạy lại nền bị lỗi thì Next.js vẫn phục vụ bản cũ, nên log và metric này là tín hiệu duy nhất của lỗi đó |
+| BR-W53 | Mỗi request vào cổng app chạy trong `runWithRequestContext` của telemetry với request id là `x-request-id` nhận được khi khớp `^[A-Za-z0-9._:-]{1,128}$`, không thì UUID mới (`requestIdFrom`); phản hồi có header `x-request-id` đó. Bundle của trang có bản telemetry riêng, không thấy context này (I-04), nên lời gọi api lúc render đọc request id qua đối tượng dùng chung trên `globalThis` (BR-W70) và gắn header `x-request-id` tường minh. Nhờ vậy lần render ISR do request R gây ra (lần đầu, hoặc chạy lại sau khi hết hạn) gọi api với chính R (architecture.md mục 7.4). Server standalone của Next.js không có middleware đo được phản hồi (Proxy chạy trước khi render) và không dùng chung được với custom server (tài liệu Custom Server), nên `register()` bọc sự kiện `request` của HTTP server cổng app (bỏ qua server nội bộ) bằng `requestContext` và `httpTelemetry` của telemetry, với nhãn `route` theo bảng mục 3.3 (I-01, I-03, Q-06). Server được Next.js tạo trước `register()`, nên code bọc `emit` của `http.Server.prototype` (D27) |
+| BR-W54 | `onRequestError` của `instrumentation.ts` ghi `page.render_failed` mức `error` (`route` theo mục 3.3, `digest`, `request_id` từ `request.headers`, `render_type`, `route_type`, `err`) và tăng `flashmart_page_render_errors_total{route, render_type}`. Next.js 16.5 gán `context.revalidateReason = 'stale'` cho mọi lần render ISR bị lỗi, kể cả lần render đầu, nên giá trị này không phân biệt được hai loại lỗi. `render_type` vì vậy theo phản hồi của request đang chạy (D36): lỗi báo khi phản hồi còn mở được giữ tới khi phản hồi kết thúc; phản hồi 5xx hoặc chưa gửi xong (client bỏ dở) là `request`, tức người mua nhận lỗi; phản hồi đã gửi xong với mã dưới 500 là `revalidate`, tức lần render lại nền lỗi và người mua vẫn nhận bản cũ. Lỗi báo sau khi phản hồi đã kết thúc cũng là `revalidate`. Next.js báo cùng một lỗi hai lần; lần sau có cùng `digest` trong một request bị bỏ, nên mỗi lỗi chỉ có một dòng log và một lần tăng metric. Lần chạy lại nền bị lỗi thì Next.js vẫn phục vụ bản cũ, nên log và metric này là tín hiệu duy nhất của lỗi đó |
 
 ### 2.8 Admin
 
@@ -139,9 +140,9 @@ Ký hiệu: `BR-Wxx` quy tắc; `AC-S1-09-nn` tiêu chí chấp nhận; `A-xx`, 
 |---|---|
 | BR-W70 | `register()` của `instrumentation.ts` chỉ chạy khi `NEXT_RUNTIME === 'nodejs'` và bỏ qua lúc `next build`. Nó đọc cấu hình, tạo logger và metrics một lần cho cả process và giữ trên `globalThis` (Next.js đóng gói `instrumentation.ts` và code trang thành các bundle riêng; mỗi bundle import telemetry sẽ tạo registry riêng, I-04), rồi mở server nội bộ của telemetry trên `BIND_HOST:INTERNAL_PORT` với `/metrics`, `/healthz`, `/readyz` và thêm `POST /internal/revalidate`. web không có công tắc chaos ở bản 1, nên `/internal/chaos` trả 404 |
 | BR-W71 | `/readyz` trả 200 khi đang chạy, 503 khi đang tắt máy. Không kiểm api: khi api lỗi, trang ISR vẫn phục vụ bản cache; báo web không sẵn sàng chỉ làm sự cố lan rộng (giống payment-mock, payments-and-jobs.md mục 3.7) |
-| BR-W72 | Nhận SIGTERM: `/readyz` 503, ngừng nhận kết nối mới, chờ request đang chạy tối đa 20 giây, thoát mã 0 (architecture.md mục 7.6). Server standalone của Next.js tự bắt SIGTERM; dev kiểm xem có giữ được bước chờ không (biến `NEXT_MANUAL_SIG_HANDLE` cho phép tự xử lý tín hiệu), không được thì ghi vào báo cáo |
+| BR-W72 | Nhận SIGTERM: `/readyz` 503, ngừng nhận kết nối mới, chờ request đang chạy tối đa 20 giây, thoát mã 0 (architecture.md mục 7.6). Server standalone của Next.js tự bắt SIGTERM, trừ khi có `NEXT_MANUAL_SIG_HANDLE`. Khi biến này có giá trị (Dockerfile của web đặt `true`), web dùng `GracefulShutdown` của telemetry cho cổng app và cổng nội bộ theo đúng các bước trên. Thiếu biến thì Next.js tự xử lý tín hiệu, `/readyz` không chuyển 503 trước khi dừng, và web ghi `shutdown.handled_by_next` mức `warn` lúc khởi động |
 | BR-W73 | `POST /internal/revalidate` trên 9401 (D15), thứ tự kiểm: (0) method khác `POST` trả 405; (1) `Authorization: Bearer <token>` so với `REVALIDATE_TOKEN` bằng `crypto.timingSafeEqual` trên SHA-256 của hai chuỗi (hai buffer luôn dài bằng nhau), thiếu hoặc sai trả 401 `{"error":"unauthorized"}`; (2) body JSON tối đa 4 KiB có đúng một trường `tags`: mảng 1 → 10 chuỗi khác nhau, mỗi chuỗi khớp `^product:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`, sai trả 400 `{"error":"invalid_request","problems":[…]}`; (3) gọi `revalidateTag(tag, { expire: 0 })` cho từng tag, để request kế tiếp chờ dữ liệu mới thay vì nhận bản cũ; (4) trả 200 `{"revalidated":[…]}` theo thứ tự nhận. Mọi phản hồi có `Cache-Control: no-store` |
-| BR-W74 | Vấn đề I-06 của payments-and-jobs.md: tài liệu Next.js chỉ cho gọi `revalidateTag` trong Server Function và Route Handler; server 9401 không phải hai loại đó. Cách làm: sau bước (1), (2), 9401 chuyển tiếp `POST http://127.0.0.1:{PORT}/internal/revalidate` (cùng body, Bearer, `x-request-id`; timeout 4 giây) tới Route Handler `app/internal/revalidate/route.ts` trên cổng app; Route Handler kiểm lại token và body, làm bước (3) và trả kết quả; 9401 trả lại nguyên status và body. Route Handler lỗi, không trả lời hoặc quá hạn thì 9401 trả 502 `{"error":"revalidate_failed"}` và worker sẽ retry (BR-P86). Nếu dev chứng minh được `revalidateTag` chạy đúng ngay trong server 9401 (AC-S1-09-14 đạt) thì được bỏ bước chuyển tiếp; hợp đồng với worker không đổi |
+| BR-W74 | Vấn đề I-06 của payments-and-jobs.md: tài liệu Next.js chỉ cho gọi `revalidateTag` trong Server Function và Route Handler; server 9401 không phải hai loại đó. Cách làm: sau bước (1), (2), 9401 chuyển tiếp `POST http://127.0.0.1:{PORT}/internal/revalidate` (cùng body, Bearer, `x-request-id`; timeout 4 giây) tới Route Handler `app/internal/revalidate/route.ts` trên cổng app; Route Handler kiểm lại token và body, làm bước (3) và trả kết quả. Route Handler trả 200 thì 9401 trả lại đúng body đó; mã khác, lỗi, không trả lời hoặc quá 4 giây thì 9401 trả 502 `{"error":"revalidate_failed"}`, log `cache.revalidate_failed` có `error_code` (`http_<mã>`, `timeout`...), và worker sẽ retry (BR-P86). Code làm theo cách chuyển tiếp này (`apps/web/src/server/revalidate-endpoint.ts`, `apps/web/src/app/internal/revalidate/route.ts`); hợp đồng với worker không đổi |
 | BR-W75 | Trên cổng app, mọi path dưới `/internal/` trả 404 cho mọi method khi thiếu hoặc sai Bearer (D15), nên từ ngoài nhìn như không có route. Caddy cũng tự trả 404 cho `/internal/*` (S1-10-gateway.md BR-G60); đây là lớp thứ hai |
 
 ### 2.10 `Cache-Control` và cookie
@@ -149,17 +150,17 @@ Ký hiệu: `BR-Wxx` quy tắc; `AC-S1-09-nn` tiêu chí chấp nhận; `A-xx`, 
 | Mã | Quy tắc |
 |---|---|
 | BR-W80 | Không phản hồi nào của web có `Set-Cookie`, kể cả `/admin` (D19, architecture.md mục 6): không draft mode, không Proxy hay Route Handler đặt cookie |
-| BR-W81 | `Cache-Control` thực tế theo bảng dưới. Với trang ISR, Next.js tự sinh `s-maxage=<revalidate>, stale-while-revalidate=<expireTime − revalidate>`; `expireTime: 660` (A-07) cho trang sản phẩm đúng `stale-while-revalidate=60` của architecture.md mục 6. Phần lệch còn lại được chấp nhận (I-02, Q-05). HTML được cache vẫn trỏ tới file `/_next/static/` của bản build đã tạo ra nó (I-05) |
+| BR-W81 | `Cache-Control` thực tế theo bảng dưới. Với trang ISR, Next.js tự sinh `s-maxage=<revalidate>, stale-while-revalidate=<expireTime − revalidate>` và không thêm `public`; `expireTime: 660` (A-07) cho trang sản phẩm đúng `stale-while-revalidate=60`. D26 chấp nhận header Next.js thật sự gửi; architecture.md mục 6 đã sửa theo bảng này (21/12/2026). HTML được cache vẫn trỏ tới file `/_next/static/` của bản build đã tạo ra nó (I-05) |
 | BR-W82 | Mọi phản hồi 5xx của web có `no-store`, không có `public` hay `s-maxage`. Không đặt `Cache-Control` cho trang bằng `headers()` của `next.config.ts`: header đó gắn theo path chứ không theo status, nên có thể dính vào cả trang lỗi và CloudFront sẽ cache trang lỗi |
 
-| Path | `Cache-Control` | So với architecture.md mục 6 |
+| Path | `Cache-Control` | Ai đặt |
 |---|---|---|
-| `/products/{id}` (200) | `s-maxage=600, stale-while-revalidate=60` | Thiếu `public` |
-| `/` | `s-maxage=30, stale-while-revalidate=630` | Thiếu `public`; 630 thay cho 60 vì `expireTime` dùng chung |
-| `/checkout`, `/orders/{id}`, `/admin` | `private, no-cache, no-store, max-age=0, must-revalidate` (mặc định của trang dynamic) | Có đủ `private`, `no-store` |
-| `/_next/static/*` | `public, max-age=31536000, immutable` | Khớp |
-| `/images/*` | `public, max-age=86400` (`headers()` của `next.config.ts`) | Bảng chưa có dòng này (I-02) |
-| Mọi 5xx | có `no-store` | Khớp |
+| `/products/{id}` (200) | `s-maxage=600, stale-while-revalidate=60` | Next.js (ISR, `revalidate = 600`); không có `public` |
+| `/` | `s-maxage=30, stale-while-revalidate=630` | Next.js (ISR, `revalidate = 30`); 630 vì `expireTime` dùng chung |
+| `/checkout`, `/orders/{id}`, `/admin` | `private, no-cache, no-store, max-age=0, must-revalidate` | Next.js, mặc định của trang dynamic |
+| `/_next/static/*` | `public, max-age=31536000, immutable` | Next.js |
+| `/images/*` | `public, max-age=86400` | `headers()` của `next.config.ts` |
+| Mọi 5xx | có `no-store`, không có `public` hay `s-maxage` | Next.js (trang lỗi); web không tự đặt thêm |
 
 ## 3. Hợp đồng API và dữ liệu
 
@@ -213,7 +214,7 @@ Phản hồi: `200 {"revalidated":["product:b7e0c3d2-1a4f-4e8b-9c21-5d6e7f8a9b0c
 | `/favicon.ico` | | `/favicon.ico` |
 | Path khác (404) | | `unmatched` |
 
-Request điều hướng phía client của Next.js (query `_rsc` hoặc header `RSC`) tính vào route của trang đích.
+Mọi link là thẻ `<a>` thường (không dùng `next/link`), nên mỗi lần mở trang là một GET HTML bình thường theo bảng mục 2.10 và không có request `?_rsc=` đi qua CDN. Nhãn chỉ dựa vào path, bỏ qua query, nên nếu có request điều hướng phía client của Next.js (query `_rsc` hoặc header `RSC`) thì request đó tính vào route của trang đích.
 
 ### 3.4 `data-testid` cho test E2E
 
@@ -289,24 +290,25 @@ request kế tiếp GET /products/X ─► Next.js render lại (request chờ),
 | Metric | Loại | Label | Ghi khi |
 |---|---|---|---|
 | `http_server_request_duration_seconds`, `http_server_active_requests` | histogram, gauge | `method`, `route` (mục 3.3), `status_code` | Mọi request trên cổng app (BR-W53) |
-| `flashmart_http_client_request_duration_seconds` | histogram | `target="api"`, `operation="get_product"`, `outcome` | Mỗi lời gọi api lúc render thật sự ra mạng (lấy từ cache của Next.js thì không có) |
+| `flashmart_http_client_request_duration_seconds` | histogram | `target="api"`, `operation="get_product"`, `outcome` | Mỗi lời gọi api lúc render (trang lấy từ cache ISR thì không render, nên không có lời gọi) |
 | `flashmart_revalidations_total` | counter, mới | `result` (`revalidated`, `unauthorized`, `invalid`, `failed`) | Mỗi `POST /internal/revalidate` trên 9401, đúng một lần |
 | `flashmart_page_render_errors_total` | counter, mới | `route` (mục 3.3), `render_type` (`request`, `revalidate`) | BR-W54 |
 | `flashmart_build_info`, `flashmart_chaos_fault_enabled` (không có series), metric mặc định của Node.js | | | Telemetry |
 
-Hai counter mới chưa có trong architecture.md mục 7.2 (Q-07). Không label nào chứa id sản phẩm, id đơn, tag, URL thật hay `customer_ref` (architecture.md mục 7.1).
+Hai counter mới đã có trong architecture.md mục 7.2 (D28). Series của `flashmart_revalidations_total` (bốn giá trị `result`) và `flashmart_page_render_errors_total{route="/products/:id"}` (hai giá trị `render_type`) có sẵn với giá trị 0 từ lúc khởi động. Không label nào chứa id sản phẩm, id đơn, tag, URL thật hay `customer_ref` (architecture.md mục 7.1).
 
 ### 6.2 Log (nguồn: web)
 
 | Sự kiện | Mức | Khi nào | Trường |
 |---|---|---|---|
 | access log `request completed` (telemetry) | info, error nếu 5xx | Mỗi request trên cổng app, trừ `/_next/static/*` | `request_id`, `http` (`method`, `route`, `status_code`, `duration_ms`), `cf_id` khi có |
-| `page.render_failed` | error | BR-W54 | `route`, `digest`, `request_id`, `render_type`, `err` |
-| `api.request_failed` | warn | Lời gọi api lúc render lỗi (không tính 404) | `operation`, `status_code` hoặc `error_code` (`timeout`, `ECONNREFUSED`…), `duration_ms` |
+| `page.render_failed` | error | BR-W54 | `route`, `digest`, `request_id`, `render_type`, `route_type` (loại route Next.js báo), `err` |
+| `api.request_failed` | warn | Lời gọi api lúc render lỗi (không tính 404) | `operation`, `duration_ms`, và `status_code` (api trả mã lỗi) hoặc `error_code` (`timeout`, `err.cause.code` như `ECONNREFUSED`, `network_error`, `invalid_body`); lỗi mạng và timeout có thêm `err` |
 | `cache.revalidated` | info | Revalidate thành công | `tags`, `tags_count` |
-| `cache.revalidate_rejected` | warn | 400, 401 ở 9401 | `reason` (`unauthorized`, `invalid_body`) |
+| `cache.revalidate_rejected` | warn | 400, 401 ở 9401 | `reason` (`unauthorized`, `invalid_body`); `problems` khi `invalid_body` |
 | `cache.revalidate_failed` | error | 502 ở 9401 | `error_code`, `err` |
 | `service.started` | info | Server nội bộ đã mở | `port`, `internal_port` |
+| `shutdown.handled_by_next` | warn | Lúc khởi động, khi thiếu `NEXT_MANUAL_SIG_HANDLE` (BR-W72) | |
 
 Không ghi: `REVALIDATE_TOKEN`, header `Authorization`, token và mật khẩu admin, `customer_ref`, địa chỉ IP (BR-P92, BR-A15). Lỗi ở trình duyệt không được gửi về server ở bản 1 (A-05).
 
@@ -334,7 +336,7 @@ web chạy bản production (`next build`, rồi server standalone hoặc chế 
 - When (a) mở `/products/Y`; (b) đặt `available` của Z về 0 trong database rồi bấm "Đặt hàng"
 - Then (a) hiện "Hết hàng", `buy-button` bị tắt; (b) hiện "Sản phẩm đã hết hàng" kèm `request-id` (api trả 409), không có đơn mới
 
-**AC-S1-09-05** Flash sale đổi giá đúng mốc (BR-W12, D5)
+**AC-S1-09-05** Flash sale đổi giá đúng mốc (BR-W12, D5, D35)
 - Given sản phẩm Z chưa có sale; admin tạo sale cho Z với `starts_at = now + 60 s`, `ends_at = now + 120 s`; worker chạy
 - When mở `/products/Z` trước `starts_at`, sau `starts_at + 15 s`, sau `ends_at + 15 s`
 - Then lần 1 giá thường kèm dòng "Flash sale … từ …"; lần 2 giá sale và `flash-sale-badge`; lần 3 giá thường, không nhãn sale; không lần nào cần revalidate tay
@@ -435,23 +437,24 @@ web chạy bản production (`next build`, rồi server standalone hoặc chế 
 
 ### 9.2 Kỹ thuật (cho TL)
 
-| Mã | Hỏi | Đề xuất của BA |
-|---|---|---|
-| Q-04 | Trang chủ tải danh sách trong trình duyệt (BR-W03) thay vì render trên server: đồng ý? | Có. Render trên server buộc build phải dựng trang khi không có api |
-| Q-05 | Chấp nhận `Cache-Control` thực tế của Next.js (BR-W81) và sửa bảng architecture.md mục 6 (cũng là Q-09 trong docs/qa/test-cases-sprint-1.md)? | Có |
-| Q-06 | Bọc sự kiện `request` của server Next.js trong `instrumentation.ts` (BR-W53) để có metric HTTP, access log và request id lúc render: đồng ý? | Có, có phương án dự phòng (I-03) |
-| Q-07 | Thêm `flashmart_revalidations_total`, `flashmart_page_render_errors_total` vào architecture.md mục 7.2? | Có |
-| Q-08 | `REVALIDATE_TOKEN` bắt buộc cả ở local (thiếu thì web không khởi động)? | Có, giống `PAYMENT_HMAC_SECRET` |
+| Mã | Hỏi | Đề xuất của BA | Quyết định của TL |
+|---|---|---|---|
+| Q-04 | Trang chủ tải danh sách trong trình duyệt (BR-W03) thay vì render trên server: đồng ý? | Có. Render trên server buộc build phải dựng trang khi không có api | D25: có |
+| Q-05 | Chấp nhận `Cache-Control` thực tế của Next.js (BR-W81) và sửa bảng architecture.md mục 6 (cũng là Q-09 trong docs/qa/test-cases-sprint-1.md)? | Có | D26: có; architecture.md mục 6 đã sửa (21/12/2026) |
+| Q-06 | Bọc sự kiện `request` của server Next.js trong `instrumentation.ts` (BR-W53) để có metric HTTP, access log và request id lúc render: đồng ý? | Có, có phương án dự phòng (I-03) | D27: có; code bọc được, không cần dự phòng |
+| Q-07 | Thêm `flashmart_revalidations_total`, `flashmart_page_render_errors_total` vào architecture.md mục 7.2? | Có | D28: có; đã thêm (21/12/2026) |
+| Q-08 | `REVALIDATE_TOKEN` bắt buộc cả ở local (thiếu thì web không khởi động)? | Có, giống `PAYMENT_HMAC_SECRET` | D29: có |
 
 ## 10. Vấn đề phát hiện
 
 | Mã | Ở đâu | Vấn đề | Đề xuất |
 |---|---|---|---|
-| I-01 | architecture.md mục 7.4 | "web chuyển tiếp header này khi gọi api" chỉ còn đúng với lời gọi lúc render (BR-W53); trang client gọi api thẳng qua Caddy với id do trình duyệt sinh (BR-W05) | Sửa câu chữ |
-| I-02 | architecture.md mục 6 | Header thực tế của Next.js khác bảng (BR-W81); bảng thiếu dòng `/images/*` | TL cập nhật bảng (Q-05) |
-| I-03 | Next.js standalone, architecture.md mục 7.1 | Không có middleware HTTP hay custom server; BR-W53 dựa vào việc bọc sự kiện `request` của `http.Server`, không phải API công khai của Next.js | Dev kiểm chứng trong ngày đầu. Dự phòng: kênh `http.server.request.start`, `http.server.response.finish` của `node:diagnostics_channel` (mức Experimental) cho metric và access log; khi đó lời gọi api lúc render dùng id mới và phần `request_id` của AC-S1-09-10 không đạt |
-| I-04 | `packages/telemetry` | Package xuất file `.ts` (import có đuôi `.ts`): Next.js phải `transpilePackages`; registry phải là một bản cho cả process (BR-W70) | Dev cấu hình khi tạo app |
-| I-05 | S5 (deploy staging), architecture.md mục 10.2 | HTML trên CloudFront (trang sản phẩm tới 600 giây) trỏ tới `/_next/static/<hash>` của bản build cũ; sau deploy origin không còn các file đó nên trang hỏng tới khi hết cache | `deploy-staging.sh` tạo invalidation `/*` (tính là một path) sau khi deploy |
+| I-01 | architecture.md mục 7.4 | "web chuyển tiếp header này khi gọi api" chỉ còn đúng với lời gọi lúc render (BR-W53); trang client gọi api thẳng qua Caddy với id do trình duyệt sinh (BR-W05) | Đã sửa architecture.md mục 7.4 (21/12/2026) |
+| I-02 | architecture.md mục 6 | Header thực tế của Next.js khác bảng (BR-W81); bảng thiếu dòng `/images/*` | Đã sửa architecture.md mục 6 theo D26 (21/12/2026) |
+| I-03 | Next.js standalone, architecture.md mục 7.1 | Không có middleware HTTP hay custom server; BR-W53 dựa vào việc bọc sự kiện `request` của `http.Server`, không phải API công khai của Next.js | Đã làm theo D27: `register()` bọc `emit` của `http.Server.prototype` (`apps/web/src/server/request-hook.ts`); không dùng phương án dự phòng `node:diagnostics_channel` |
+| I-04 | `packages/telemetry` | Package xuất file `.ts` (import có đuôi `.ts`): Next.js phải `transpilePackages`; registry phải là một bản cho cả process (BR-W70) | Đã làm: `transpilePackages`, và logger, metrics, hàm đọc request id giữ trên `globalThis` (`apps/web/src/server/runtime.ts`). Bundle của trang có bản telemetry riêng không thấy request context, nên lời gọi api lúc render gắn `x-request-id` tường minh (BR-W53) |
+| I-05 | S5 (deploy staging), architecture.md mục 10.2 | HTML trên CloudFront (trang sản phẩm tới 600 giây) trỏ tới `/_next/static/<hash>` của bản build cũ; sau deploy origin không còn các file đó nên trang hỏng tới khi hết cache | `deploy-staging.sh` tạo invalidation `/*` (tính là một path) sau khi deploy; architecture.md mục 10.2 đã ghi (21/12/2026) |
 | I-06 | payments-and-jobs.md I-06 | Đã chọn cách chuyển tiếp (BR-W74) | Đóng khi AC-S1-09-14, 15 đạt |
-| I-07 | `.env.example`, architecture.md mục 9.5 | Thiếu `REVALIDATE_TOKEN`, `API_INTERNAL_URL`, `API_TIMEOUT_MS` | Dev thêm khi code |
+| I-07 | `.env.example`, architecture.md mục 9.5 | Thiếu `REVALIDATE_TOKEN`, `API_INTERNAL_URL`, `API_TIMEOUT_MS` | `.env.example` đã có cả ba (và `NEXT_MANUAL_SIG_HANDLE`). architecture.md mục 9.5 còn thiếu `/flashmart/staging/revalidate_token` (TL) |
 | I-08 | docs/qa/test-cases-sprint-1.md TC-S1-09-05 | Lấy trang đơn làm ví dụ "trang chưa cache cần gọi api"; theo BR-W04 trang đơn gọi api từ trình duyệt, lỗi lúc server render chỉ xảy ra ở trang sản phẩm | QA dùng AC-S1-09-08 (trình duyệt) và AC-S1-09-09 (server) |
+| I-09 | BR-W05, BR-W20 (trình duyệt) | `crypto.randomUUID()` chỉ có trong secure context (`https`, `http://localhost`, `http://127.0.0.1`). Mở web qua địa chỉ LAN bằng `http` thì mọi lời gọi api từ trình duyệt lỗi | Không ảnh hưởng local (`127.0.0.1`) và staging (HTTPS của CloudFront); ghi vào README của web khi có |
