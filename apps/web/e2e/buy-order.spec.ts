@@ -1,7 +1,7 @@
 // Buy one order in a browser against the real stack (AC-S1-09-01, AC-S1-09-02): home page, product
 // page, checkout, the payment page of payment-mock, then the order page until the callback lands.
 import { expect, test, type Page } from '@playwright/test';
-import { UUID, watchErrors } from './support.ts';
+import { mailsAbout, UUID, watchErrors } from './support.ts';
 
 const CUSTOMER_REF = /^web-[0-9a-f-]{36}$/;
 
@@ -48,7 +48,10 @@ async function orderIdOf(page: Page): Promise<string> {
 
 test.describe('buy one order (AC-S1-09-01)', () => {
   for (const run of [1, 2, 3]) {
-    test(`pays from a fresh browser and sees the order paid, run ${run}`, async ({ page }) => {
+    test(`pays from a fresh browser and sees the order paid, run ${run}`, async ({
+      page,
+      request,
+    }) => {
       const errors = watchErrors(page);
       const bought = await buyOne(page);
       await page.getByRole('button', { name: 'Thanh toán thành công' }).click();
@@ -58,6 +61,8 @@ test.describe('buy one order (AC-S1-09-01)', () => {
       await expect(status).toHaveAttribute('data-status', 'paid', { timeout: 30_000 });
       await expect(status).toHaveText('Đã thanh toán');
       await expect(page.getByTestId('order-id')).toHaveText(orderId);
+      // The worker sends one confirmation (order-paid, then email) to Mailpit.
+      await expect.poll(() => mailsAbout(request, orderId), { timeout: 30_000 }).toBe(1);
       // For the database checks of the report (customer_ref and stock of the order).
       console.log(JSON.stringify({ run, ...bought, orderId } satisfies Bought & { run: number }));
       expect(errors).toEqual([]);
@@ -66,7 +71,7 @@ test.describe('buy one order (AC-S1-09-01)', () => {
 });
 
 test.describe('failed payment (AC-S1-09-02)', () => {
-  test('shows the order as failed and offers the product again', async ({ page }) => {
+  test('shows the order as failed and offers the product again', async ({ page, request }) => {
     const errors = watchErrors(page);
     const bought = await buyOne(page);
     await page.getByRole('button', { name: 'Thanh toán thất bại' }).click();
@@ -79,6 +84,9 @@ test.describe('failed payment (AC-S1-09-02)', () => {
       'href',
       `/products/${bought.productId}`,
     );
+    // No confirmation for a failed payment; give the worker time to (wrongly) send one.
+    await page.waitForTimeout(3_000);
+    expect(await mailsAbout(request, orderId)).toBe(0);
     console.log(JSON.stringify({ failed: true, ...bought, orderId }));
     expect(errors).toEqual([]);
   });

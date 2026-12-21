@@ -1,6 +1,8 @@
 // Browser tests of S1-09 (docs/specs/S1-09-web.md section 7). Not part of `npm test`: they need the
-// whole stack behind Caddy (web, api, payment-mock, PostgreSQL, Redis) with the seed loaded.
-//   E2E_BASE_URL=http://localhost:8080 npm run test:e2e -w @flashmart/web
+// whole stack behind Caddy (web, api, worker, payment-mock, PostgreSQL, Redis, Mailpit) with the seed
+// loaded, the admin user included:
+//   E2E_BASE_URL=http://localhost:8080 E2E_MAILPIT_URL=http://127.0.0.1:8025 \
+//   E2E_ADMIN_PASSWORD=<password of ADMIN_PASSWORD_HASH> npm run test:e2e -w @flashmart/web
 // Project "stack" needs everything running. Project "api-down" runs after the api has been stopped
 // (AC-S1-09-08, AC-S1-09-09): npm run test:e2e:api-down -w @flashmart/web
 // E2E_BROWSER_CHANNEL=chrome or msedge uses an installed browser instead of the Playwright Chromium.

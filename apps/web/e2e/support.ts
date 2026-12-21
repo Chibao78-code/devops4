@@ -1,7 +1,7 @@
 // Shared helpers of the browser tests: console error capture and a fake api in the browser.
 // The fake answers the page's own same-origin /api/* calls through page.route, so the UI can be
 // tested against every answer of docs/specs/api-openapi.yaml, the admin routes of S1-08 included.
-import type { Page, Request, Route } from '@playwright/test';
+import type { APIRequestContext, Page, Request, Route } from '@playwright/test';
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -17,6 +17,19 @@ export function watchErrors(page: Page): string[] {
 
 export function sentRequestId(request: Request): string {
   return request.headers()['x-request-id'] ?? '';
+}
+
+/** Mailpit of the stack, where the worker delivers the confirmation e-mails (AC-S1-09-01). */
+export const MAILPIT_URL = process.env['E2E_MAILPIT_URL'] ?? 'http://127.0.0.1:8025';
+
+/** Number of e-mails in Mailpit whose subject names the order (worker order-paid job). */
+export async function mailsAbout(request: APIRequestContext, orderId: string): Promise<number> {
+  const res = await request.get(
+    `${MAILPIT_URL}/api/v1/search?query=${encodeURIComponent(orderId)}`,
+  );
+  if (!res.ok()) throw new Error(`Mailpit answered ${res.status()} at ${MAILPIT_URL}`);
+  const body = (await res.json()) as { messages?: { Subject?: string }[] };
+  return (body.messages ?? []).filter((message) => message.Subject?.includes(orderId)).length;
 }
 
 /**
