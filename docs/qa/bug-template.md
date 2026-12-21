@@ -1,155 +1,81 @@
 # Mẫu báo bug
 
-> Người viết: QA-1. Cập nhật 17/12/2026.
-> Định nghĩa severity, priority và vòng đời bug: [test-strategy.md](test-strategy.md) mục 7.
-> Form GitHub hiện có (`.github/ISSUE_TEMPLATE/bug.yml`) mới có một phần các trường dưới đây. Đề xuất cập nhật form ở mục 4.
+> Người viết: tester. Bản chính thức đợt 1, cập nhật 21/12/2026 (thay bản nháp ngày 17/12/2026 của QA-1).
+> Severity, priority, vòng đời: [test-strategy.md](test-strategy.md) mục 7. Ví dụ đã điền: [bugs/](bugs/).
 
 ## 1. Quy tắc
 
-- Mỗi issue một bug. Tìm issue trùng trước khi tạo.
-- Tái hiện ít nhất 2 lần trước khi báo. Bug chập chờn thì ghi tỉ lệ (ví dụ 3/10 lần) và các điều kiện đã thử.
-- Người khác phải làm lại được các bước tái hiện: lệnh copy chạy được, dữ liệu cụ thể. Không viết "làm như bình thường".
-- Kết quả mong đợi phải có nguồn: mã AC, mục trong plan.md, architecture.md hoặc đặc tả.
-- Che secret, token, mật khẩu, chữ ký và dữ liệu cá nhân trước khi dán log hay ảnh. Chỉ dùng dữ liệu giả (`qa-<runId>-<n>`, `qa+<runId>@example.com`).
-- Dán đoạn log ngắn quanh `request_id` (khoảng 50 dòng trở xuống), không dán cả file.
-- Lỗi do công tắc chaos hoặc image game day cố ý gây ra không phải bug (test-strategy.md mục 7.2). Ghi rõ công tắc nào đang bật khi báo.
+- Mỗi bug một file `docs/qa/bugs/BUG-<nnn>-<tên-ngắn>.md`, `nnn` tăng dần, không dùng lại. Tìm bug trùng trước khi viết.
+- Tái hiện ít nhất 2 lần trước khi ghi. Bug chập chờn thì ghi tỉ lệ (ví dụ 3/10) và điều kiện đã thử.
+- Bước tái hiện phải chạy lại được: lệnh copy được, cổng và dữ liệu cụ thể, không viết "làm như bình thường".
+- Kết quả mong đợi có nguồn: mã AC, `BR-...` của đặc tả, quyết định `D..` của TL, mục trong plan.md hoặc architecture.md.
+- Không dán secret, token, chữ ký, mật khẩu hay dữ liệu cá nhân. Chỉ dùng dữ liệu giả. Log dán ngắn, quanh một `request_id`.
+- Lỗi do công tắc chaos cố ý gây ra không phải bug; ghi rõ công tắc nào đang bật khi báo.
+- Khi được, kèm một test tự động tái hiện bug, đánh dấu `{ todo: 'BUG-nnn: ...' }` (test-strategy.md mục 3).
 
 ## 2. Mẫu
 
-Tiêu đề: `bug: <service>: <triệu chứng ngắn, kèm điều kiện>`.
-Ví dụ: `bug: api: POST /api/payments/callback trả 500 khi hai callback trùng đến cùng lúc`.
+````markdown
+# BUG-<nnn>: <service>: <triệu chứng ngắn, kèm điều kiện>
 
-```markdown
+| Trường | Giá trị |
+|---|---|
+| Trạng thái | Mới (xem test-strategy.md mục 7.1) |
+| Severity | S1, S2, S3 hoặc S4 (tester đề xuất), kèm một câu lý do |
+| Priority đề xuất | P1, P2 hoặc P3 (TL chốt) |
+| Task, AC | S1-xx; AC-S1-xx-yy, BR-..., D.. |
+| Test case phát hiện | TC-S1-xx-yy |
+| Test tái hiện tự động | `<đường dẫn file test>` "<tên test>", hoặc "Không có" và lý do |
+| Người báo, ngày | tester, dd/mm/yyyy |
+
 ## Tóm tắt
-<1–2 câu: chuyện gì xảy ra, ảnh hưởng tới người dùng, dữ liệu hoặc vận hành>
+<1–3 câu: chuyện gì xảy ra, ảnh hưởng tới người mua, dữ liệu hoặc vận hành>
 
 ## Môi trường
-- Môi trường: local dev | local full | CI | staging | monitoring
-- Máy: Windows <bản>, Docker Desktop <bản>, Node.js <bản> (nếu liên quan)
-- Trình duyệt: <tên, bản> (bug giao diện)
-- BASE_URL: <ví dụ http://127.0.0.1:8081>
-- Cấu hình khác mặc định: <CHAOS_ENABLED, công tắc đang bật, biến môi trường đã đổi>
-
-## Phiên bản
 - Branch và commit: <branch> @ <git rev-parse --short HEAD>
-- Image (chế độ full, staging): <sha-xxxxxxx hoặc version>
-- flashmart_build_info: <version, commit>
+- Chạy ở: instance portable `<tên>` (PostgreSQL <cổng>, Redis <cổng>, SMTP <cổng>, Mailpit <cổng>) | CI | staging
+- Service: <api 4100/9502, payment-mock 4102/9504, worker 9503, Caddy 8180/9280...>, khởi động bằng `node src/main.ts`
+- Công cụ: Node.js <bản>, Caddy <bản>, k6 <bản>
+- Khác mặc định: <biến môi trường đã đổi, công tắc chaos đang bật>
 
 ## Điều kiện trước
 <dữ liệu và trạng thái cần có trước bước 1>
 
 ## Bước tái hiện
-1.
-2.
-3.
+1. ...
+2. ...
 
 ## Kết quả mong đợi
-<kèm nguồn: AC-S1-xx-yy, plan.md, architecture.md mục ...>
+<kèm nguồn>
 
 ## Kết quả thực tế
-<status code, body, giá trị trong database, metric, ảnh>
+<status code, header, body, giá trị trong database, metric>
 
 ## Tỉ lệ tái hiện
-<ví dụ 5/5, hoặc 3/10 kèm điều kiện>
+<ví dụ 4/4>
 
-## request_id
-<header x-request-id của request lỗi, hoặc mã hiện trên trang lỗi>
+## Bằng chứng
+<output của lệnh, dòng log JSON quanh request_id, metric; đã che secret>
 
-## Log, ảnh, bằng chứng
-<đoạn log JSON quanh request_id, câu PromQL hoặc LogQL đã chạy, ảnh chụp; đã che secret>
+## Nguyên nhân nghi ngờ và cách sửa đề xuất
+<file:dòng, cơ chế; cách vòng nếu có. Dev quyết định cách sửa>
+````
 
-## Phân loại
-- Severity: S1 | S2 | S3 | S4 (người báo đề xuất, QA-1 xác nhận)
-- Priority: P1 | P2 | P3 (TL hoặc PO chốt khi triage)
-- AC liên quan: AC-S1-xx-yy
-- Test case phát hiện: TC-S1-xx-yy
+## 3. Lấy thông tin trên máy này
 
-## Ghi chú
-<cách vòng nếu có, nghi ngờ nguyên nhân, link liên quan>
-```
+Lệnh PowerShell 5.1, chạy trong worktree, `$git` là git của GitHub Desktop (team-brief):
 
-Tóm tắt severity và priority (chi tiết ở test-strategy.md mục 7.2 đến 7.4):
+| Cần | Lệnh |
+|---|---|
+| Branch và commit | `& $git branch --show-current`, `& $git rev-parse --short HEAD` |
+| Instance đang chạy | `powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\a\.flashmart-dev\infra.ps1 status -Instance tester` |
+| Phiên bản service | `(curl.exe -s http://127.0.0.1:9502/metrics) \| Select-String flashmart_build_info` (9502 api, 9503 worker, 9504 payment-mock của tester) |
+| Header và body của một request | `curl.exe -s -i -H "x-request-id: qa-bug-1" http://127.0.0.1:8180/api/public/products` |
+| Log theo `request_id` | Service chạy bằng `Start-Process -RedirectStandardOutput <file>`; `Select-String -Path <file> -Pattern qa-bug-1` |
+| Dữ liệu trong database | `$env:PGPASSWORD='flashmart-local-only'; & C:\Users\a\.flashmart-dev\pgsql\bin\psql.exe -w -h 127.0.0.1 -p 55440 -U flashmart -d flashmart -c "<SQL chỉ đọc>"` |
+| Job của BullMQ | `C:\Users\a\.flashmart-dev\redis\Redis-8.12.2-Windows-x64-msys2\redis-cli.exe -p 56380 -n 0 HGETALL bull:order-expiry:<order_id>` |
+| Email | `Invoke-RestMethod "http://127.0.0.1:58025/api/v1/search?query=..."`. Tiếng Việt trong JSON của Mailpit hiện sai trong PowerShell 5.1; đọc bằng `fetch` của Node |
 
-| Severity | Khi nào | Priority mặc định |
-|---|---|---|
-| S1 Critical | Sai hoặc mất dữ liệu tiền, hàng; lỗ hổng bảo mật; luồng mua hàng hỏng hoàn toàn; không có cách vòng | P1 |
-| S2 Major | Chức năng chính sai một phần, có cách vòng; tín hiệu mà alert, SLO dựa vào bị sai | P1 hoặc P2 |
-| S3 Minor | Chức năng phụ sai, không ảnh hưởng tiền, dữ liệu, cảnh báo | P2 hoặc P3 |
-| S4 Trivial | Lỗi hình thức | P3 |
+## 4. Form GitHub
 
-## 3. Cách lấy thông tin
-
-Lệnh PowerShell, chạy ở gốc repo:
-
-- Branch và commit: `git branch --show-current`, `git rev-parse --short HEAD`.
-- Phiên bản service đang chạy: `(Invoke-WebRequest http://127.0.0.1:9402/metrics).Content -split '\n' | Select-String flashmart_build_info`. Cổng nội bộ: 9401 web, 9402 api, 9403 worker, 9404 payment-mock.
-- `request_id` của một request: `(Invoke-WebRequest <url>).Headers['x-request-id']`, hoặc `curl.exe -si <url>` rồi đọc header `x-request-id`.
-- Log theo `request_id`, chế độ dev: log của app ở terminal; nếu đã chuyển hướng ra file thì `Select-String -Path <file> -Pattern <request_id>`.
-- Log theo `request_id`, chế độ full: `docker compose -f deploy/compose/compose.yaml --env-file .env logs api worker | Select-String <request_id>`.
-- Log theo `request_id`, từ Sprint 3: LogQL `{env="local"} | json | request_id="<id>"` (`request_id` không phải label, S3-03).
-- Image và mã thoát của container: `docker inspect --format "{{.Config.Image}} {{.State.ExitCode}}" <container>`.
-- Email đã gửi: `Invoke-RestMethod "http://127.0.0.1:8025/api/v1/search?query=to:<địa chỉ>"`.
-
-## 4. Đề xuất cập nhật form GitHub `bug.yml`
-
-Form hiện có các trường: chuyện gì xảy ra, cách tái hiện, kết quả mong đợi, môi trường (`local`, `staging`, `monitoring`), `request_id`, log, ưu tiên (`prio:p1`, `prio:p2`).
-
-So với mẫu ở mục 2, form còn thiếu: kết quả thực tế, phiên bản và commit, điều kiện trước, tỉ lệ tái hiện, severity, priority P3, AC liên quan, test case phát hiện, lựa chọn môi trường `local full` và `CI`. Muốn thêm severity và P3 thì cần thêm label `severity:s1` đến `severity:s4` và `prio:p3` vào `.github/backlog.json`. Việc sửa form và label chờ TL quyết định; QA-1 không sửa trong đợt này.
-
-## 5. Ví dụ đã điền
-
-Ví dụ này dựa trên một kết quả kiểm thật ngày 17/12/2026. Chưa mở issue: TL cần quyết định đây là bug hay giới hạn chấp nhận được (câu hỏi Q-26 trong [test-cases-sprint-1.md](test-cases-sprint-1.md)).
-
-**Tiêu đề:** `bug: telemetry: logger không che email, token lồng từ cấp 2 trở xuống và header x-signature`
-
-**Tóm tắt.** `createLogger` chỉ che trường nhạy cảm ở cấp 0 và cấp 1. Email và token nằm sâu hơn một cấp, và header `x-signature` dưới `req.headers`, được ghi nguyên văn ra log. Hiện chưa service nào log dữ liệu như vậy, nhưng ở đợt 2 api sẽ log đơn hàng và callback.
-
-**Môi trường.** local dev; Windows; Node.js 26.15.0.
-
-**Phiên bản.** Branch `docs/s1-qa-strategy` @ `4a25099` (gồm `packages/telemetry` từ commit `cb3e911`, pino 10.4.0).
-
-**Điều kiện trước.** Đã chạy `npm.cmd ci` ở gốc repo.
-
-**Bước tái hiện.**
-1. Mở PowerShell tại `packages/telemetry`.
-2. Chạy:
-
-```powershell
-$script = @'
-import { Writable } from 'node:stream';
-import { createLogger } from './src/logger.ts';
-const lines = [];
-const destination = new Writable({ write(c, _e, cb) { lines.push(c.toString()); cb(); } });
-const log = createLogger({ service: 'qa', env: 'local', version: '0', destination });
-log.info({
-  customer: { email: 'one-level@example.com' },
-  order: { customer: { email: 'two-levels@example.com' } },
-  payload: { card: { token: 'tok_nested' } },
-  req: { headers: { authorization: 'Bearer x', 'x-signature': 'sig-value' } },
-}, 'probe');
-console.log(lines.join(''));
-'@
-node --input-type=module -e $script
-```
-
-**Kết quả mong đợi.** Mọi giá trị email, token, chữ ký được thay bằng `[REDACTED]` (architecture.md mục 7.3 liệt kê `*.email`, `*.token`, `*.signature`; S3-04).
-
-**Kết quả thực tế.** `one-level@example.com` và `Bearer x` bị che. `two-levels@example.com`, `tok_nested`, `sig-value` xuất hiện nguyên văn.
-
-**Tỉ lệ tái hiện.** 2/2.
-
-**request_id.** Không áp dụng (gọi logger trực tiếp, ngoài request).
-
-**Log.**
-
-```json
-{"level":"info","time":"2026-12-17T07:51:40.487Z","service":"qa","env":"local","version":"0","customer":{"email":"[REDACTED]"},"order":{"customer":{"email":"two-levels@example.com"}},"payload":{"card":{"token":"tok_nested"}},"req":{"headers":{"authorization":"[REDACTED]","x-signature":"sig-value"}},"msg":"probe"}
-```
-
-**Phân loại.**
-- Severity: S2. Lớp che thứ nhất không phủ hết những gì architecture.md mô tả; chưa có dữ liệu thật bị lộ. Alloy (S3-04) chỉ che thêm email và số điện thoại, không che token.
-- Priority đề xuất: P2. Sửa trước khi các service ở đợt 2 log dữ liệu nghiệp vụ.
-- AC liên quan: chờ đặc tả (plan S1-01, S3-04).
-- Test case phát hiện: TC-S1-01-02.
-
-**Ghi chú.** Trong pino, `*.email` chỉ khớp đúng một cấp lồng. Đã thử với pino 10.4.0: các đường dẫn `*.*.email`, `*.*.token` và `req.headers["x-signature"]` được chấp nhận và che đúng. Cách khác là giữ nguyên danh sách và đặt quy tắc không log object lồng chứa dữ liệu cá nhân, kèm review.
+`.github/ISSUE_TEMPLATE/bug.yml` chưa có các trường severity, test case, test tái hiện, commit. Khi TL chuyển bug lên GitHub issue: dán nội dung file bug vào issue và ghi số issue vào file. Việc sửa form và thêm label `severity:s1` đến `severity:s4`, `prio:p3` chờ TL quyết định.
