@@ -522,8 +522,9 @@ paths:
         sale of the same product overlapping in time. A `starts_at` in the past starts the sale
         at once.
 
-        After the commit api deletes Redis `product:{id}` and enqueues two delayed
-        `cdn-invalidation` jobs with `reason=flash_sale`, due at `starts_at` and `ends_at` (TL
+        After the commit api deletes Redis `product:{id}` and enqueues three `cdn-invalidation`
+        jobs with `reason=flash_sale`: one at once, so a cached product page shows the coming sale
+        right away (TL decision D35), and two delayed ones due at `starts_at` and `ends_at` (TL
         decision D5). Writes one `admin.flash_sale.created` audit event.
       security:
         - adminBearer: []
@@ -1150,4 +1151,7 @@ components:
             cdn_invalidation:
               type: string
               enum: [scheduled, enqueue_failed]
-              description: '`scheduled`: both delayed `cdn-invalidation` jobs are queued.'
+              description: |
+                `scheduled`: all three `cdn-invalidation` jobs are queued, the one that runs at once
+                (TL decision D35) and the two delayed ones. `enqueue_failed`: the sale is saved but at
+                least one job could not be added; the others were still added (BR-A44, BR-A53).
