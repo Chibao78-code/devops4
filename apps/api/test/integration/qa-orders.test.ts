@@ -656,21 +656,34 @@ describe('TC-S1-04-06 request validation at the HTTP boundary', () => {
     assert.deepEqual(rows, [{ product_id: productA.id }]);
   });
 
-  it(
-    'counts malformed and oversized checkout bodies as rejected checkouts (reason invalid)',
-    {
-      todo: 'BUG-004: express.json errors bypass Orders.reject, so they are not counted or logged',
-    },
-    async () => {
-      const invalid = await counter('flashmart_checkout_rejected_total', { reason: 'invalid' });
-      assert.equal((await postRaw('{"customer_ref":')).status, 400);
-      assert.equal((await postRaw(JSON.stringify({ pad: 'y'.repeat(17_000) }))).status, 413);
-      assert.equal(
-        await counter('flashmart_checkout_rejected_total', { reason: 'invalid' }),
-        invalid + 2,
-      );
-    },
-  );
+  it('BUG-004 counts and logs malformed and oversized checkout bodies as rejected checkouts (reason invalid)', async () => {
+    // On 2b8d046 the counter rose by 0 for these two (8 !== 10 in this test); fixed by e024aad.
+    const invalid = await counter('flashmart_checkout_rejected_total', { reason: 'invalid' });
+    const logged = () =>
+      api.logs
+        .lines()
+        .filter((line) => line['event'] === 'checkout.rejected' && line['reason'] === 'invalid');
+    const loggedBefore = logged().length;
+    const malformed = await postRaw('{"customer_ref":');
+    const oversized = await postRaw(JSON.stringify({ pad: 'y'.repeat(17_000) }));
+    assert.equal(malformed.status, 400);
+    assert.equal(oversized.status, 413);
+    assert.equal(((await malformed.json()) as Record<string, unknown>)['error'], 'invalid_json');
+    assert.equal(
+      ((await oversized.json()) as Record<string, unknown>)['error'],
+      'payload_too_large',
+    );
+    assert.equal(
+      await counter('flashmart_checkout_rejected_total', { reason: 'invalid' }),
+      invalid + 2,
+    );
+    assert.deepEqual(
+      logged()
+        .slice(loggedBefore)
+        .map((line) => line['code']),
+      ['invalid_json', 'payload_too_large'],
+    );
+  });
 });
 
 // Last, so the registry holds the series of every request above: ids in paths, unsafe request ids,
