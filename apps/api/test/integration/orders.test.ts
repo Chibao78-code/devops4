@@ -4,7 +4,7 @@ import { after, before, describe, it } from 'node:test';
 import type { ProductView } from '../../src/catalog.ts';
 import { FLASH_SALE, FLASH_SALE_SKU, FLASH_SALE_STOCK } from '../../src/db/seed.ts';
 import type { OrderView, PlacedOrder } from '../../src/orders.ts';
-import { prepareDatabase, seriesValue, startApi, type TestApi } from './api.ts';
+import { memoryLogger, prepareDatabase, seriesValue, startApi, type TestApi } from './api.ts';
 import { startFakePayments, type FakePayments } from './fake-payments.ts';
 
 let api: TestApi;
@@ -185,6 +185,47 @@ describe('POST /api/orders (S1-04)', () => {
       await seriesValue(api.metrics, 'flashmart_checkout_rejected_total', { reason: 'invalid' }),
       before + bodies.length + 1,
     );
+  });
+
+  it('counts a body it cannot read as an invalid checkout and logs checkout.rejected (BUG-004)', async () => {
+    const log = memoryLogger();
+    const shop = await startApi({ paymentBaseUrl: gateway.url, logger: log.logger });
+    try {
+      const cases: [string, number, string][] = [
+        ['{"customer_ref":', 400, 'invalid_json'],
+        // Above the 16 KiB limit of the route.
+        [
+          JSON.stringify({ customer_ref: 'x'.repeat(17 * 1024), items: [] }),
+          413,
+          'payload_too_large',
+        ],
+      ];
+      for (const [body, status, error] of cases) {
+        const res = await fetch(`${shop.url}/api/orders`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-request-id': `unreadable-${status}` },
+          body,
+        });
+        assert.equal(res.status, status, error);
+        assert.equal(res.headers.get('cache-control'), 'private, no-store');
+        assert.deepEqual(await res.json(), { error, request_id: `unreadable-${status}` });
+      }
+      assert.equal(
+        await seriesValue(shop.metrics, 'flashmart_checkout_rejected_total', { reason: 'invalid' }),
+        cases.length,
+      );
+      assert.deepEqual(
+        log
+          .events('checkout.rejected')
+          .map((line) => [line['level'], line['reason'], line['code'], line['request_id']]),
+        [
+          ['info', 'invalid', 'invalid_json', 'unreadable-400'],
+          ['info', 'invalid', 'payload_too_large', 'unreadable-413'],
+        ],
+      );
+    } finally {
+      await shop.close();
+    }
   });
 });
 
