@@ -20,7 +20,19 @@ const chaos = new Chaos({
   metrics,
   logger,
 });
-const server = createInternalServer({ metrics, health, logger, chaos });
+const server = createInternalServer({
+  metrics,
+  health,
+  logger,
+  chaos,
+  routes: {
+    '/internal/extra': (req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ method: req.method }));
+      return Promise.resolve();
+    },
+  },
+});
 const disabledServer = createInternalServer({
   metrics,
   health,
@@ -112,6 +124,19 @@ describe('internal server', () => {
 
   it('hides /internal/chaos when chaos is disabled', async () => {
     assert.equal((await fetch(`${disabledBase}/internal/chaos`, { headers: auth })).status, 404);
+  });
+
+  it('passes every method of an extra route to its handler', async () => {
+    const post = await fetch(`${base}/internal/extra`, { method: 'POST', body: '{}' });
+    assert.equal(post.status, 200);
+    assert.deepEqual(await post.json(), { method: 'POST' });
+    assert.deepEqual(await (await fetch(`${base}/internal/extra?x=1`)).json(), { method: 'GET' });
+  });
+
+  it('keeps 404 for paths that are not extra routes', async () => {
+    assert.equal((await fetch(`${base}/internal/extra/more`)).status, 404);
+    assert.equal((await fetch(`${base}/toString`)).status, 404);
+    assert.equal((await fetch(`${disabledBase}/internal/extra`)).status, 404);
   });
 
   it('answers 404 for other paths', async () => {

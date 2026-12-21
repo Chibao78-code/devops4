@@ -12,7 +12,14 @@ export interface InternalServerOptions {
   health: Health;
   logger: Logger;
   chaos?: Chaos;
+  /**
+   * Extra endpoints of one service by exact path, e.g. `/internal/revalidate` of web. They are
+   * checked after the endpoints above; a route gets every method and answers by itself.
+   */
+  routes?: Record<string, InternalRoute>;
 }
+
+export type InternalRoute = (req: IncomingMessage, res: ServerResponse) => Promise<void>;
 
 const MAX_CHAOS_BODY_BYTES = 16 * 1024;
 
@@ -30,7 +37,7 @@ export function createInternalServer(options: InternalServerOptions): Server {
 }
 
 async function handle(
-  { metrics, health, chaos }: InternalServerOptions,
+  { metrics, health, chaos, routes }: InternalServerOptions,
   req: IncomingMessage,
   res: ServerResponse,
 ): Promise<void> {
@@ -56,6 +63,11 @@ async function handle(
   }
   if (path === '/internal/chaos' && chaos?.enabled) {
     await handleChaos(chaos, req, res);
+    return;
+  }
+  const route = routes !== undefined && Object.hasOwn(routes, path) ? routes[path] : undefined;
+  if (route !== undefined) {
+    await route(req, res);
     return;
   }
   sendJson(res, 404, { error: 'not_found' });
