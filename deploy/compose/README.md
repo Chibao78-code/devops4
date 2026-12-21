@@ -87,6 +87,12 @@ docker compose -f deploy/compose/tools.yaml run --rm k6 run --summary-export /re
 
 ## What CI checks
 
+The `compose-config` job of `.github/workflows/observability.yml` runs `docker compose config` on
+every file in this folder, with no profile and with every profile, and on `compose.yaml` with
+`--profile app --profile observability` in both Prometheus modes. Its `prometheus-config` job runs
+`promtool` from the `prometheus` service of `compose.yaml`, with the same mounts as at run time
+(observability/README.md).
+
 The `images` job of `.github/workflows/ci.yml` runs on pull requests: `docker compose config` of both
 files, then `docker build` of every app image without pushing, and a check that each image runs as
 non-root, has a `HEALTHCHECK` and sets `VERSION` and `GIT_SHA`. The worker and web images are built
