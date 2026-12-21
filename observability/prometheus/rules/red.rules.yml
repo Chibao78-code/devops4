@@ -1,0 +1,207 @@
+# RED recording rules (plan S2-03): rate, errors and duration of every service, computed once here so
+# the dashboards (S2-05) and later the alerts (S4-03) read cheap and consistent series.
+#
+# Naming, from https://prometheus.io/docs/practices/rules/: level:metric:operations.
+#   level       the labels the result keeps besides env, joined with _ (env alone: "env")
+#   metric      what is counted, without _total
+#   operations  rate5m = per-second rate over 5 minutes; ratio_rate5m = a ratio of two such rates;
+#               p95_5m = the 95th percentile over 5 minutes
+# Latency buckets: Prometheus 3 stores le as a float ("1.0", "0.25") whatever the app wrote ("1").
+# Ratios divide by "(denominator > 0)": without traffic there is no value (no data), never NaN.
+# Tests: observability/prometheus/tests/red.rules.test.yml (promtool test rules).
+groups:
+  - name: red-http
+    rules:
+      # Requests per second by status code, for every HTTP server: web, api and payment-mock
+      # (http_server_request_duration_seconds) and the gateway, whose label code becomes status_code.
+      # Caddy's metrics server (Prometheus scraping it) is not traffic and is left out.
+      - record: service_status:http_requests:rate5m
+        expr: |
+          sum by (env, service, status_code) (rate(http_server_request_duration_seconds_count[5m]))
+          or
+          sum by (env, service, status_code) (
+            label_replace(
+              rate(caddy_http_request_duration_seconds_count{server="gateway"}[5m]),
+              "status_code", "$1", "code", "(.*)"
+            )
+          )
+      - record: service:http_requests:rate5m
+        expr: sum by (env, service) (service_status:http_requests:rate5m)
+      # 5xx per second. 0 while a service answers without 5xx, so the error ratio starts at 0.
+      - record: service:http_errors:rate5m
+        expr: |
+          sum by (env, service) (service_status:http_requests:rate5m{status_code=~"5.."})
+          or
+          0 * service:http_requests:rate5m
+      - record: service:http_errors_per_requests:ratio_rate5m
+        expr: service:http_errors:rate5m / (service:http_requests:rate5m > 0)
+      # Same buckets in the apps and in Caddy (architecture.md section 7.1).
+      - record: service_le:http_request_duration_seconds_bucket:rate5m
+        expr: |
+          sum by (env, service, le) (rate(http_server_request_duration_seconds_bucket[5m]))
+          or
+          sum by (env, service, le) (
+            rate(caddy_http_request_duration_seconds_bucket{server="gateway"}[5m])
+          )
+      - record: service:http_request_duration_seconds:p50_5m
+        expr: |
+          histogram_quantile(0.5, service_le:http_request_duration_seconds_bucket:rate5m)
+          and on (env, service) (service:http_requests:rate5m > 0)
+      - record: service:http_request_duration_seconds:p95_5m
+        expr: |
+          histogram_quantile(0.95, service_le:http_request_duration_seconds_bucket:rate5m)
+          and on (env, service) (service:http_requests:rate5m > 0)
+      - record: service:http_request_duration_seconds:p99_5m
+        expr: |
+          histogram_quantile(0.99, service_le:http_request_duration_seconds_bucket:rate5m)
+          and on (env, service) (service:http_requests:rate5m > 0)
+
+  # Per route of the apps (route is the route template, never the URL: architecture.md section 7.1).
+  - name: red-routes
+    rules:
+      - record: service_method_route_status:http_requests:rate5m
+        expr: |
+          sum by (env, service, method, route, status_code) (
+            rate(http_server_request_duration_seconds_count[5m])
+          )
+      - record: service_method_route_le:http_request_duration_seconds_bucket:rate5m
+        expr: |
+          sum by (env, service, method, route, le) (
+            rate(http_server_request_duration_seconds_bucket[5m])
+          )
+      - record: service_method_route:http_request_duration_seconds:p95_5m
+        expr: |
+          histogram_quantile(0.95, service_method_route_le:http_request_duration_seconds_bucket:rate5m)
+          and on (env, service, method, route)
+          (sum by (env, service, method, route) (service_method_route_status:http_requests:rate5m) > 0)
+
+  # The worker's RED: job attempts instead of requests (payments spec BR-P65, section 6.7).
+  - name: red-jobs
+    rules:
+      # Attempts per second by queue and status: completed, retried (failed, tried again) or failed
+      # (failed for good).
+      - record: service_queue_status:flashmart_queue_job_attempts:rate5m
+        expr: |
+          sum by (env, service, queue, status) (rate(flashmart_queue_job_duration_seconds_count[5m]))
+      # Failed attempts, retried or not, per attempt.
+      - record: service_queue:flashmart_queue_job_errors_per_attempts:ratio_rate5m
+        expr: |
+          (
+            sum by (env, service, queue) (
+              service_queue_status:flashmart_queue_job_attempts:rate5m{status=~"retried|failed"}
+            )
+            or
+            0 * sum by (env, service, queue) (service_queue_status:flashmart_queue_job_attempts:rate5m)
+          )
+          /
+          (sum by (env, service, queue) (service_queue_status:flashmart_queue_job_attempts:rate5m) > 0)
+      - record: service_queue_le:flashmart_queue_job_duration_seconds_bucket:rate5m
+        expr: |
+          sum by (env, service, queue, le) (rate(flashmart_queue_job_duration_seconds_bucket[5m]))
+      - record: service_queue:flashmart_queue_job_duration_seconds:p95_5m
+        expr: |
+          histogram_quantile(0.95, service_queue_le:flashmart_queue_job_duration_seconds_bucket:rate5m)
+          and on (env, service, queue)
+          (sum by (env, service, queue) (service_queue_status:flashmart_queue_job_attempts:rate5m) > 0)
+
+  # What the services see of their dependencies: outgoing HTTP calls, PostgreSQL, Redis, the cache.
+  - name: red-dependencies
+    rules:
+      # Outgoing HTTP calls by caller (service), target, operation and outcome (success, error,
+      # timeout): api -> payment-mock create_session, payment-mock -> api payment_callback,
+      # worker -> web revalidate.
+      - record: service_target_operation_outcome:flashmart_http_client_requests:rate5m
+        expr: |
+          sum by (env, service, target, operation, outcome) (
+            rate(flashmart_http_client_request_duration_seconds_count[5m])
+          )
+      - record: service_target_operation:flashmart_http_client_errors_per_requests:ratio_rate5m
+        expr: |
+          (
+            sum by (env, service, target, operation) (
+              service_target_operation_outcome:flashmart_http_client_requests:rate5m{outcome!="success"}
+            )
+            or
+            0 * sum by (env, service, target, operation) (
+              service_target_operation_outcome:flashmart_http_client_requests:rate5m
+            )
+          )
+          /
+          (
+            sum by (env, service, target, operation) (
+              service_target_operation_outcome:flashmart_http_client_requests:rate5m
+            ) > 0
+          )
+      - record: service_target_operation_le:flashmart_http_client_request_duration_seconds_bucket:rate5m
+        expr: |
+          sum by (env, service, target, operation, le) (
+            rate(flashmart_http_client_request_duration_seconds_bucket[5m])
+          )
+      - record: service_target_operation:flashmart_http_client_request_duration_seconds:p95_5m
+        expr: |
+          histogram_quantile(
+            0.95,
+            service_target_operation_le:flashmart_http_client_request_duration_seconds_bucket:rate5m
+          )
+          and on (env, service, target, operation)
+          (
+            sum by (env, service, target, operation) (
+              service_target_operation_outcome:flashmart_http_client_requests:rate5m
+            ) > 0
+          )
+
+      # Database queries by fixed query name (api and worker).
+      - record: service_query:flashmart_db_queries:rate5m
+        expr: sum by (env, service, query) (rate(flashmart_db_query_duration_seconds_count[5m]))
+      - record: service_query_le:flashmart_db_query_duration_seconds_bucket:rate5m
+        expr: |
+          sum by (env, service, query, le) (rate(flashmart_db_query_duration_seconds_bucket[5m]))
+      - record: service_query:flashmart_db_query_duration_seconds:p95_5m
+        expr: |
+          histogram_quantile(0.95, service_query_le:flashmart_db_query_duration_seconds_bucket:rate5m)
+          and on (env, service, query) (service_query:flashmart_db_queries:rate5m > 0)
+
+      # Redis commands of the api (cache, rate limits).
+      - record: service_command:flashmart_redis_commands:rate5m
+        expr: |
+          sum by (env, service, command) (rate(flashmart_redis_command_duration_seconds_count[5m]))
+      - record: service_command_le:flashmart_redis_command_duration_seconds_bucket:rate5m
+        expr: |
+          sum by (env, service, command, le) (
+            rate(flashmart_redis_command_duration_seconds_bucket[5m])
+          )
+      - record: service_command:flashmart_redis_command_duration_seconds:p95_5m
+        expr: |
+          histogram_quantile(
+            0.95, service_command_le:flashmart_redis_command_duration_seconds_bucket:rate5m
+          )
+          and on (env, service, command) (service_command:flashmart_redis_commands:rate5m > 0)
+
+      # Product cache (cache-aside in Redis): lookups by result, and the share of hits.
+      - record: service_cache_result:flashmart_cache_requests:rate5m
+        expr: sum by (env, service, cache, result) (rate(flashmart_cache_requests_total[5m]))
+      - record: service_cache:flashmart_cache_hits_per_requests:ratio_rate5m
+        expr: |
+          (
+            sum by (env, service, cache) (
+              service_cache_result:flashmart_cache_requests:rate5m{result="hit"}
+            )
+            or
+            0 * sum by (env, service, cache) (service_cache_result:flashmart_cache_requests:rate5m)
+          )
+          /
+          (sum by (env, service, cache) (service_cache_result:flashmart_cache_requests:rate5m) > 0)
+
+      # Failures the api absorbs instead of failing the request: a job not enqueued after its
+      # commit (TL decision D12), a rate limit check without Redis (fail open, D17).
+      - record: service_queue:flashmart_queue_enqueue_failures:rate5m
+        expr: sum by (env, service, queue) (rate(flashmart_queue_enqueue_failures_total[5m]))
+      - record: service_limiter:flashmart_ratelimit_errors:rate5m
+        expr: sum by (env, service, limiter) (rate(flashmart_ratelimit_errors_total[5m]))
+
+  # The U of USE for every process Prometheus scrapes (Node.js services, Caddy, the exporters,
+  # Prometheus and Grafana): CPU seconds per second.
+  - name: process
+    rules:
+      - record: service:process_cpu_seconds:rate5m
+        expr: sum by (env, service) (rate(process_cpu_seconds_total[5m]))

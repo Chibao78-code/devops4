@@ -1,0 +1,135 @@
+# promtool test rules observability/prometheus/tests/infrastructure.rules.test.yml (plan S2-03)
+# One step is 15 s.
+rule_files:
+  - ../rules/infrastructure.rules.yml
+
+evaluation_interval: 30s
+
+tests:
+  - name: host
+    interval: 15s
+    input_series:
+      # 2 CPUs. Per step (15 s of each CPU): cpu 0 is idle 12 s and in iowait 1.5 s, cpu 1 idle 9 s.
+      - series: 'node_cpu_seconds_total{env="local",service="node",job="node",instance="node-exporter:9100",cpu="0",mode="idle"}'
+        values: '0+12x40'
+      - series: 'node_cpu_seconds_total{env="local",service="node",job="node",instance="node-exporter:9100",cpu="0",mode="iowait"}'
+        values: '0+1.5x40'
+      - series: 'node_cpu_seconds_total{env="local",service="node",job="node",instance="node-exporter:9100",cpu="0",mode="user"}'
+        values: '0+1.5x40'
+      - series: 'node_cpu_seconds_total{env="local",service="node",job="node",instance="node-exporter:9100",cpu="1",mode="idle"}'
+        values: '0+9x40'
+      - series: 'node_cpu_seconds_total{env="local",service="node",job="node",instance="node-exporter:9100",cpu="1",mode="user"}'
+        values: '0+6x40'
+      - series: 'node_load1{env="local",service="node",job="node",instance="node-exporter:9100"}'
+        values: '3x40'
+      - series: 'node_memory_MemAvailable_bytes{env="local",service="node",job="node",instance="node-exporter:9100"}'
+        values: '1000x40'
+      - series: 'node_memory_MemTotal_bytes{env="local",service="node",job="node",instance="node-exporter:9100"}'
+        values: '4000x40'
+      # A real disk and a tmpfs, which is left out.
+      - series: 'node_filesystem_avail_bytes{env="local",service="node",job="node",instance="node-exporter:9100",device="/dev/sda1",fstype="ext4",mountpoint="/"}'
+        values: '25x40'
+      - series: 'node_filesystem_size_bytes{env="local",service="node",job="node",instance="node-exporter:9100",device="/dev/sda1",fstype="ext4",mountpoint="/"}'
+        values: '100x40'
+      - series: 'node_filesystem_avail_bytes{env="local",service="node",job="node",instance="node-exporter:9100",device="tmpfs",fstype="tmpfs",mountpoint="/run"}'
+        values: '1x40'
+      - series: 'node_filesystem_size_bytes{env="local",service="node",job="node",instance="node-exporter:9100",device="tmpfs",fstype="tmpfs",mountpoint="/run"}'
+        values: '10x40'
+      # eth0 receives 1500 bytes per step (100 B/s), lo is left out.
+      - series: 'node_network_receive_bytes_total{env="local",service="node",job="node",instance="node-exporter:9100",device="eth0"}'
+        values: '0+1500x40'
+      - series: 'node_network_receive_bytes_total{env="local",service="node",job="node",instance="node-exporter:9100",device="lo"}'
+        values: '0+9000x40'
+      - series: 'node_network_transmit_bytes_total{env="local",service="node",job="node",instance="node-exporter:9100",device="eth0"}'
+        values: '0+300x40'
+      - series: 'node_disk_io_time_seconds_total{env="local",service="node",job="node",instance="node-exporter:9100",device="sda"}'
+        values: '0+3x40'
+    promql_expr_test:
+      # Busy: cpu 0 = 1 - 13.5/15 = 0.1, cpu 1 = 1 - 9/15 = 0.4; average 0.25.
+      - expr: instance:node_cpu_utilisation:rate5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'instance:node_cpu_utilisation:rate5m{env="local",service="node",job="node",instance="node-exporter:9100"}'
+            value: 0.25
+      - expr: instance:node_load1_per_cpu:ratio
+        eval_time: 10m
+        exp_samples:
+          - labels: 'instance:node_load1_per_cpu:ratio{env="local",service="node",job="node",instance="node-exporter:9100"}'
+            value: 1.5
+      - expr: instance:node_memory_utilisation:ratio
+        eval_time: 10m
+        exp_samples:
+          - labels: 'instance:node_memory_utilisation:ratio{env="local",service="node",job="node",instance="node-exporter:9100"}'
+            value: 0.75
+      - expr: instance_mountpoint:node_filesystem_avail_bytes:ratio
+        eval_time: 10m
+        exp_samples:
+          - labels: 'instance_mountpoint:node_filesystem_avail_bytes:ratio{env="local",service="node",job="node",instance="node-exporter:9100",device="/dev/sda1",fstype="ext4",mountpoint="/"}'
+            value: 0.25
+      - expr: instance:node_network_receive_bytes_excluding_lo:rate5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'instance:node_network_receive_bytes_excluding_lo:rate5m{env="local",service="node",job="node",instance="node-exporter:9100"}'
+            value: 99.99999999999999
+      - expr: instance:node_network_transmit_bytes_excluding_lo:rate5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'instance:node_network_transmit_bytes_excluding_lo:rate5m{env="local",service="node",job="node",instance="node-exporter:9100"}'
+            value: 19.999999999999996
+      - expr: instance_device:node_disk_io_time_seconds:rate5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'instance_device:node_disk_io_time_seconds:rate5m{env="local",service="node",job="node",instance="node-exporter:9100",device="sda"}'
+            value: 0.19999999999999998
+
+  - name: containers
+    interval: 15s
+    input_series:
+      # After the scrape job's relabeling: flashmart containers only, with compose_service.
+      - series: 'container_cpu_usage_seconds_total{env="local",service="cadvisor",job="cadvisor",instance="cadvisor:8080",id="/docker/a1",name="flashmart-api-1",image="flashmart-api",compose_service="api",cpu="total"}'
+        values: '0+3x40'
+      - series: 'container_memory_working_set_bytes{env="local",service="cadvisor",job="cadvisor",instance="cadvisor:8080",id="/docker/a1",name="flashmart-api-1",image="flashmart-api",compose_service="api"}'
+        values: '300x40'
+      - series: 'container_spec_memory_limit_bytes{env="local",service="cadvisor",job="cadvisor",instance="cadvisor:8080",id="/docker/a1",name="flashmart-api-1",image="flashmart-api",compose_service="api"}'
+        values: '400x40'
+      # No memory limit: cAdvisor reports 0, the ratio leaves the container out.
+      - series: 'container_memory_working_set_bytes{env="local",service="cadvisor",job="cadvisor",instance="cadvisor:8080",id="/docker/b2",name="flashmart-tool-1",image="tool",compose_service="tool"}'
+        values: '50x40'
+      - series: 'container_spec_memory_limit_bytes{env="local",service="cadvisor",job="cadvisor",instance="cadvisor:8080",id="/docker/b2",name="flashmart-tool-1",image="tool",compose_service="tool"}'
+        values: '0x40'
+      # The root cgroup has no name and is not a container.
+      - series: 'container_cpu_usage_seconds_total{env="local",service="cadvisor",job="cadvisor",instance="cadvisor:8080",id="/",cpu="total"}'
+        values: '0+30x40'
+      - series: 'container_network_receive_bytes_total{env="local",service="cadvisor",job="cadvisor",instance="cadvisor:8080",id="/docker/a1",name="flashmart-api-1",image="flashmart-api",compose_service="api",interface="eth0"}'
+        values: '0+600x40'
+      - series: 'container_network_transmit_bytes_total{env="local",service="cadvisor",job="cadvisor",instance="cadvisor:8080",id="/docker/a1",name="flashmart-api-1",image="flashmart-api",compose_service="api",interface="eth0"}'
+        values: '0+150x40'
+      # Restarted once, 5 minutes in.
+      - series: 'container_start_time_seconds{env="local",service="cadvisor",job="cadvisor",instance="cadvisor:8080",id="/docker/a1",name="flashmart-api-1",image="flashmart-api",compose_service="api"}'
+        values: '1000x20 1300x20'
+    promql_expr_test:
+      - expr: name:container_cpu_usage_seconds:rate5m
+        eval_time: 9m
+        exp_samples:
+          - labels: 'name:container_cpu_usage_seconds:rate5m{env="local",name="flashmart-api-1",compose_service="api"}'
+            value: 0.19999999999999998
+      - expr: name:container_memory_working_set_per_limit:ratio
+        eval_time: 9m
+        exp_samples:
+          - labels: 'name:container_memory_working_set_per_limit:ratio{env="local",name="flashmart-api-1",compose_service="api"}'
+            value: 0.75
+      - expr: name:container_network_receive_bytes:rate5m
+        eval_time: 9m
+        exp_samples:
+          - labels: 'name:container_network_receive_bytes:rate5m{env="local",name="flashmart-api-1",compose_service="api"}'
+            value: 39.99999999999999
+      - expr: name:container_network_transmit_bytes:rate5m
+        eval_time: 9m
+        exp_samples:
+          - labels: 'name:container_network_transmit_bytes:rate5m{env="local",name="flashmart-api-1",compose_service="api"}'
+            value: 9.999999999999998
+      - expr: name:container_start_time_seconds:changes10m
+        eval_time: 9m
+        exp_samples:
+          - labels: 'name:container_start_time_seconds:changes10m{env="local",name="flashmart-api-1",compose_service="api"}'
+            value: 1

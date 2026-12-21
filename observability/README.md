@@ -1,0 +1,135 @@
+# Observability configuration (Sprint 2)
+
+Prometheus, its recording rules and the Grafana dashboards of FlashMart, all in Git (plan S2-01 to
+S2-08, architecture.md sections 3.3, 3.4, 7, 9.6, 13). Loki and Alloy come in Sprint 3, Alertmanager
+and the alerts in Sprint 4.
+
+| Path | What |
+|---|---|
+| `prometheus/prometheus.yml` | The only Prometheus configuration: scrape jobs, target labels `env` and `service`, `sample_limit` and `label_limit` per job, retention, rule files |
+| `prometheus/file_sd/dev/`, `prometheus/file_sd/full/` | Target addresses per mode, one file per job. dev: the apps on the host (`host.docker.internal`); full: Compose service names |
+| `prometheus/targets/` | Ignored by git: the targets of a native run, written by `npm run prometheus:targets` |
+| `prometheus/rules/` | Recording rules: RED, SLI (plan section 7), business, dependencies, infrastructure, meta-monitoring |
+| `prometheus/tests/` | `promtool test rules` unit tests of every rule file |
+| `grafana/provisioning/` | Datasource (uid `prometheus`) and the dashboard provider |
+| `grafana/dashboards/` | Service overview, Business, Dependencies, Infrastructure, Meta-monitoring |
+| `external-metrics.json` | Metric names of exporters, Prometheus, Grafana, Caddy and the Node.js runtime that the dashboards may use, with where each was seen |
+
+## One configuration, three ways to run it
+
+`prometheus.yml` reads the addresses of job `<job>` from `targets/<job>.json`, relative to itself.
+Only what is in `targets/` changes:
+
+| Way | Where `targets/` comes from | Prometheus, Grafana |
+|---|---|---|
+| Compose, dev mode (architecture.md section 13) | `file_sd/dev` mounted at `/etc/prometheus/targets` (`PROMETHEUS_MODE=dev`, the default) | `http://localhost:9090`, `http://localhost:3001` |
+| Compose, full mode | `file_sd/full` (`PROMETHEUS_MODE=full`) | same |
+| Binaries on a developer machine without Docker | `npm run prometheus:targets` writes `prometheus/targets/` | your ports |
+
+Prometheus rereads the target files when they change. After editing `prometheus.yml` or a rule
+file, reload: `docker compose -f deploy/compose/compose.yaml kill -s SIGHUP prometheus` (a native
+Prometheus on Windows has no SIGHUP: restart it).
+
+### Compose
+
+```powershell
+# dev mode: web, api, worker, payment-mock and Caddy run on the host (npm run dev ..., caddy run)
+docker compose -f deploy/compose/compose.yaml --env-file .env --profile observability up -d --wait
+# full mode
+$env:PROMETHEUS_MODE = 'full'
+docker compose -f deploy/compose/compose.yaml --env-file .env --profile app --profile observability up --build -d --wait
+```
+
+`.env` needs `GRAFANA_ADMIN_PASSWORD` (Grafana refuses to start without it). Services, ports and
+limits: `deploy/compose/README.md`.
+
+### Native run (Windows, no Docker)
+
+The official binaries of the versions in `docs/versions.md`. Render the targets from the dev mode
+with the addresses of this machine; jobs that cannot run here get no target (`--skip`). Example with
+the dev-obs ports of the team brief (internal ports 9901 to 9904, Caddy metrics 9680, exporters
+19121 and 19187, Prometheus 19090, Grafana 13001):
+
+```powershell
+npm.cmd run prometheus:targets -- --mode dev `
+  --set prometheus=127.0.0.1:19090 --set grafana=127.0.0.1:13001 `
+  --set postgres=127.0.0.1:19187 --set redis=127.0.0.1:19121 --set caddy=127.0.0.1:9680 `
+  --set api=127.0.0.1:9902 --set worker=127.0.0.1:9903 --set payment-mock=127.0.0.1:9904 `
+  --skip web --skip node --skip cadvisor
+prometheus --config.file=observability/prometheus/prometheus.yml --storage.tsdb.path=<data dir> `
+  --web.listen-address=127.0.0.1:19090
+```
+
+- Exporters: `postgres_exporter --web.listen-address=127.0.0.1:19187` with `DATA_SOURCE_URI`,
+  `DATA_SOURCE_USER`, `DATA_SOURCE_PASS`; `redis_exporter -web.listen-address=127.0.0.1:19121` with
+  `REDIS_ADDR`. node_exporter and cAdvisor exist for Linux only.
+- Grafana: `grafana server --homepath <install dir>` with `GF_PATHS_PROVISIONING` set to the full path
+  of `observability/grafana/provisioning`, `GRAFANA_DASHBOARDS_PATH` to that of
+  `observability/grafana/dashboards`, `PROMETHEUS_URL=http://127.0.0.1:19090`, `GF_PATHS_DATA` to an
+  empty folder, `GF_SERVER_HTTP_ADDR=127.0.0.1`, `GF_SERVER_HTTP_PORT` and
+  `GF_SECURITY_ADMIN_PASSWORD`.
+- Without `--set` and `--skip`, `prometheus:targets` copies the mode as it is, which is how
+  `promtool check config observability/prometheus/prometheus.yml` checks a mode on a machine without
+  Docker.
+
+## Recording rules
+
+Names follow `level:metric:operations` (https://prometheus.io/docs/practices/rules/), for example
+`service:http_requests:rate5m` or `slo:sli:ratio_rate5m`. The dashboards read rates and quantiles
+only from these rules (a test in `packages/dev-tools/test/dashboards.test.ts` fails otherwise).
+
+- Prometheus 3 stores the `le` label of classic histograms as a float: `le="1.0"`, `le="120.0"`. A
+  query with `le="1"` matches nothing.
+- A ratio divides by `(denominator > 0)`: without traffic there is no value instead of `NaN`.
+- `promtool test rules` compares exact float64 values; the expected values were produced on amd64,
+  the architecture of the CI runner.
+
+```powershell
+promtool check rules observability/prometheus/rules/*.yml
+promtool test rules observability/prometheus/tests/*.test.yml
+```
+
+## Dashboards
+
+Provisioned into the folder FlashMart; deleting Grafana's data (the `grafana-data` volume) loses
+nothing, they come back from Git at the next start. They cannot be saved from the UI
+(`allowUiUpdates: false`): change a dashboard in Grafana, export it as JSON (not "for sharing
+externally"), replace the file, run the check, commit.
+
+Every dashboard has two annotations: **Deploys**, a version of `flashmart_build_info` first seen in
+the last 2 minutes (a restart after more than 2 minutes down shows too), and **Chaos faults**, while
+`flashmart_chaos_fault_enabled` is 1 (plan section 8.1).
+
+```powershell
+npm.cmd run check:dashboards            # static: JSON, datasource uid, panel ids, variables, metrics
+$env:GRAFANA_PASSWORD = '<admin password>'
+npm.cmd run check:dashboards -- --grafana-url http://127.0.0.1:3001 --var service=api   # live
+```
+
+The live check lists, per dashboard, whether it is provisioned, and per query whether it returned
+data through Grafana; it fails on a missing dashboard or a query error, not on a query without data
+(a metric may not exist on that machine, for example node_exporter on Windows).
+
+A new metric in a panel must exist: defined in `apps/*/src` or `packages/*/src`, recorded by a rule,
+or listed in `external-metrics.json` after you saw it on a real scrape of the pinned version.
+
+## Limits (S2-08)
+
+Each job has its own `sample_limit` (2 to 3 times what it exposed during a k6 baseline run, see
+`docs/reports/cardinality-sprint-2.md`) and `label_limit`. A target over a limit fails alone:
+`up == 0`, its last error says `sample limit exceeded` or `label_limit exceeded`, nothing of that
+scrape is stored, and every other target is scraped as usual. The Meta-monitoring dashboard shows
+how full each target is (`scrape_samples_scraped / scrape_sample_limit`, from
+`extra_scrape_metrics`).
+
+Rehearse it with a fake target that exposes too many series or too many labels:
+
+```powershell
+node packages/dev-tools/src/scrape-limit-target.ts --port 19199 --series 5000
+node packages/dev-tools/src/scrape-limit-target.ts --port 19198 --labels 30
+# add them to the job api of a native run, next to the real target
+npm.cmd run prometheus:targets -- --mode dev ... --set api=127.0.0.1:9902,127.0.0.1:19199,127.0.0.1:19198
+```
+
+Then `up{job="api"}` is 1 for the real api and 0 for both fakes, and the targets page shows the
+reason. Render the targets again without them to finish.

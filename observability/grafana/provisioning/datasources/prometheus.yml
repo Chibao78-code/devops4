@@ -1,0 +1,20 @@
+# Grafana datasource (plan S2-04). Grafana reads this folder at startup, so a new Grafana with an
+# empty data volume gets the same datasource. The dashboards refer to it by its uid, `prometheus`
+# (checked by npm run check:dashboards).
+# PROMETHEUS_URL comes from the environment: http://prometheus:9090 in Compose, the address of the
+# prometheus binary for a native run (observability/README.md).
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: ${PROMETHEUS_URL}
+    isDefault: true
+    editable: false
+    jsonData:
+      prometheusType: Prometheus
+      httpMethod: POST
+      # The scrape interval: the shortest step Grafana asks for, and the base of $__rate_interval.
+      timeInterval: 15s

@@ -1,0 +1,48 @@
+# PostgreSQL and Redis seen from their exporters (plan S2-02, S2-03), for the Dependencies dashboard
+# (S2-05) and later alert PostgresConnectionsNearLimit (plan.md section 6). What the apps see of the
+# same dependencies (query and command latency, pool, cache) is in red.rules.yml.
+# Tests: observability/prometheus/tests/dependencies.rules.test.yml.
+groups:
+  - name: postgres
+    rules:
+      # Connections of every database per max_connections (alert above 0.8).
+      - record: env:pg_connections_per_max_connections:ratio
+        expr: |
+          sum by (env) (pg_stat_database_numbackends)
+          /
+          (max by (env) (pg_settings_max_connections) > 0)
+      - record: env_datname:pg_stat_database_xact_commit:rate5m
+        expr: sum by (env, datname) (rate(pg_stat_database_xact_commit[5m]))
+      - record: env_datname:pg_stat_database_xact_rollback:rate5m
+        expr: sum by (env, datname) (rate(pg_stat_database_xact_rollback[5m]))
+      - record: env_datname:pg_stat_database_deadlocks:rate5m
+        expr: sum by (env, datname) (rate(pg_stat_database_deadlocks[5m]))
+      # Share of block reads served from shared buffers.
+      - record: env_datname:pg_stat_database_blks_hit_per_access:ratio_rate5m
+        expr: |
+          sum by (env, datname) (rate(pg_stat_database_blks_hit[5m]))
+          /
+          (
+            sum by (env, datname) (rate(pg_stat_database_blks_hit[5m]))
+            + sum by (env, datname) (rate(pg_stat_database_blks_read[5m]))
+            > 0
+          )
+
+  - name: redis
+    rules:
+      - record: env:redis_commands_processed:rate5m
+        expr: sum by (env) (rate(redis_commands_processed_total[5m]))
+      # Share of key lookups that found the key (cache, rate limits and BullMQ together).
+      - record: env:redis_keyspace_hits_per_lookups:ratio_rate5m
+        expr: |
+          sum by (env) (rate(redis_keyspace_hits_total[5m]))
+          /
+          (
+            sum by (env) (rate(redis_keyspace_hits_total[5m]))
+            + sum by (env) (rate(redis_keyspace_misses_total[5m]))
+            > 0
+          )
+      # Used memory per maxmemory. BullMQ needs noeviction, so at 1 Redis refuses writes
+      # (deploy/compose/compose.yaml). Without maxmemory (0) there is no ratio.
+      - record: env:redis_memory_used_per_max:ratio
+        expr: sum by (env) (redis_memory_used_bytes) / (sum by (env) (redis_memory_max_bytes) > 0)

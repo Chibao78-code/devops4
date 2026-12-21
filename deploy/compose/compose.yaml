@@ -11,6 +11,12 @@
 #   docker compose -f deploy/compose/compose.yaml --env-file .env --profile app stop api   (one service)
 # Pass VERSION and GIT_SHA in the environment to stamp the images (architecture.md section 7.7).
 # Run either this profile or the services on the host (`npm run dev`), not both: same ports.
+#
+# Prometheus, Grafana and the exporters, profile `observability` (plan S2-01, S2-02, S2-04), with
+# either mode; PROMETHEUS_MODE picks the scrape targets (observability/README.md):
+#   docker compose -f deploy/compose/compose.yaml --env-file .env --profile observability up -d --wait
+#   $env:PROMETHEUS_MODE = 'full'
+#   docker compose -f deploy/compose/compose.yaml --env-file .env --profile app --profile observability up --build -d --wait
 name: flashmart
 
 x-logging: &logging
@@ -28,6 +34,14 @@ x-app-service: &app-service
   stop_grace_period: 30s
   logging: *logging
   networks: [default, app]
+
+# Prometheus, Grafana and the exporters (plan S2-02): same restart policy and Docker log limits as the
+# app services.
+x-observability-service: &observability-service
+  profiles: [observability]
+  restart: unless-stopped
+  stop_grace_period: 30s
+  logging: *logging
 
 x-build-args: &build-args
   VERSION: ${VERSION:-0.0.0-dev}
@@ -346,6 +360,198 @@ services:
           cpus: '0.5'
           memory: 128M
 
+  # ---- Profile observability (plan S2-01, S2-02, S2-04; observability/README.md). ----
+  # Works with either local mode of architecture.md section 13: alone while the apps run on the host
+  # (dev, PROMETHEUS_MODE=dev, the default), or with --profile app (full, PROMETHEUS_MODE=full).
+  # Image versions: docs/versions.md. Ports per architecture.md section 3.4, on 127.0.0.1 only.
+
+  # Configuration from observability/prometheus: one prometheus.yml for both modes; the mode only
+  # chooses which target files are mounted at /etc/prometheus/targets (file_sd/dev or file_sd/full).
+  # Reload after editing prometheus.yml or rules/: docker compose ... kill -s SIGHUP prometheus.
+  prometheus:
+    <<: *observability-service
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+    volumes:
+      - ../../observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../../observability/prometheus/rules:/etc/prometheus/rules:ro
+      # Long syntax: a wrong PROMETHEUS_MODE fails here instead of creating an empty folder.
+      - type: bind
+        source: ../../observability/prometheus/file_sd/${PROMETHEUS_MODE:-dev}
+        target: /etc/prometheus/targets
+        read_only: true
+        bind:
+          create_host_path: false
+      - prometheus-data:/prometheus
+    ports:
+      - '127.0.0.1:9090:9090'
+    # Dev mode scrapes the apps on the host. Docker Desktop defines host.docker.internal; on a Linux
+    # engine this line adds it. The app network is how full mode reaches Caddy.
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    networks: [default, app]
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-T', '2', '-O', '/dev/null', 'http://127.0.0.1:9090/-/ready']
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+
+  # Datasource and dashboards come from observability/grafana (provisioning), so a new data volume
+  # gets them back. The volume keeps users, sessions and hand-made annotations only.
+  grafana:
+    <<: *observability-service
+    image: grafana/grafana:13.3.3
+    # Without a password Grafana would start with admin/admin: stop instead, then run the image's
+    # own entrypoint.
+    entrypoint:
+      - sh
+      - -c
+      - 'test -n "$${GF_SECURITY_ADMIN_PASSWORD}" || { echo "set GRAFANA_ADMIN_PASSWORD in .env" >&2; exit 1; }; exec /run.sh'
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
+      GF_AUTH_ANONYMOUS_ENABLED: 'false'
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+      GF_ANALYTICS_REPORTING_ENABLED: 'false'
+      GF_ANALYTICS_CHECK_FOR_UPDATES: 'false'
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: 'false'
+      GF_NEWS_NEWS_FEED_ENABLED: 'false'
+      # Read by the provisioning files.
+      PROMETHEUS_URL: http://prometheus:9090
+      GRAFANA_DASHBOARDS_PATH: /etc/grafana/dashboards
+    volumes:
+      - ../../observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../../observability/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - '127.0.0.1:3001:3000'
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-T', '2', '-O', '/dev/null', 'http://127.0.0.1:3000/api/health']
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+      start_interval: 2s
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+
+  # The host. On Docker Desktop that is its Linux VM, not Windows (architecture.md section 13). Not
+  # in the host network, so network metrics are the container's own; staging can use host mode.
+  node-exporter:
+    <<: *observability-service
+    image: prom/node-exporter:v1.13.1
+    command:
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --path.rootfs=/rootfs
+      - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    ports:
+      - '127.0.0.1:9100:9100'
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-T', '2', '-O', '/dev/null', 'http://127.0.0.1:9100/metrics']
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 64M
+
+  # Containers. Mounts, device and privileged mode as in cAdvisor's own quick start (v0.61.1
+  # README); it reads every container of the engine, and Prometheus keeps the flashmart project
+  # only (prometheus.yml, job cadvisor). Only two Docker labels become metric labels, percpu and
+  # the other costly metric groups stay off, and stats are read every 15 s (the scrape interval)
+  # instead of every second. The image has its own HEALTHCHECK.
+  cadvisor:
+    <<: *observability-service
+    image: ghcr.io/google/cadvisor:v0.61.1
+    command:
+      - --docker_only=true
+      - --housekeeping_interval=15s
+      - --store_container_labels=false
+      - --whitelisted_container_labels=com.docker.compose.project,com.docker.compose.service
+      - --enable_metrics=cpu,disk,diskIO,memory,network,oom_event
+    privileged: true
+    devices:
+      - /dev/kmsg
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    ports:
+      - '127.0.0.1:8088:8080'
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+
+  # PostgreSQL as the application user, enough locally; staging uses a pg_monitor role (S5).
+  postgres-exporter:
+    <<: *observability-service
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
+    environment:
+      DATA_SOURCE_URI: postgres:5432/${POSTGRES_DB:-flashmart}?sslmode=disable
+      DATA_SOURCE_USER: ${POSTGRES_USER:-flashmart}
+      DATA_SOURCE_PASS: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (copy .env.example)}
+    ports:
+      - '127.0.0.1:9187:9187'
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-T', '2', '-O', '/dev/null', 'http://127.0.0.1:9187/metrics']
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    depends_on:
+      postgres:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 64M
+
+  # The image holds only the binary (no shell, no wget), so there is no healthcheck: up{job="redis"}
+  # and redis_up tell whether it works.
+  redis-exporter:
+    <<: *observability-service
+    image: oliver006/redis_exporter:v1.100.0
+    environment:
+      REDIS_ADDR: redis://redis:6379
+    ports:
+      - '127.0.0.1:9121:9121'
+    depends_on:
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 64M
+
 networks:
   # Profile app (gateway spec BR-G22, A-09): a fixed subnet that matches neither the VPC 10.40.0.0/16
   # nor Docker's default pools, so the api can trust exactly one proxy address, Caddy's 10.89.0.10.
@@ -360,3 +566,5 @@ volumes:
   postgres-data:
   redis-data:
   mailpit-data:
+  prometheus-data:
+  grafana-data:

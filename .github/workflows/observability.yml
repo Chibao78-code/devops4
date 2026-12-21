@@ -1,0 +1,97 @@
+# Observability configuration checks for every pull request (architecture.md section 10.1, the Sprint 2
+# parts; plan S2-01 to S2-05). No path filter: architecture.md 10.1 wants this workflow required, and a
+# required check skipped by a path filter leaves the pull request waiting.
+# Sprint 3 adds Loki and Alloy, Sprint 4 amtool check-config.
+# promtool runs from the prometheus service of deploy/compose/compose.yaml: the pinned image and the
+# same mounts Prometheus has at run time (prometheus.yml, rules/, the mode's targets at targets/).
+name: Observability
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: observability-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Placeholder for the Compose interpolation only: no database starts in this workflow.
+  POSTGRES_PASSWORD: ci-placeholder
+
+jobs:
+  prometheus:
+    name: prometheus-config
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Pull the Prometheus image
+        run: docker compose -f deploy/compose/compose.yaml --profile observability pull --quiet prometheus
+      # Both local modes: the configuration must load with the dev and with the full targets.
+      - name: promtool check config (dev and full targets)
+        run: |
+          set -euo pipefail
+          for mode in dev full; do
+            echo "::group::PROMETHEUS_MODE=$mode"
+            PROMETHEUS_MODE="$mode" docker compose -f deploy/compose/compose.yaml --profile observability \
+              run --rm --no-deps --entrypoint promtool prometheus \
+              check config --lint=all --lint-fatal /etc/prometheus/prometheus.yml
+            echo "::endgroup::"
+          done
+      - name: promtool check rules
+        run: |
+          docker compose -f deploy/compose/compose.yaml --profile observability \
+            run --rm --no-deps --entrypoint sh prometheus \
+            -c 'promtool check rules --lint=all --lint-fatal /etc/prometheus/rules/*.yml'
+      - name: promtool test rules
+        run: |
+          docker compose -f deploy/compose/compose.yaml --profile observability \
+            run --rm --no-deps \
+            --volume "$GITHUB_WORKSPACE/observability/prometheus/tests:/etc/prometheus/tests:ro" \
+            --entrypoint sh prometheus \
+            -c 'promtool test rules /etc/prometheus/tests/*.test.yml'
+
+  dashboards:
+    name: grafana-dashboards
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      # Valid JSON, the provisioned datasource uid, unique panel ids, defined variables, and every
+      # metric of every query and recording rule defined somewhere (packages/dev-tools/src/dashboards.ts).
+      - name: Dashboards and rules use existing metrics
+        run: npm run check:dashboards
+
+  compose:
+    name: compose-config
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Every Compose file with every profile, and compose.yaml in each mode of Prometheus.
+      - name: docker compose config
+        run: |
+          set -euo pipefail
+          for file in deploy/compose/*.yaml; do
+            echo "::group::$file"
+            docker compose -f "$file" config --quiet
+            docker compose -f "$file" --profile '*' config --quiet
+            echo "::endgroup::"
+          done
+          for mode in dev full; do
+            PROMETHEUS_MODE="$mode" docker compose -f deploy/compose/compose.yaml \
+              --profile app --profile observability config --quiet
+          done
