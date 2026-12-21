@@ -6,9 +6,9 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev -H 127.0.0.1",
     "build": "next build",
-    "start": "next start",
+    "start": "node scripts/prepare-standalone.ts && node --env-file-if-exists=../../.env .next/standalone/apps/web/server.js",
     "typecheck": "next typegen && tsc --noEmit -p tsconfig.json",
     "test": "node --test \"test/unit/**/*.test.ts\"",
     "test:integration": "node --test --test-concurrency=1 \"test/integration/**/*.test.ts\"",

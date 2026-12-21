@@ -12,6 +12,9 @@ const config: NextConfig = {
   // ISR pages get stale-while-revalidate = expireTime - revalidate: 60 s for the product page
   // (revalidate 600), as in architecture.md section 6 (BR-W81, A-07).
   expireTime: 660,
+  // next dev would otherwise write apps/web/AGENTS.md; the rules of this repo live in /AGENTS.md.
+  agentRules: false,
+  experimental: { agentUpgrade: false },
   headers() {
     // Never Cache-Control of a page here: these headers follow the path, not the status, so they
     // would also stick to an error page that a CDN must not keep (BR-W82).
