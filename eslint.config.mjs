@@ -42,6 +42,13 @@ export default defineConfig(
     files: ['**/*.js', '**/*.mjs', '**/*.cjs'],
     extends: [tseslint.configs.disableTypeChecked],
   },
+  {
+    // k6 scripts (loadtest/README.md) run in k6's JavaScript runtime, which adds these globals.
+    files: ['loadtest/**/*.js'],
+    languageOptions: {
+      globals: { __ENV: 'readonly', __VU: 'readonly', __ITER: 'readonly', open: 'readonly' },
+    },
+  },
   // Must stay last: turns off rules that conflict with Prettier.
   prettier,
 );

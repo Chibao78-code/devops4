@@ -1,5 +1,6 @@
 // api entry point: wires configuration, PostgreSQL, Redis, telemetry and the HTTP servers.
 //   npm run dev -w @flashmart/api     (reads ../../.env, restarts on change)
+import { JobProducer } from '@flashmart/jobs';
 import {
   closeServer,
   createInternalServer,
@@ -36,6 +37,9 @@ const pool = createPool(config, logger, 'flashmart-api');
 const db = createDatabase(pool);
 const redis = createRedis(config.REDIS_URL, logger);
 const apiMetrics = createApiMetrics(metrics.registry, pool);
+// Jobs for the worker go to the same Redis as the cache (architecture.md section 6), added after
+// each transaction commits; a failure is logged and counted, never returned (TL decision D12).
+const jobs = new JobProducer({ connection: redis, logger, registry: metrics.registry });
 
 const health = new Health({
   postgres: () => pool.query('SELECT 1'),
@@ -55,12 +59,14 @@ const app = createApp({
       timeoutMs: config.PAYMENT_TIMEOUT_MS,
       metrics,
     }),
+    jobs,
   }),
   payments: new Payments({
     db,
     metrics: apiMetrics,
     logger,
     secret: config.PAYMENT_HMAC_SECRET,
+    jobs,
   }),
 });
 const server = createServer(app);
@@ -68,6 +74,8 @@ const internal = createInternalServer({ metrics, health, logger });
 
 const shutdown = new GracefulShutdown({ logger, health });
 shutdown.addServer(server);
+// The queues share the Redis client, so they close first.
+shutdown.onCleanup('jobs', () => jobs.close());
 shutdown.onCleanup('redis', () => closeRedis(redis));
 shutdown.onCleanup('postgres', () => pool.end());
 shutdown.onCleanup('internal-server', () => closeServer(internal));

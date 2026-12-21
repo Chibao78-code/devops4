@@ -78,17 +78,19 @@ describe('POST /api/orders under contention (S1-04)', () => {
 
   it('charges the flash sale price and returns the payment link', async () => {
     const [row] = (
-      await api.pool.query<{ id: string; total_vnd: number; status: string }>(
-        'SELECT id, total_vnd, status FROM orders LIMIT 1',
+      await api.pool.query<{ id: string; total_vnd: number; status: string; expires_at: Date }>(
+        'SELECT id, total_vnd, status, expires_at FROM orders LIMIT 1',
       )
     ).rows;
     assert.equal(row?.total_vnd, FLASH_SALE.salePriceVnd);
     assert.equal(row?.status, 'pending_payment');
     const session = gateway.requests.find((r) => r.body['order_id'] === row?.id);
+    // The session closes with the order (payments spec BR-P02, A-03).
     assert.deepEqual(session?.body, {
       order_id: row?.id,
       amount_vnd: FLASH_SALE.salePriceVnd,
       return_url: `/orders/${row?.id}`,
+      expires_at: row?.expires_at.toISOString(),
     });
   });
 

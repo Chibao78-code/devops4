@@ -6,7 +6,7 @@ Quy tắc cho mọi AI coding agent làm việc trong dự án FlashMart Observa
 
 Người dùng yêu cầu khác trong chat thì làm theo người dùng. Riêng các mục "Không bao giờ" ở mục 6: nêu rủi ro, đưa lệnh chính xác, và chỉ làm khi người dùng xác nhận lại rõ ràng.
 
-**Agent trong team** (`ba`, `dev`, `tester`, xem [docs/team.md](docs/team.md)) không hỏi người dùng trực tiếp. Gặp việc thuộc mục "Hỏi trước" thì dừng việc đó và ghi vào báo cáo bàn giao cho tech lead. Tech lead tự quyết, hoặc hỏi người dùng nếu đó là câu hỏi nghiệp vụ. Lời giao việc của tech lead có thể cho phép trước một việc cụ thể, ví dụ thêm một dependency đã có trong plan.
+**Agent trong team** (`ba`, `dev`, `tester` và các agent tech lead huy động thêm, xem [docs/team.md](docs/team.md)) không hỏi người dùng trực tiếp. Gặp việc thuộc mục "Hỏi trước" thì dừng việc đó và ghi vào báo cáo bàn giao cho tech lead. Tech lead tự quyết trong phạm vi plan và ADR, hỏi người dùng (PO) câu hỏi nghiệp vụ, và hỏi người dùng (CTO) việc nằm ngoài plan. Lời giao việc của tech lead có thể cho phép trước một việc cụ thể, ví dụ thêm một dependency đã có trong plan.
 
 ## 1. Dự án và phạm vi
 
@@ -18,10 +18,10 @@ Người dùng yêu cầu khác trong chat thì làm theo người dùng. Riêng
   - PostgreSQL 18.7, Redis 8.8.6, Mailpit 1.35.1 chạy bằng Docker Compose (`deploy/compose/compose.yaml`).
   - Sắp thêm theo plan: BullMQ (worker), Next.js (web), Caddy, k6, rồi Prometheus, Grafana, Loki, Alloy, Alertmanager và Terraform trên AWS `ap-southeast-1`. Phiên bản image và công cụ đã chốt ở [docs/versions.md](docs/versions.md).
 - **Tài liệu đọc trước khi làm:** [docs/plan.md](docs/plan.md) (task và acceptance criteria), [docs/architecture.md](docs/architecture.md), [docs/adr/](docs/adr/), đặc tả trong `docs/specs/`, [docs/team.md](docs/team.md), [CONTRIBUTING.md](CONTRIBUTING.md).
-- **Thư mục thuộc dự án:** chỉ `C:\Devops\Devop4` (repo GitHub `Chibao78-code/devops4`), gồm `apps/`, `packages/`, `deploy/`, `docs/`, `.github/`, `.kiro/` và worktree của team trong `.worktrees/`.
+- **Thư mục thuộc dự án:** chỉ thư mục gốc của repo này (repo GitHub `Chibao78-code/devops4`; trên máy hiện tại là `C:\Users\a\Downloads\New folder\devops4`), gồm `apps/`, `packages/`, `deploy/`, `docs/`, `.github/`, `.kiro/` và worktree của team trong `.worktrees/`.
 - **Ngoài phạm vi, không đọc, không ghi, không chạy lệnh:**
-  - mọi thư mục và file khác trong `C:\Devops`: `Devop2`, `Devops3` (Splitly), `rutgon`, `team`, `plan`, `.tmp`, `agent-kit` (bản gốc), `.kiro`, `AGENTS.md`, file CV `Dinh Chi Bao.pdf`;
-  - container `splitly-*`, `rutgon-*` và cụm Kubernetes của Splitly;
+  - các dự án khác nằm cạnh repo: `splitly`, `splitly-feat-kubernetes-deploy`, `rutgon`, `phonecheck`, `testdemo`, `devop2-aws-terraform`; file CV `Dinh Chi Bao.pdf`;
+  - container `splitly-*`, `rutgon-*` và cụm Kubernetes của Splitly (khi máy có Docker);
   - production thật của người dùng (Vercel, MongoDB, Upstash, Cloudflare): không gọi, không theo dõi, không sửa.
 
   Danh sách này cũng nằm trong `.kiro/hooks/guard-config.json`: lệnh shell nào nhắc tới các tên trên, hoặc gọi `kubectl`, `helm`, `kind`, đều bị chặn.
@@ -45,6 +45,10 @@ Người dùng yêu cầu khác trong chat thì làm theo người dùng. Riêng
 | Build | Chưa có. Dockerfile làm ở S1-11 |
 
 - Môi trường: Windows 11, Windows PowerShell 5.1. Gọi `npm.cmd`, `npx.cmd`, vì execution policy chặn `npm.ps1`. PowerShell 5.1 không có `&&` và `||`: lệnh phụ thuộc nhau thì chạy riêng từng lệnh. Ubuntu WSL chưa dùng được (S0-09).
+- Máy hiện tại (21/12/2026) chưa có Git for Windows và Docker Desktop:
+  - git: dùng bản đi kèm GitHub Desktop, `& "C:\Users\a\AppData\Local\GitHubDesktop\app-4.0.1\resources\app\git\cmd\git.exe" <lệnh>`. Hook vẫn chặn các lệnh git nguy hiểm khi gọi bằng đường dẫn đầy đủ.
+  - PostgreSQL, Redis, Mailpit: chạy bản portable bằng `powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\a\.flashmart-dev\infra.ps1 start -Instance <tên>` (ngoài repo). Mỗi thành viên team có một instance và cổng riêng; bảng cổng ở [docs/team.md](docs/team.md) mục 6. Khi đã cài Docker Desktop thì quay về `npm.cmd run infra:up`.
+  - Các lệnh dùng Docker trong bảng trên (`secrets:scan`, `lint:workflows`, Dockerfile) chỉ chạy được trong CI cho tới khi có Docker.
 - `npm.cmd run infra:down` dừng database và Redis mà các agent khác đang dùng, nên chỉ tech lead chạy.
 - Không gọi lệnh hay script không có trong bảng trên hoặc trong repo. Không chắc thì tìm trong repo hoặc chạy `--help`.
 - Trước khi báo xong: chạy lint, kiểm tra kiểu, format và test liên quan tới phần đã sửa. Đụng tới PostgreSQL hoặc Redis thì chạy cả test tích hợp.
@@ -170,6 +174,6 @@ Khi cần người dùng quyết định, đưa 2–4 lựa chọn, nêu lựa c
 File này chỉ là hướng dẫn, agent vẫn có thể làm sai. Các lớp chặn thật nằm ngoài agent:
 
 - **Kiro:** hook `.kiro/hooks/block-dangerous-shell.json` chạy `.kiro/hooks/guard-shell.ps1` trước mỗi lệnh shell. Luật riêng của dự án nằm trong `.kiro/hooks/guard-config.json`. Bị chặn thì không tìm cách lách (đổi cách viết, tách lệnh, dùng alias, viết script khác). Đưa lệnh cho người dùng và giải thích vì sao cần.
-- **Quyền của Kiro:** `C:\Users\ab\.kiro\settings\permissions.yaml`, do người dùng tự quản lý. Kiro kiểm cả lệnh của sub-agent theo file này.
-- **Repo:** repo private trên GitHub Free chưa bật được branch protection, nên GitHub không chặn push thẳng vào `main`. Hook chặn việc này ở phía agent.
+- **Quyền của Kiro:** file quyền của người dùng `C:\Users\a\.kiro\settings\permissions.yaml` (chưa có) và file quyền riêng của workspace trong `C:\Users\a\.kiro\workspace-roots\<mã>\permissions.yaml`, do người dùng tự quản lý; agent không ghi được vào các thư mục này. Kiro kiểm cả lệnh của sub-agent theo các file này.
+- **Repo:** repo đang public, nên bật được branch protection cho `main` (S0-01, việc của người dùng). Cho tới khi bật, GitHub không chặn push thẳng vào `main`; hook chặn việc này ở phía agent.
 - **Cloud:** chưa có tài nguyên AWS. Từ Sprint 5: AWS Budgets không tính credit, IAM quyền tối thiểu, đăng nhập bằng `aws login` (plan.md mục 9, architecture.md mục 9.3).
