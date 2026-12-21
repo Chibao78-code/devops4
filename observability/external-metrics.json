@@ -1,0 +1,136 @@
+{
+  "description": "Metric names FlashMart's own code does not define, used by the dashboards and recording rules. npm run check:dashboards accepts a metric only if it is defined in apps/*/src or packages/*/src, by a recording rule in observability/prometheus/rules, or here. Add a name only after seeing it on a real scrape of the pinned version, or in the exporter's source at that version, and keep the source up to date.",
+  "sources": [
+    {
+      "name": "prometheus scrape",
+      "version": "3.17.0",
+      "seen": "series Prometheus adds to every target at scrape time (extra_scrape_metrics for the last three), native run 2026-12-21",
+      "metrics": [
+        "up",
+        "scrape_duration_seconds",
+        "scrape_samples_scraped",
+        "scrape_samples_post_metric_relabeling",
+        "scrape_series_added",
+        "scrape_sample_limit",
+        "scrape_timeout_seconds",
+        "scrape_body_size_bytes"
+      ]
+    },
+    {
+      "name": "prometheus",
+      "version": "3.17.0",
+      "seen": "scrape of job prometheus, native run 2026-12-21",
+      "metrics": [
+        "prometheus_config_last_reload_successful",
+        "prometheus_rule_evaluation_failures_total",
+        "prometheus_rule_group_iterations_missed_total",
+        "prometheus_rule_group_last_duration_seconds",
+        "prometheus_sd_file_read_errors_total",
+        "prometheus_target_scrape_pool_exceeded_label_limits_total",
+        "prometheus_target_scrapes_exceeded_sample_limit_total",
+        "prometheus_tsdb_head_samples_appended_total",
+        "prometheus_tsdb_head_series"
+      ]
+    },
+    {
+      "name": "grafana",
+      "version": "13.3.3",
+      "seen": "scrape of job grafana, native run 2026-12-21",
+      "metrics": [
+        "grafana_build_info",
+        "grafana_http_request_duration_seconds_bucket",
+        "grafana_http_request_duration_seconds_count",
+        "grafana_http_request_duration_seconds_sum"
+      ]
+    },
+    {
+      "name": "caddy",
+      "version": "2.11.9",
+      "seen": "scrape of job caddy (metrics port), native run 2026-12-21",
+      "metrics": [
+        "caddy_http_request_duration_seconds_bucket",
+        "caddy_http_request_duration_seconds_count",
+        "caddy_http_request_duration_seconds_sum",
+        "caddy_http_requests_in_flight",
+        "caddy_http_requests_total"
+      ]
+    },
+    {
+      "name": "process and Node.js runtime",
+      "version": "@prometheus-io/client 0.16.1 collectDefaultMetrics; the process_ metrics also come from every Go program (Caddy, Prometheus, Grafana, exporters)",
+      "seen": "scrape of jobs api, worker, payment-mock, native run 2026-12-21",
+      "metrics": [
+        "nodejs_eventloop_lag_p99_seconds",
+        "nodejs_eventloop_lag_seconds",
+        "nodejs_heap_size_total_bytes",
+        "nodejs_heap_size_used_bytes",
+        "nodejs_version_info",
+        "process_cpu_seconds_total",
+        "process_resident_memory_bytes",
+        "process_start_time_seconds"
+      ]
+    },
+    {
+      "name": "postgres_exporter",
+      "version": "0.21.1",
+      "seen": "scrape of job postgres (PostgreSQL 18.7), native run 2026-12-21",
+      "metrics": [
+        "pg_database_size_bytes",
+        "pg_settings_max_connections",
+        "pg_stat_activity_count",
+        "pg_stat_database_blks_hit",
+        "pg_stat_database_blks_read",
+        "pg_stat_database_deadlocks",
+        "pg_stat_database_numbackends",
+        "pg_stat_database_xact_commit",
+        "pg_stat_database_xact_rollback",
+        "pg_up"
+      ]
+    },
+    {
+      "name": "redis_exporter",
+      "version": "1.100.0",
+      "seen": "scrape of job redis (Redis 8.12), native run 2026-12-21",
+      "metrics": [
+        "redis_commands_processed_total",
+        "redis_connected_clients",
+        "redis_db_keys",
+        "redis_keyspace_hits_total",
+        "redis_keyspace_misses_total",
+        "redis_memory_max_bytes",
+        "redis_memory_used_bytes",
+        "redis_up"
+      ]
+    },
+    {
+      "name": "node_exporter",
+      "version": "1.13.1",
+      "seen": "not runnable on Windows: names from v1.13.1 collector/fixtures/e2e-output.txt (cpu, load, memory, network, disk) and the v1.13.1 source of filesystem_common.go and meminfo.go with meminfo_linux.go (node_filesystem_*, node_memory_MemAvailable_bytes), read 2026-12-21",
+      "metrics": [
+        "node_cpu_seconds_total",
+        "node_disk_io_time_seconds_total",
+        "node_filesystem_avail_bytes",
+        "node_filesystem_size_bytes",
+        "node_load1",
+        "node_memory_MemAvailable_bytes",
+        "node_memory_MemTotal_bytes",
+        "node_network_receive_bytes_total",
+        "node_network_transmit_bytes_total"
+      ]
+    },
+    {
+      "name": "cAdvisor",
+      "version": "0.61.1",
+      "seen": "not runnable on Windows: names from the v0.61.1 source lib/metrics/prometheus.go, read 2026-12-21",
+      "metrics": [
+        "container_cpu_usage_seconds_total",
+        "container_last_seen",
+        "container_memory_working_set_bytes",
+        "container_network_receive_bytes_total",
+        "container_network_transmit_bytes_total",
+        "container_spec_memory_limit_bytes",
+        "container_start_time_seconds"
+      ]
+    }
+  ]
+}
