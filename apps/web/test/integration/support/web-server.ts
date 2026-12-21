@@ -126,6 +126,23 @@ export class WebServer {
     return this.logs.filter((line) => line['event'] === name);
   }
 
+  /**
+   * Log lines matching `predicate`, waiting until there are at least `count`: a line is written
+   * when the response ends and reaches this process through a pipe, often after the response.
+   */
+  async waitForLogs(
+    predicate: (line: Record<string, unknown>) => boolean,
+    count = 1,
+    timeoutMs = 5_000,
+  ): Promise<Record<string, unknown>[]> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const lines = this.logs.filter(predicate);
+      if (lines.length >= count || Date.now() > deadline) return lines;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+
   /** Sends SIGTERM (over IPC on Windows, see standalone-entry.ts) and resolves with the exit code. */
   terminate(): Promise<number | null> {
     if (process.platform === 'win32') this.#child.send('SIGTERM');

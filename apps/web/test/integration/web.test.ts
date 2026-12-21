@@ -41,6 +41,20 @@ async function metricValue(name: string, labels: Record<string, string>): Promis
   return line === undefined ? 0 : Number(line.slice(line.lastIndexOf(' ') + 1));
 }
 
+/** The metric once it reached `expected` (it is updated when the response ends), or its last value. */
+async function metricReaching(
+  name: string,
+  labels: Record<string, string>,
+  expected: number,
+): Promise<number> {
+  const deadline = Date.now() + 5_000;
+  for (;;) {
+    const value = await metricValue(name, labels);
+    if (value >= expected || Date.now() > deadline) return value;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
 before(async () => {
   await api.start();
   server = buildWeb();
@@ -77,7 +91,7 @@ describe('product page (ISR)', () => {
     await second.text();
     assert.equal(api.callsFor(id).length, 1, 'the second request is served from the cache');
 
-    const access = web.logs.find(
+    const [access] = await web.waitForLogs(
       (line) => line['msg'] === 'request completed' && line['request_id'] === 'it-r1',
     );
     assert.equal((access?.['http'] as { route?: string } | undefined)?.route, '/products/:id');
@@ -117,9 +131,9 @@ describe('revalidate (AC-S1-09-14)', () => {
     assert.match(html, /2\.490\.000/);
     assert.doesNotMatch(html, /1\.990\.000/);
     assert.equal(api.callsFor(id).length, 2, 'exactly one more api call, made by the re-render');
-    const logged = web
-      .events('cache.revalidated')
-      .find((line) => line['request_id'] === 'it-reval-1');
+    const [logged] = await web.waitForLogs(
+      (line) => line['event'] === 'cache.revalidated' && line['request_id'] === 'it-reval-1',
+    );
     assert.deepEqual(logged?.['tags'], [tag(id)]);
     assert.equal(logged?.['tags_count'], 1);
   });
@@ -228,21 +242,23 @@ describe('render errors (AC-S1-09-09)', () => {
     // (the E2E suite checks the text on screen).
     assert.match(html, /\{\\"digest\\":\\"it-err-1\\"\}/);
 
-    const logged = web
-      .events('page.render_failed')
-      .filter((line) => line['request_id'] === 'it-err-1');
+    const logged = await web.waitForLogs(
+      (line) => line['event'] === 'page.render_failed' && line['request_id'] === 'it-err-1',
+    );
     assert.equal(logged.length, 1);
     assert.equal(logged[0]?.['digest'], 'it-err-1');
     assert.equal(logged[0]?.['render_type'], 'request');
     assert.equal(logged[0]?.['route'], '/products/:id');
-    assert.equal(
-      web.events('api.request_failed').filter((line) => line['request_id'] === 'it-err-1').length,
-      1,
+    const failed = await web.waitForLogs(
+      (line) => line['event'] === 'api.request_failed' && line['request_id'] === 'it-err-1',
     );
-    const after = await metricValue('flashmart_page_render_errors_total', {
-      route: '/products/:id',
-      render_type: 'request',
-    });
+    assert.equal(failed.length, 1);
+    assert.equal(failed[0]?.['status_code'], 500);
+    const after = await metricReaching(
+      'flashmart_page_render_errors_total',
+      { route: '/products/:id', render_type: 'request' },
+      before + 1,
+    );
     assert.equal(after - before, 1);
 
     // The api is back: the next request renders the page (nothing bad was cached).
@@ -266,9 +282,9 @@ describe('render errors (AC-S1-09-09)', () => {
     assert.equal(res.status, 500);
     assert.match(res.headers.get('cache-control') ?? '', /no-store/);
     await res.text();
-    const logged = web
-      .events('page.render_failed')
-      .filter((line) => line['request_id'] === 'it-err-2');
+    const logged = await web.waitForLogs(
+      (line) => line['event'] === 'page.render_failed' && line['request_id'] === 'it-err-2',
+    );
     assert.deepEqual(
       logged.map((line) => line['render_type']),
       ['request'],
@@ -326,6 +342,7 @@ describe('headers per route (AC-S1-09-11)', () => {
 describe('metrics and health (AC-S1-09-16)', () => {
   it('labels requests by route template, never with an id', async () => {
     await (await fetch(`${web.appUrl}/no/such/page`)).text();
+    await metricReaching('http_server_request_duration_seconds_count', { route: 'unmatched' }, 1);
     const text = await (await fetch(`${web.internalUrl}/metrics`)).text();
     const routes = new Set(
       [...text.matchAll(/^http_server_request_duration_seconds_count\{[^}]*route="([^"]+)"/gm)].map(
@@ -364,8 +381,11 @@ describe('metrics and health (AC-S1-09-16)', () => {
     await (
       await fetch(`${web.appUrl}/orders/${id}`, { headers: { 'x-request-id': 'it-log-1' } })
     ).text();
+    const mine = await web.waitForLogs(
+      (line) => line['msg'] === 'request completed' && line['request_id'] === 'it-log-1',
+    );
+    assert.equal(mine.length, 1);
     const lines = web.logs.filter((line) => line['msg'] === 'request completed');
-    assert.equal(lines.filter((line) => line['request_id'] === 'it-log-1').length, 1);
     assert.ok(
       !lines.some((line) => (line['http'] as { route?: string }).route === '/_next/static/*'),
     );
@@ -394,7 +414,9 @@ describe('graceful shutdown (AC-S1-09-16, BR-W72)', () => {
       await res.text();
       assert.equal(await exited, 0);
       assert.ok(Date.now() - started < 20_000);
-      assert.equal(own.events('shutdown.completed').length, 1);
+      const completed = await own.waitForLogs((line) => line['event'] === 'shutdown.completed');
+      assert.equal(completed.length, 1);
+      assert.equal(completed[0]?.['exit_code'], 0);
     } finally {
       await own.kill();
     }
