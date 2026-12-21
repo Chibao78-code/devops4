@@ -1,0 +1,99 @@
+# promtool test rules observability/prometheus/tests/dependencies.rules.test.yml (plan S2-03)
+# One step is 15 s.
+rule_files:
+  - ../rules/dependencies.rules.yml
+
+evaluation_interval: 30s
+
+tests:
+  - name: postgres and redis exporters
+    interval: 15s
+    input_series:
+      - series: 'pg_stat_database_numbackends{env="local",service="postgres",job="postgres",instance="postgres-exporter:9187",datid="16384",datname="flashmart"}'
+        values: '30x40'
+      - series: 'pg_stat_database_numbackends{env="local",service="postgres",job="postgres",instance="postgres-exporter:9187",datid="5",datname="postgres"}'
+        values: '10x40'
+      - series: 'pg_settings_max_connections{env="local",service="postgres",job="postgres",instance="postgres-exporter:9187"}'
+        values: '200x40'
+      - series: 'pg_stat_database_xact_commit{env="local",service="postgres",job="postgres",instance="postgres-exporter:9187",datid="16384",datname="flashmart"}'
+        values: '0+30x40'
+      - series: 'pg_stat_database_xact_rollback{env="local",service="postgres",job="postgres",instance="postgres-exporter:9187",datid="16384",datname="flashmart"}'
+        values: '0+3x40'
+      - series: 'pg_stat_database_deadlocks{env="local",service="postgres",job="postgres",instance="postgres-exporter:9187",datid="16384",datname="flashmart"}'
+        values: '0+0x40'
+      # 9 of 10 block reads from shared buffers.
+      - series: 'pg_stat_database_blks_hit{env="local",service="postgres",job="postgres",instance="postgres-exporter:9187",datid="16384",datname="flashmart"}'
+        values: '0+90x40'
+      - series: 'pg_stat_database_blks_read{env="local",service="postgres",job="postgres",instance="postgres-exporter:9187",datid="16384",datname="flashmart"}'
+        values: '0+10x40'
+      - series: 'redis_commands_processed_total{env="local",service="redis",job="redis",instance="redis-exporter:9121"}'
+        values: '0+600x40'
+      - series: 'redis_keyspace_hits_total{env="local",service="redis",job="redis",instance="redis-exporter:9121"}'
+        values: '0+30x40'
+      - series: 'redis_keyspace_misses_total{env="local",service="redis",job="redis",instance="redis-exporter:9121"}'
+        values: '0+10x40'
+      - series: 'redis_memory_used_bytes{env="local",service="redis",job="redis",instance="redis-exporter:9121"}'
+        values: '48x40'
+      - series: 'redis_memory_max_bytes{env="local",service="redis",job="redis",instance="redis-exporter:9121"}'
+        values: '192x40'
+    promql_expr_test:
+      # 40 backends of 200.
+      - expr: env:pg_connections_per_max_connections:ratio
+        eval_time: 10m
+        exp_samples:
+          - labels: 'env:pg_connections_per_max_connections:ratio{env="local"}'
+            value: 0.2
+      - expr: env_datname:pg_stat_database_xact_commit:rate5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'env_datname:pg_stat_database_xact_commit:rate5m{env="local",datname="flashmart"}'
+            value: 1.9999999999999998
+      - expr: env_datname:pg_stat_database_xact_rollback:rate5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'env_datname:pg_stat_database_xact_rollback:rate5m{env="local",datname="flashmart"}'
+            value: 0.19999999999999998
+      - expr: env_datname:pg_stat_database_deadlocks:rate5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'env_datname:pg_stat_database_deadlocks:rate5m{env="local",datname="flashmart"}'
+            value: 0
+      - expr: env_datname:pg_stat_database_blks_hit_per_access:ratio_rate5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'env_datname:pg_stat_database_blks_hit_per_access:ratio_rate5m{env="local",datname="flashmart"}'
+            value: 0.8999999999999999
+      - expr: env:redis_commands_processed:rate5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'env:redis_commands_processed:rate5m{env="local"}'
+            value: 39.99999999999999
+      - expr: env:redis_keyspace_hits_per_lookups:ratio_rate5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'env:redis_keyspace_hits_per_lookups:ratio_rate5m{env="local"}'
+            value: 0.75
+      - expr: env:redis_memory_used_per_max:ratio
+        eval_time: 10m
+        exp_samples:
+          - labels: 'env:redis_memory_used_per_max:ratio{env="local"}'
+            value: 0.25
+
+  - name: no ratios without maxmemory or reads
+    interval: 15s
+    input_series:
+      - series: 'redis_memory_used_bytes{env="local",service="redis",job="redis",instance="redis-exporter:9121"}'
+        values: '48x40'
+      - series: 'redis_memory_max_bytes{env="local",service="redis",job="redis",instance="redis-exporter:9121"}'
+        values: '0x40'
+      - series: 'redis_keyspace_hits_total{env="local",service="redis",job="redis",instance="redis-exporter:9121"}'
+        values: '7+0x40'
+      - series: 'redis_keyspace_misses_total{env="local",service="redis",job="redis",instance="redis-exporter:9121"}'
+        values: '3+0x40'
+    promql_expr_test:
+      - expr: env:redis_memory_used_per_max:ratio
+        eval_time: 10m
+        exp_samples: []
+      - expr: env:redis_keyspace_hits_per_lookups:ratio_rate5m
+        eval_time: 10m
+        exp_samples: []
