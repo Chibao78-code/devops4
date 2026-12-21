@@ -93,7 +93,7 @@ export function createWorkerApp(options: WorkerAppOptions): WorkerApp {
       ),
     email: (payload, _job, attempt) =>
       sendEmail({ mailer: options.mailer, logger, from: settings.EMAIL_FROM }, payload, attempt),
-    'cdn-invalidation': (payload, job, attempt) =>
+    'cdn-invalidation': (payload, _job, attempt) =>
       invalidateProduct(
         {
           metrics,
@@ -105,7 +105,6 @@ export function createWorkerApp(options: WorkerAppOptions): WorkerApp {
           cloudfront: options.cloudfront,
         },
         payload,
-        job,
         attempt,
       ),
     'business-metrics': () => refreshBusinessMetrics({ pool, metrics: workerMetrics }),

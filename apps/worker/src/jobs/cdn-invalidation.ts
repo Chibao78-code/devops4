@@ -8,13 +8,15 @@
 // A failure in either step fails the attempt and BullMQ retries both steps (BR-P86). Step 1 is
 // harmless to repeat; step 2 sends the same CallerReference on every attempt of a job, so CloudFront
 // returns the invalidation it already has instead of creating another.
+// The CallerReference comes from the change itself, product_id and requested_at (TL decision D33),
+// not from the BullMQ job id: job ids start again from 1 when Redis loses its data, and CloudFront
+// would then take a new change for an old one and never invalidate it.
 import type { CdnInvalidationJob } from '@flashmart/jobs';
 import { instrumentedFetch, type Logger, type Metrics } from '@flashmart/telemetry';
 import {
   CreateInvalidationCommand,
   type CreateInvalidationCommandOutput,
 } from '@aws-sdk/client-cloudfront';
-import type { Job } from 'bullmq';
 import type { CdnInvalidationMode } from '../config.ts';
 import { errorCode, HttpStatusError } from '../errors.ts';
 import type { Attempt, JobResult } from '../runner.ts';
@@ -35,8 +37,17 @@ export function cdnPaths(productId: string): string[] {
   ];
 }
 
-/** Same value on every attempt of a job, so a retry never creates a second invalidation. */
-export const callerReference = (jobId: string): string => `flashmart-cdn-${jobId}`;
+/**
+ * `flashmart-cdn-{product_id}-{requested_at in epoch ms}` (D33): one value per change, the same on
+ * every retry of its job, and still the same if the job is added again after Redis lost its data.
+ */
+export function callerReference(
+  change: Pick<CdnInvalidationJob, 'product_id' | 'requested_at'>,
+): string {
+  const requestedAt = Date.parse(change.requested_at);
+  if (Number.isNaN(requestedAt)) throw new RangeError('requested_at is not a date');
+  return `flashmart-cdn-${change.product_id}-${requestedAt}`;
+}
 
 /** The part of the CloudFront client the job uses; tests pass a fake, never AWS. */
 export interface CloudFrontPort {
@@ -60,7 +71,6 @@ export interface CdnInvalidationDeps {
 export async function invalidateProduct(
   deps: CdnInvalidationDeps,
   change: CdnInvalidationJob,
-  job: Job,
   attempt: Attempt,
 ): Promise<JobResult> {
   const { metrics, logger, mode } = deps;
@@ -95,7 +105,7 @@ export async function invalidateProduct(
         new CreateInvalidationCommand({
           DistributionId: deps.distributionId,
           InvalidationBatch: {
-            CallerReference: callerReference(String(job.id)),
+            CallerReference: callerReference(change),
             Paths: { Quantity: paths.length, Items: paths },
           },
         }),

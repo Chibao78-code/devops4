@@ -11,6 +11,7 @@ import { Redis } from 'ioredis';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
+import { callerReference } from '../../src/jobs/cdn-invalidation.ts';
 import { createMailer, type Mailer } from '../../src/jobs/email.ts';
 import { closedPortUrl, fakeCloudFront, startFakeWeb, type FakeWeb } from '../fake-web.ts';
 import { seriesValue } from '../helpers.ts';
@@ -187,7 +188,8 @@ describe('cdn-invalidation through BullMQ (BR-P84 to BR-P86; AC-S1-07-07, AC-S1-
       },
       cloudfront,
     });
-    const id = await add(worker, change(), fastRetries(5));
+    const job = change();
+    const id = await add(worker, job, fastRetries(5));
     assert.equal(await finished(worker, 'cdn-invalidation', id), 'failed');
 
     const failures = worker.log.events('cdn.invalidation.failed');
@@ -203,7 +205,12 @@ describe('cdn-invalidation through BullMQ (BR-P84 to BR-P86; AC-S1-07-07, AC-S1-
     const references = new Set(
       cloudfront.commands.map((command) => command.input.InvalidationBatch?.CallerReference),
     );
-    assert.deepEqual([...references], [`flashmart-cdn-${id}`]);
+    // D33: from the change, never from the BullMQ job id.
+    assert.deepEqual(
+      [...references],
+      [`flashmart-cdn-${productId}-${Date.parse(job.data.requested_at)}`],
+    );
+    assert.equal(callerReference(job.data), [...references][0]);
     assert.equal(web.requests.length, 5, 'step 1 runs again on every attempt');
   });
 });
