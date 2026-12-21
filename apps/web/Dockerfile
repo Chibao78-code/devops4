@@ -1,47 +1,58 @@
-# syntax=docker/dockerfile:1
-# web image (S1-09, TL decisions D19 and D21): the standalone output of Next.js, run as a non-root user.
-# Build from the repository root (npm workspaces):
-#   docker build -f apps/web/Dockerfile --build-arg VERSION=0.1.0 \
-#     --build-arg GIT_SHA=$(git rev-parse --short HEAD) -t flashmart-web .
-# apps/web/Dockerfile.dockerignore keeps node_modules, build output, .git and .env files out of the
-# build context.
+# web image (S1-09, TL decisions D19 and D21): the standalone output of Next.js. The build context is
+# the repository root (the root .dockerignore keeps secrets, node_modules and build output out):
+#   docker build -f apps/web/Dockerfile --build-arg VERSION=0.1.0 --build-arg GIT_SHA=<commit> -t flashmart-web .
+ARG NODE_IMAGE=node:26.15.0-alpine
 
-FROM node:26.15.0-alpine AS build
+# next build needs the dev dependencies (TypeScript for the type check), unlike the Node services:
+# install web, the workspaces it links and the root tooling, then build. No secret is needed, because
+# register() never runs during the build (src/instrumentation.ts).
+FROM ${NODE_IMAGE} AS build
 WORKDIR /repo
 ENV NEXT_TELEMETRY_DISABLED=1
 # Manifests first: the npm ci layer is reused until a package.json or the lockfile changes.
 COPY package.json package-lock.json ./
 COPY apps/web/package.json apps/web/
 COPY packages/telemetry/package.json packages/telemetry/
-# Only web, the workspace packages it links and the root tooling (TypeScript for the type check).
-RUN npm ci --workspace @flashmart/web --include-workspace-root --no-audit --no-fund
+RUN npm ci --workspace=@flashmart/web --include-workspace-root --ignore-scripts --no-audit --no-fund
 COPY tsconfig.base.json ./
 COPY packages/telemetry/ packages/telemetry/
 COPY apps/web/ apps/web/
-# No secret is needed: register() never runs during the build (src/instrumentation.ts).
-RUN npm run build --workspace @flashmart/web
+RUN npm run build --workspace=@flashmart/web
 
-FROM node:26.15.0-alpine AS runtime
+# Only the traced files: server.js, the bundled code and the node_modules it really loads.
+FROM ${NODE_IMAGE}
 ARG VERSION=0.0.0-dev
 ARG GIT_SHA=unknown
-# NEXT_MANUAL_SIG_HANDLE: web handles SIGTERM itself (readyz 503, 20 s drain, exit 0; BR-W72).
+LABEL org.opencontainers.image.title="flashmart-web" \
+      org.opencontainers.image.source="https://github.com/Chibao78-code/devops4" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${GIT_SHA}"
+# flashmart_build_info reads VERSION and GIT_SHA (architecture.md section 7.7). The Next.js server reads
+# PORT and HOSTNAME; the internal port listens on BIND_HOST. NEXT_MANUAL_SIG_HANDLE: web handles SIGTERM
+# itself (readyz 503, 20 s drain, exit 0; web spec BR-W72) instead of Next.js closing at once.
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
     NEXT_MANUAL_SIG_HANDLE=true \
+    VERSION=${VERSION} \
+    GIT_SHA=${GIT_SHA} \
     HOSTNAME=0.0.0.0 \
     PORT=3000 \
     BIND_HOST=0.0.0.0 \
-    INTERNAL_PORT=9401 \
-    VERSION=${VERSION} \
-    GIT_SHA=${GIT_SHA}
+    INTERNAL_PORT=9401
 WORKDIR /app
-# server.js sits at apps/web/ because outputFileTracingRoot is the repository root. The node user
-# owns .next: Next.js writes the ISR cache under .next/server at runtime.
-COPY --from=build --chown=node:node /repo/apps/web/.next/standalone/ ./
-COPY --from=build --chown=node:node /repo/apps/web/.next/static/ ./apps/web/.next/static/
-COPY --from=build --chown=node:node /repo/apps/web/public/ ./apps/web/public/
+# server.js sits at apps/web/ because outputFileTracingRoot is the repository root. root owns the code;
+# node owns apps/web/.next only, where Next.js writes the ISR pages and the fetch cache at runtime
+# (.next/server and .next/cache).
+COPY --from=build /repo/apps/web/.next/standalone/ ./
+COPY --from=build --chown=node:node /repo/apps/web/.next/standalone/apps/web/.next/ ./apps/web/.next/
+COPY --from=build /repo/apps/web/.next/static/ ./apps/web/.next/static/
+COPY --from=build /repo/apps/web/public/ ./apps/web/public/
+WORKDIR /app/apps/web
 USER node
 EXPOSE 3000 9401
-HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=3 \
-  CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.INTERNAL_PORT || 9401) + '/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
-CMD ["node", "apps/web/server.js"]
+# /readyz answers 503 while shutting down; it checks no dependency (web spec BR-W71). busybox wget
+# exits non-zero on a 503.
+HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --start-interval=2s --retries=3 \
+  CMD wget -q -T 2 -O /dev/null "http://127.0.0.1:${INTERNAL_PORT}/readyz" || exit 1
+# Exec form: node is PID 1 and receives SIGTERM itself.
+CMD ["node", "server.js"]
