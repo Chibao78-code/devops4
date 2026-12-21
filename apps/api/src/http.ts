@@ -22,14 +22,32 @@ export class HttpError extends Error {
   readonly status: number;
   readonly code: string;
   readonly details: Record<string, unknown>;
+  /** Response headers of this error, e.g. Retry-After of a 429 or WWW-Authenticate of a 401. */
+  readonly headers: Record<string, string>;
 
-  constructor(status: number, code: string, details: Record<string, unknown> = {}) {
+  constructor(
+    status: number,
+    code: string,
+    details: Record<string, unknown> = {},
+    headers: Record<string, string> = {},
+  ) {
     super(code);
     this.name = 'HttpError';
     this.status = status;
     this.code = code;
     this.details = details;
+    this.headers = headers;
   }
+}
+
+/** One `path: message` per zod issue. Never the values: they may hold a password or a token. */
+export function problemsOf(issues: readonly { path: PropertyKey[]; message: string }[]): string[] {
+  return issues.map((issue) => `${issue.path.map(String).join('.') || '(body)'}: ${issue.message}`);
+}
+
+/** 400 invalid_request with the problems of a body that failed validation (admin routes). */
+export function invalidRequest(problems: string[]): HttpError {
+  return new HttpError(400, 'invalid_request', { problems });
 }
 
 export function notFound(_req: Request, res: Response): void {
@@ -62,6 +80,7 @@ export function errorHandler(logger: Logger) {
     if (err instanceof HttpError) {
       status = err.status;
       body = { error: err.code, ...err.details };
+      for (const [name, value] of Object.entries(err.headers)) res.setHeader(name, value);
     } else {
       const parsed = bodyParserError(err);
       if (parsed) {
