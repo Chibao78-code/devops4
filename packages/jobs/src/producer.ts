@@ -84,7 +84,10 @@ export class JobProducer {
     );
   }
 
-  /** `cdn-invalidation` after an admin change (BR-P83), or at a flash sale boundary (D5). */
+  /**
+   * `cdn-invalidation` after an admin change or a new flash sale (BR-P83, D35), or at a flash sale
+   * boundary (`runAt`, D5).
+   */
   enqueueCdnInvalidation(change: {
     productId: string;
     reason: CdnInvalidationReason;

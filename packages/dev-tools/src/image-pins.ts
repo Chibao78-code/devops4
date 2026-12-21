@@ -18,6 +18,8 @@ const YAML_IMAGE_PATTERNS = [
   /^\s*container:\s*["']?([^"'\s#{]+)/,
   // GitHub Actions Docker steps: `uses: docker://image:tag`.
   /^\s*-?\s*uses:\s*["']?docker:\/\/([^"'\s#]+)/,
+  // An image in a variable named *_IMAGE, for a `docker run` in a workflow step: `K6_IMAGE: k6:2.4.0`.
+  /^\s*[A-Z][A-Z0-9_]*_IMAGE:\s*["']?([^"'\s#]+)/,
 ];
 
 /** Image references in a Compose file or a GitHub Actions workflow. */

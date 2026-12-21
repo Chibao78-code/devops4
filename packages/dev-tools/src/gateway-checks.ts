@@ -476,22 +476,35 @@ export async function runGatewayChecks(options: GatewayCheckOptions): Promise<Ch
     return problems;
   });
 
-  await check('a body above 64 KiB gets 413 in the api error format', async () => {
-    const body = JSON.stringify({ padding: 'x'.repeat(MAX_BODY_BYTES) });
-    const marker = options.newMarker();
-    const res = await gateway(
-      'POST',
-      '/api/orders',
-      { 'content-type': 'application/json', 'x-request-id': marker },
-      body,
-    );
-    return caddyAnswerProblems(res, {
-      status: 413,
-      kind: 'json',
-      expected: 'payload_too_large',
-      requestId: marker,
-    });
-  });
+  await check(
+    'a body above 64 KiB gets 413 with a checked request id, JSON under /api/*',
+    async () => {
+      const body = JSON.stringify({ padding: 'x'.repeat(MAX_BODY_BYTES) });
+      const json = { 'content-type': 'application/json' };
+      const marker = options.newMarker();
+      const kept = await gateway('POST', '/api/orders', { ...json, 'x-request-id': marker }, body);
+      // Caddy refuses a Content-Length above the limit before reading the body; the request id must
+      // be checked by then, so a missing or invalid one is replaced here too (BUG-001).
+      const missing = await gateway('POST', '/api/orders', json, body);
+      const invalid = await gateway(
+        'POST',
+        '/gateway-check/upload',
+        { 'content-type': 'text/plain', 'x-request-id': 'not valid' },
+        body,
+      );
+      const tooLarge = { status: 413, kind: 'json', expected: 'payload_too_large' } as const;
+      return [
+        ...caddyAnswerProblems(kept, { ...tooLarge, requestId: marker }),
+        ...[...caddyAnswerProblems(missing, tooLarge), ...generatedIdProblems(missing)].map(
+          (p) => `without x-request-id: ${p}`,
+        ),
+        ...[
+          ...caddyAnswerProblems(invalid, { status: 413, kind: 'html' }),
+          ...generatedIdProblems(invalid, 'not valid'),
+        ].map((p) => `invalid x-request-id, web path: ${p}`),
+      ];
+    },
+  );
 
   await check(`everything else goes to web${stubbed ? ' (stub)' : ''}`, async () => {
     const problems: string[] = [];

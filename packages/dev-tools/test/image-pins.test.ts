@@ -72,6 +72,22 @@ describe('findYamlImageRefs', () => {
       ],
     );
   });
+
+  it('finds images in *_IMAGE variables, which a docker run of a workflow step uses', () => {
+    const yaml = [
+      '      - name: k6 smoke',
+      '        env:',
+      '          K6_IMAGE: grafana/k6:2.4.0',
+      "          OTHER_IMAGE: 'busybox' # no tag",
+      '          IMAGE_TAG: 1.2.3',
+      '          k6_image: lower-case/is-not:checked',
+      '        run: docker run --rm "$K6_IMAGE" version',
+    ].join('\n');
+    assert.deepEqual(
+      findYamlImageRefs('ci.yml', yaml).map((r) => `${r.line} ${r.ref}`),
+      ['3 grafana/k6:2.4.0', '4 busybox'],
+    );
+  });
 });
 
 describe('findDockerfileImageRefs', () => {

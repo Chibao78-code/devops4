@@ -68,7 +68,7 @@ jobs:
       - run: npm ci
       - run: npm test
 
-  # Integration tests against real PostgreSQL and Redis (S1-13), the same images as
+  # Integration tests against real PostgreSQL, Redis and Mailpit (S1-13), the same images as
   # deploy/compose/compose.yaml. The tests own the database flashmart_test and Redis database 15.
   integration:
     name: integration
@@ -98,12 +98,27 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
+      # The worker tests send and read the confirmation e-mails (S1-07, BUG-005); same image as
+      # compose.yaml.
+      mailpit:
+        image: axllent/mailpit:v1.35.1
+        ports:
+          - 1025:1025 # SMTP
+          - 8025:8025 # web UI and API, where the tests read the messages
+        options: >-
+          --health-cmd "/mailpit readyz"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     env:
       POSTGRES_HOST: 127.0.0.1
       POSTGRES_PORT: 5432
       POSTGRES_USER: flashmart
       POSTGRES_PASSWORD: flashmart-ci
       TEST_REDIS_URL: redis://127.0.0.1:6379/15
+      TEST_SMTP_HOST: 127.0.0.1
+      TEST_SMTP_PORT: 1025
+      TEST_MAILPIT_URL: http://127.0.0.1:8025
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -117,8 +132,9 @@ jobs:
 
   # Builds every app image on pull requests, without pushing (S1-11, TL decisions D21, D23); publishing
   # to GHCR is images.yml (architecture.md section 10.1). Developers' machines may have no Docker,
-  # so this is where the Dockerfiles are really built. Each image must run as non-root, have a
-  # HEALTHCHECK and carry VERSION and GIT_SHA. On push to main the job is skipped (reported as passed).
+  # so this is where the Dockerfiles are really built: api, payment-mock, worker and web, and a
+  # missing Dockerfile fails the job. Each image must run as non-root, have a HEALTHCHECK and carry
+  # VERSION and GIT_SHA. On push to main the job is skipped (reported as passed).
   images:
     name: images
     if: github.event_name == 'pull_request'
@@ -175,17 +191,82 @@ jobs:
           }
           build api
           build payment-mock
-          # The worker (S1-07) and web (S1-09) are written on their own branches. Until they are merged
-          # here their images cannot be built; the condition becomes true by itself after the merge.
-          if [ -f apps/worker/package.json ]; then
-            build worker
-          else
-            echo "::warning::apps/worker/package.json is not on this branch yet: worker image not built"
-          fi
-          if [ -f apps/web/Dockerfile ]; then
-            build web
-          else
-            echo "::warning::apps/web/Dockerfile is not on this branch yet: web image not built"
+          build worker
+          build web
+
+  # The whole stack of the Compose profile app (S1-11: `docker compose --profile app up --build` starts
+  # every service). Developers' machines may have no Docker, so this job is the only place where the
+  # images run together: build them from this commit, start them the way deploy/compose/README.md
+  # describes (the one-shot migrate service migrates and seeds before api and worker start), then the
+  # gateway checks and the k6 smoke run through Caddy. The secrets are random, for this run only, in a
+  # file under RUNNER_TEMP, masked and never printed; nothing is uploaded. On push to main the job is
+  # skipped (reported as passed).
+  stack:
+    name: stack
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      COMPOSE_FILE: deploy/compose/compose.yaml
+      COMPOSE_PROFILES: app
+      VERSION: ci-${{ github.run_number }}
+      GIT_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # check:gateway needs Node.js only: it imports no npm package, so no npm ci.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: Throwaway secrets for this run
+        run: |
+          set -euo pipefail
+          umask 077
+          env_file="$RUNNER_TEMP/stack.env"
+          : > "$env_file"
+          # ADMIN_PASSWORD_HASH stays empty: the seed then creates no admin user, which no check needs.
+          for name in POSTGRES_PASSWORD PAYMENT_HMAC_SECRET JWT_SECRET REVALIDATE_TOKEN; do
+            value="$(openssl rand -hex 32)"
+            # The runner hides this command and masks the value in every later line of the log,
+            # container logs included.
+            echo "::add-mask::$value"
+            printf '%s=%s\n' "$name" "$value" >> "$env_file"
+          done
+      - name: Build and start the stack, migrate and seed, wait until every service is healthy
+        run: >-
+          docker compose --env-file "$RUNNER_TEMP/stack.env"
+          up --build --detach --wait --wait-timeout 300
+      - name: Gateway checks through Caddy
+        run: npm run check:gateway -- --url http://127.0.0.1:8080 --metrics-url http://127.0.0.1:9180
+      - name: k6 smoke through Caddy
+        env:
+          # Same version as deploy/compose/tools.yaml and docs/versions.md. docker run instead of the
+          # k6 service of tools.yaml: host networking reaches Caddy on 127.0.0.1:8080, where
+          # compose.yaml publishes it.
+          K6_IMAGE: grafana/k6:2.4.0
+        run: >-
+          docker run --rm --network host
+          --volume "$GITHUB_WORKSPACE/loadtest:/loadtest:ro" --workdir /loadtest
+          "$K6_IMAGE" run --env BASE_URL=http://127.0.0.1:8080 smoke.js
+      - name: Containers, health checks and logs
+        if: failure()
+        run: |
+          [ -f "$RUNNER_TEMP/stack.env" ] || exit 0
+          docker compose --env-file "$RUNNER_TEMP/stack.env" ps --all
+          for id in $(docker compose --env-file "$RUNNER_TEMP/stack.env" ps --all --quiet); do
+            docker inspect --format '{{.Name}} {{.State.Status}} exit={{.State.ExitCode}} {{if .State.Health}}{{json .State.Health.Log}}{{end}}' "$id"
+          done
+          docker compose --env-file "$RUNNER_TEMP/stack.env" logs --no-color --timestamps
+      # Not `down -v`: the volumes go with the runner anyway (AGENTS.md section 6).
+      - name: Stop the stack
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/stack.env" ]; then
+            docker compose --env-file "$RUNNER_TEMP/stack.env" down --remove-orphans --timeout 30
+            rm -f "$RUNNER_TEMP/stack.env"
           fi
 
   gitleaks:

@@ -659,7 +659,7 @@ describe('POST /api/admin/flash-sales (BR-A40 to BR-A44; AC-S1-08-10, AC-S1-08-1
     productId = product.id;
   });
 
-  it('creates the sale, deletes product:{id} and schedules two delayed jobs at starts_at and ends_at', async () => {
+  it('creates the sale, deletes product:{id}, enqueues one job at once and two at starts_at and ends_at', async () => {
     await clearTestRedis(api.redis);
     await fetch(`${api.url}/api/public/products/${productId}`);
     assert.equal(await api.redis.exists(productCacheKey(productId)), 1);
@@ -671,11 +671,13 @@ describe('POST /api/admin/flash-sales (BR-A40 to BR-A44; AC-S1-08-10, AC-S1-08-1
       ends_at: minutes(60),
       per_order_limit: 2,
     };
+    const sentAt = Date.now();
     const res = await adminRequest(api, 'POST', '/api/admin/flash-sales', {
       token,
       body: request,
       headers: { 'x-request-id': 'admin-sale-1' },
     });
+    const answeredAt = Date.now();
     assert.equal(res.status, 201);
     assert.equal(res.headers.get('cache-control'), PRIVATE);
     const sale = (await res.json()) as Record<string, unknown>;
@@ -704,18 +706,42 @@ describe('POST /api/admin/flash-sales (BR-A40 to BR-A44; AC-S1-08-10, AC-S1-08-1
     });
     assert.equal(await api.redis.exists(productCacheKey(productId)), 0);
 
-    const jobs = (await cdnJobs(api)).sort((a, b) => (a.opts.delay ?? 0) - (b.opts.delay ?? 0));
-    assert.equal(jobs.length, 2);
-    for (const [job, delayMs, requestedAt] of [
-      [jobs[0], 120_000, request.starts_at],
-      [jobs[1], 3_600_000, request.ends_at],
+    // D35: one job at once, so the product page shows the coming sale now (AC-S1-09-05). Its
+    // requested_at is the commit, between sending the request and reading the answer.
+    const jobs = (await cdnJobs(api)).sort((a, b) => a.delay - b.delay);
+    assert.equal(jobs.length, 3);
+    const [immediate, atStart, atEnd] = jobs;
+    assert.equal(immediate?.name, 'cdn-invalidation');
+    assert.equal(await immediate?.getState(), 'waiting');
+    assert.equal(immediate?.delay, 0);
+    assert.equal(immediate?.opts.attempts, 5);
+    const requestedAt = String((immediate?.data as Record<string, unknown>)['requested_at']);
+    assert.ok(
+      Date.parse(requestedAt) >= sentAt && Date.parse(requestedAt) <= answeredAt,
+      `requested_at ${requestedAt}`,
+    );
+    assert.deepEqual(immediate?.data, {
+      product_id: productId,
+      reason: 'flash_sale',
+      requested_at: requestedAt,
+      request_id: 'admin-sale-1',
+    });
+    // D5: due at starts_at and at ends_at themselves, with that moment as requested_at (BR-A51).
+    for (const [job, moment] of [
+      [atStart, request.starts_at],
+      [atEnd, request.ends_at],
     ] as const) {
       assert.equal(await job?.getState(), 'delayed');
-      assert.ok(Math.abs((job?.opts.delay ?? 0) - delayMs) < 5_000, `delay ${job?.opts.delay}`);
+      const dueAt = (job?.timestamp ?? 0) + (job?.delay ?? 0);
+      assert.ok(
+        Math.abs(dueAt - Date.parse(moment)) < 1_000,
+        `due ${new Date(dueAt).toISOString()}, expected ${moment}`,
+      );
+      assert.equal(job?.opts.attempts, 5);
       assert.deepEqual(job?.data, {
         product_id: productId,
         reason: 'flash_sale',
-        requested_at: requestedAt,
+        requested_at: moment,
         request_id: 'admin-sale-1',
       });
     }
@@ -801,6 +827,67 @@ describe('POST /api/admin/flash-sales (BR-A40 to BR-A44; AC-S1-08-10, AC-S1-08-1
     assert.equal(rows[0]?.n, 1);
     assert.equal((await cdnJobs(api)).length, 0);
     assert.equal(eventsSince(from, 'admin.flash_sale.created').length, 0);
+  });
+
+  it('keeps the sale and answers 201 enqueue_failed when the immediate job cannot be added (D12, BR-A53)', async () => {
+    // Redis takes the two delayed jobs and refuses the one without a delay.
+    const refusedLog = memoryLogger();
+    const refusing = await startApi({
+      logger: refusedLog.logger,
+      wrapQueue: (queue) => ({
+        add: (name, data, opts) =>
+          opts?.delay === undefined
+            ? Promise.reject(new Error('add refused by the test'))
+            : queue.add(name, data, opts),
+        close: () => queue.close(),
+      }),
+    });
+    try {
+      await clearTestRedis(refusing.redis);
+      const product = await productRow(refusing.pool, 'FM-0018');
+      const request = {
+        product_id: product.id,
+        sale_price_vnd: Math.floor(product.price_vnd / 2),
+        starts_at: minutes(5),
+        ends_at: minutes(65),
+        per_order_limit: 1,
+      };
+      const res = await adminRequest(refusing, 'POST', '/api/admin/flash-sales', {
+        token,
+        body: request,
+      });
+      assert.equal(res.status, 201);
+      const sale = (await res.json()) as Record<string, unknown>;
+      assert.equal(sale['cdn_invalidation'], 'enqueue_failed');
+      // The sale was committed before any job was added, so it stays.
+      const { rows } = await refusing.pool.query<{ n: number }>(
+        'SELECT count(*)::int AS n FROM flash_sales WHERE id = $1',
+        [sale['id']],
+      );
+      assert.equal(rows[0]?.n, 1);
+      // One refused job does not stop the other two.
+      const jobs = await cdnJobs(refusing);
+      assert.deepEqual(
+        jobs.map((job) => (job.data as Record<string, unknown>)['requested_at']).sort(),
+        [request.starts_at, request.ends_at],
+      );
+      assert.equal(
+        await seriesValue(refusing.metrics, 'flashmart_queue_enqueue_failures_total', {
+          queue: 'cdn-invalidation',
+        }),
+        1,
+      );
+      const failed = refusedLog.events('job.enqueue_failed');
+      assert.deepEqual(
+        failed.map((line) => [line['level'], line['queue'], line['product_id']]),
+        [['error', 'cdn-invalidation', product.id]],
+      );
+      const audit = refusedLog.events('admin.flash_sale.created');
+      assert.equal(audit.length, 1);
+      assert.equal(audit[0]?.['cdn_invalidation'], 'enqueue_failed');
+    } finally {
+      await refusing.close();
+    }
   });
 });
 

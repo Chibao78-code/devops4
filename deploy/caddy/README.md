@@ -84,8 +84,10 @@ caddy run --config deploy/caddy/Caddyfile --adapter caddyfile
 
 `npm run check:gateway` (packages/dev-tools/src/check-gateway.ts) sends requests to a running gateway
 and prints one line per check: routes, request ids, I-12, the 404 paths with tricky spellings (case,
-`//`, `%69`, `%2F`, `..`), private service paths, the 413, the origin check, the metrics port and the
-admin API. Exit code 0 means every check passed.
+`//`, `%69`, `%2F`, `..`), private service paths, the 413 (with a valid, a missing and an invalid
+request id: Caddy refuses a large `Content-Length` before reading the body, so the request id step
+must run first, BUG-001), the origin check, the metrics port and the admin API. Exit code 0 means
+every check passed.
 
 ```powershell
 npm.cmd run check:gateway -- --url http://127.0.0.1:8080 --metrics-url http://127.0.0.1:9180
