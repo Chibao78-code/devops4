@@ -1,0 +1,57 @@
+# Mẫu luật quyền cho Kiro IDE (từ agent-kit): lớp chặn thứ hai, bên cạnh hook block-dangerous-shell.json.
+# Kiro không cho agent ghi vào thư mục settings, nên bạn phải tự chép file này:
+#   Windows: C:\Users\<tên-bạn>\.kiro\settings\permissions.yaml   (áp dụng cho mọi workspace)
+#   macOS, Linux: ~/.kiro/settings/permissions.yaml
+# Nếu file đã có, gộp các luật dưới đây vào, đừng ghi đè.
+# Đối chiếu cú pháp với tài liệu trước khi dùng: https://kiro.dev/docs/permissions
+# Trong mẫu, * khớp mọi chuỗi ký tự. Dấu * ở đầu để bắt cả lệnh bọc trong: wsl -e bash -lc "..."
+# Luật deny thắng ask, ask thắng allow, bất kể luật đến từ phạm vi nào.
+# Xóa nhóm luật không hợp với dự án của bạn.
+
+rules:
+  - capability: shell
+    effect: deny
+    match:
+      # Xóa đệ quy
+      - "*rm -rf *"
+      - "*rm -fr *"
+      - "*sudo rm *"
+      - "*Remove-Item * -Recurse*"
+      # Git: ghi đè lịch sử, bỏ thay đổi chưa commit, merge thay người dùng
+      - "*git push --force*"
+      - "*git push * --force*"
+      - "*git push -f *"
+      - "*git push * -f *"
+      - "*git reset --hard*"
+      - "*git clean -f*"
+      - "*gh pr merge*"
+      - "*gh repo delete*"
+      # Publish package
+      - "*npm publish*"
+      - "*pnpm publish*"
+      # Terraform và OpenTofu
+      - "*terraform apply*"
+      - "*terraform destroy*"
+      - "*terraform state rm*"
+      - "*terraform state push*"
+      - "*terraform force-unlock*"
+      - "*tofu apply*"
+      - "*tofu destroy*"
+      # Cloud: xóa tài nguyên, tạo access key dài hạn
+      - "*aws * delete-*"
+      - "*aws * terminate-*"
+      - "*aws s3 rm *"
+      - "*aws s3 rb *"
+      - "*aws iam create-access-key*"
+      - "*az * delete *"
+      - "*gcloud * delete *"
+      # Kubernetes và Docker: mất dữ liệu
+      - "*kubectl delete namespace*"
+      - "*kubectl delete ns *"
+      - "*kubectl delete pvc*"
+      - "*docker system prune*"
+      - "*docker volume prune*"
+      - "*docker volume rm*"
+      - "*docker compose down -v*"
+      # Hệ thống
+      - "*wsl --unregister*"
