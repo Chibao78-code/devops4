@@ -1,0 +1,13 @@
+# Build context of apps/web/Dockerfile (BuildKit reads <Dockerfile>.dockerignore next to the file).
+# Dependencies and build output are made inside the image; secrets never enter the context.
+**/node_modules
+**/.next
+**/coverage
+**/*.log
+**/*.tsbuildinfo
+**/next-env.d.ts
+.git
+.worktrees
+**/.env
+**/.env.*
+!**/.env.example
