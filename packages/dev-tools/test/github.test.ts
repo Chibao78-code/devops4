@@ -65,6 +65,7 @@ describe('ciJobNames', () => {
       'lint',
       'typecheck',
       'test',
+      'integration',
       'gitleaks',
     ]);
   });
