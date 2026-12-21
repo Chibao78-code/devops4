@@ -31,7 +31,31 @@ if ([string]::IsNullOrWhiteSpace($payload)) {
 # JSON escapes backslashes in Windows paths. A collapsed copy makes path rules easier to match.
 $flat = $payload.Replace('\\', '\')
 
+# Decoded copy: every string value inside tool_input, so quoted paths such as "C:\...\git.exe" are matched as typed.
+# The raw payload is still scanned too, so a payload that is not valid JSON is never allowed by mistake.
+$decoded = ''
+try {
+    $parsed = $payload | ConvertFrom-Json
+    $found = New-Object System.Collections.Generic.List[string]
+    $stack = New-Object System.Collections.Stack
+    $stack.Push($parsed.tool_input)
+    while ($stack.Count -gt 0) {
+        $node = $stack.Pop()
+        if ($null -eq $node) { continue }
+        if ($node -is [string]) { $found.Add($node); continue }
+        if ($node -is [System.Collections.IEnumerable]) { foreach ($item in $node) { $stack.Push($item) }; continue }
+        foreach ($prop in $node.PSObject.Properties) { $stack.Push($prop.Value) }
+    }
+    $decoded = $found -join "`n"
+} catch {
+    $decoded = ''
+}
+
 $writeVerbs = '(apply|create|delete|patch|replace|edit|scale|label|annotate|set|install|upgrade|uninstall|rollback)'
+
+# A git invocation: bare `git`, a variable like `$git`, or a full path to git.exe (quoted or not; in the raw
+# JSON payload the quote is escaped as \"), followed by optional global options such as `-C <dir>`.
+$gitCmd = '\bgit(?:\.exe)?(?:\\?["''])?(?:\s+(?:-C|-c|--git-dir|--work-tree)(?:\s+|=)(?:"[^"]*"|''[^'']*''|\S+)|\s+--?[a-zA-Z][\w-]*)*\s+'
 
 # Generic rules: description => regex (case-insensitive).
 $rules = [ordered]@{
@@ -40,9 +64,9 @@ $rules = [ordered]@{
     'changing the guard configuration'               = '\.kiro[\\/]+(hooks|settings)|permissions\.ya?ml|guard-config\.json'
     'reading credential files or the environment'    = '\.aws[\\/]+credentials|\.azure[\\/]|\.config[\\/]+gcloud|[\\/]\.ssh[\\/]+id_|\.docker[\\/]+config\.json|\bprintenv\b|Get-ChildItem\s+env:|\bgci\s+env:|\bdir\s+env:'
     'printing an access token'                       = '\bgh\s+auth\s+token\b(?![^\r\n]*\|)|\bgcloud\s+auth\s+print-access-token\b(?![^\r\n]*\|)|\baz\s+account\s+get-access-token\b(?![^\r\n]*\|)'
-    'git force push, remote delete or history rewrite' = '\bgit\s+push\b[^\r\n]*(\s(-f|--force\S*|--mirror|--delete)\b|\s\+\S)|\bgit\s+(filter-branch|filter-repo)\b'
-    'git push straight to main or master'            = '\bgit\s+push\b[^\r\n]*[\s:](main|master)(?=[\s"''\\]|$)'
-    'discarding local git changes'                   = '\bgit\s+reset\b[^\r\n]*--hard|\bgit\s+clean\s+-[a-z]*f|\bgit\s+(checkout|restore)\b[^\r\n]*\s\.(?=[\s"''\\]|$)|\bgit\s+stash\s+(drop|clear)\b|\bgit\s+branch\s+-D\b'
+    'git force push, remote delete or history rewrite' = ($gitCmd + 'push\b[^\r\n]*(\s(-f|--force\S*|--mirror|--delete)\b|\s\+\S)|' + $gitCmd + '(filter-branch|filter-repo)\b')
+    'git push straight to main or master'            = ($gitCmd + 'push\b[^\r\n]*[\s:](main|master)(?=[\s"''\\]|$)')
+    'discarding local git changes'                   = ($gitCmd + 'reset\b[^\r\n]*--hard|' + $gitCmd + 'clean\s+-[a-z]*f|' + $gitCmd + '(checkout|restore)\b[^\r\n]*\s\.(?=[\s"''\\]|$)|' + $gitCmd + 'stash\s+(drop|clear)\b|' + $gitCmd + 'branch\s+-D\b')
     'merging PRs or changing GitHub settings'        = '\bgh\s+pr\s+merge\b|\bgh\s+repo\s+(delete|archive|edit|rename)\b|\bgh\s+(secret|variable)\s+(set|delete|remove)\b|\bgh\s+api\b[^\r\n]*(-X|--method)\s*(DELETE|PUT|PATCH)\b|\bgh\s+release\s+delete\b'
     'publishing a package'                           = '\b(npm|pnpm)\s+publish\b|\byarn\s+(npm\s+)?publish\b|\btwine\s+upload\b|\bcargo\s+publish\b|\bgem\s+push\b|\bdotnet\s+nuget\s+push\b'
     'terraform or tofu apply, destroy or state change' = '\b(terraform|tofu)\b[^\r\n]*\s(apply|destroy|import|taint|untaint|force-unlock)\b|\b(terraform|tofu)\b[^\r\n]*\sstate\s+(rm|mv|push|replace-provider)\b'
@@ -94,7 +118,7 @@ if (Test-Path -LiteralPath $ConfigPath) {
 try {
     foreach ($name in $rules.Keys) {
         $rx = $rules[$name]
-        if ($payload -match $rx -or $flat -match $rx) {
+        if ($payload -match $rx -or $flat -match $rx -or ($decoded -ne '' -and $decoded -match $rx)) {
             Block $name
         }
     }
