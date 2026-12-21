@@ -67,6 +67,8 @@ Từ 18/12/2026 dự án chạy theo mô hình một nhóm nhỏ: Kiro (phiên c
 | Vai trò | Người đảm nhận |
 |---|---|
 | Product owner: chốt phạm vi, trả lời câu hỏi nghiệp vụ, review và merge PR, người trực sự cố (on-call) | Bạn |
+| CTO: duyệt việc nằm ngoài plan (kiến trúc, ADR, dependency ngoài plan, CI, bảo mật, quyền của agent) | Bạn |
+| CEO: ngân sách AWS, lịch, cắt phạm vi khi bị trễ | Bạn |
 | Tech lead: chia việc, duyệt đặc tả, review code, gộp branch, báo cáo tiến độ, gây sự cố trong game day | Kiro (phiên chat chính) |
 | BA: đặc tả nghiệp vụ, API, tiêu chí chấp nhận | Agent `ba` |
 | Developer: viết code và test theo đặc tả | Agent `dev` |
