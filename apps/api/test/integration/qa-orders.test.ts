@@ -1,4 +1,5 @@
-// QA suite for S1-04 (checkout and stock reservation): docs/qa/test-cases-sprint-1.md, TC-S1-04-*.
+// QA suite for S1-04 (checkout and stock reservation): docs/qa/test-cases-sprint-1.md, TC-S1-04-*,
+// with TC-S1-01-03, TC-S1-01-14 and TC-S1-01-15 (request id, logs and metric labels of the api).
 // Runs against flashmart_test and Redis database 15 like the other integration tests.
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
@@ -7,7 +8,7 @@ import { FLASH_SALE, FLASH_SALE_SKU } from '../../src/db/seed.ts';
 import type { PlacedOrder } from '../../src/orders.ts';
 import { prepareDatabase, seriesValue } from './api.ts';
 import { startFakePayments, type FakePayments } from './fake-payments.ts';
-import { startQaApi, type QaApi } from './qa-support.ts';
+import { startQaApi, labelProblems, seriesCount, type QaApi } from './qa-support.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const REGULAR_STOCK = 5_000;
@@ -512,7 +513,7 @@ describe('TC-S1-04-06 request validation at the HTTP boundary', () => {
   it(
     'counts malformed and oversized checkout bodies as rejected checkouts (reason invalid)',
     {
-      todo: 'BUG-003: express.json errors bypass Orders.reject, so they are not counted or logged',
+      todo: 'BUG-004: express.json errors bypass Orders.reject, so they are not counted or logged',
     },
     async () => {
       const invalid = await counter('flashmart_checkout_rejected_total', { reason: 'invalid' });
@@ -524,4 +525,46 @@ describe('TC-S1-04-06 request validation at the HTTP boundary', () => {
       );
     },
   );
+});
+
+// Last, so the registry holds the series of every request above: ids in paths, unsafe request ids,
+// refused bodies, payment sessions and order-expiry jobs.
+describe('TC-S1-01-15 metric labels of the api after the whole suite (architecture.md section 7.1)', () => {
+  it('has no id, e-mail, URL or query string in any label, and route labels are templates', async () => {
+    const id = flash.id;
+    await fetch(`${api.url}/api/public/products/${id}?utm_source=qa%40example.com`);
+    await fetch(`${api.url}/api/orders/${id}`);
+    await fetch(`${api.url}/api/khong-ton-tai/${id}`);
+    const exposition = await api.metrics.registry.metrics();
+    // Negative control: the helper does report a forbidden label name and an id as a value.
+    assert.equal(
+      labelProblems(`flashmart_x{order_id="a"} 1\nflashmart_y{sku="${id}"} 1\n`).length,
+      2,
+    );
+    assert.deepEqual(labelProblems(exposition), []);
+    const routes = new Set(
+      [
+        ...exposition.matchAll(
+          /^http_server_request_duration_seconds_count\{[^}]*route="([^"]*)"/gm,
+        ),
+      ].map((match) => match[1]),
+    );
+    assert.deepEqual(
+      [...routes].filter(
+        (route) =>
+          ![
+            '/api/orders',
+            '/api/orders/:id',
+            '/api/public/products',
+            '/api/public/products/:id',
+            'unmatched',
+          ].includes(route ?? ''),
+      ),
+      [],
+      'every route label is a route template',
+    );
+    assert.ok(routes.has('/api/public/products/:id') && routes.has('unmatched'));
+    // One series per method, route and status: the hundreds of orders above add no series of their own.
+    assert.ok(seriesCount(exposition, 'http_server_request_duration_seconds_count') < 20);
+  });
 });
