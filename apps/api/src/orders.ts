@@ -3,7 +3,9 @@
 //   UPDATE inventory SET available = available - $qty WHERE product_id = $id AND available >= $qty
 // PostgreSQL locks the row for the UPDATE and re-checks the condition after a concurrent transaction
 // commits, so two buyers can never take the same unit and stock never goes below zero.
-// Rate limiting (S1-08) and the order-expiry job (S1-07) are added by their own tasks.
+// After the commit the order gets its order-expiry job, delayed until expires_at (S1-07, TL D12);
+// a failure to add it is logged and counted, never returned to the buyer. Rate limiting is S1-08.
+import type { JobProducer } from '@flashmart/jobs';
 import { currentRequestId, type Logger } from '@flashmart/telemetry';
 import { and, eq, gt, gte, inArray, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -72,6 +74,7 @@ export interface OrdersDeps {
   metrics: ApiMetrics;
   logger: Logger;
   payments: PaymentClient;
+  jobs: Pick<JobProducer, 'enqueueOrderExpiry'>;
 }
 
 export class Orders {
@@ -97,7 +100,7 @@ export class Orders {
   }
 
   async place(request: OrderRequest): Promise<PlacedOrder> {
-    const { db, metrics, logger, payments } = this.#deps;
+    const { db, metrics, logger, payments, jobs } = this.#deps;
     // A fixed lock order: two multi-item orders cannot deadlock on each other's inventory rows.
     const items = [...request.items].sort((a, b) => a.product_id.localeCompare(b.product_id));
     const ids = items.map((item) => item.product_id);
@@ -195,6 +198,8 @@ export class Orders {
       },
       'order.created',
     );
+    // After the commit (architecture.md section 5.2 step 4, BR-P70): never throws, see JobProducer.
+    await jobs.enqueueOrderExpiry({ id: order.id, expiresAt: order.expiresAt });
 
     let payUrl: string;
     try {
