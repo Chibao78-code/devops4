@@ -1,0 +1,456 @@
+// QA suite for S1-04 (checkout and stock reservation): docs/qa/test-cases-sprint-1.md, TC-S1-04-*.
+// Runs against flashmart_test and Redis database 15 like the other integration tests.
+import assert from 'node:assert/strict';
+import { after, before, describe, it } from 'node:test';
+import type { ProductView } from '../../src/catalog.ts';
+import { FLASH_SALE, FLASH_SALE_SKU } from '../../src/db/seed.ts';
+import type { PlacedOrder } from '../../src/orders.ts';
+import { prepareDatabase, seriesValue } from './api.ts';
+import { startFakePayments, type FakePayments } from './fake-payments.ts';
+import { startQaApi, type QaApi } from './qa-support.ts';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const REGULAR_STOCK = 5_000;
+
+let api: QaApi;
+let gateway: FakePayments;
+let list: ProductView[];
+let flash: ProductView;
+let productA: ProductView;
+let productB: ProductView;
+
+const bySku = (sku: string): ProductView => {
+  const product = list.find((p) => p.sku === sku);
+  assert.ok(product, sku);
+  return product;
+};
+
+before(async () => {
+  await prepareDatabase();
+  gateway = await startFakePayments();
+  api = await startQaApi({ paymentBaseUrl: gateway.url });
+  const res = await fetch(`${api.url}/api/public/products`);
+  list = ((await res.json()) as { products: ProductView[] }).products;
+  flash = bySku(FLASH_SALE_SKU);
+  productA = bySku('FM-0002');
+  productB = bySku('FM-0003');
+});
+after(async () => {
+  await api.close();
+  await gateway.close();
+});
+
+type Item = { product_id: string; quantity: number };
+
+function post(items: Item[], customerRef: string, headers: Record<string, string> = {}) {
+  return fetch(`${api.url}/api/orders`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...headers },
+    body: JSON.stringify({ customer_ref: customerRef, items }),
+  });
+}
+
+function postRaw(body: string, contentType = 'application/json') {
+  return fetch(`${api.url}/api/orders`, {
+    method: 'POST',
+    headers: { 'content-type': contentType },
+    body,
+  });
+}
+
+async function counter(name: string, labels: Record<string, string> = {}): Promise<number> {
+  return (await seriesValue(api.metrics, name, labels)) ?? 0;
+}
+
+async function setStock(productId: string, units: number): Promise<void> {
+  await api.pool.query('UPDATE inventory SET initial = $2, available = $2 WHERE product_id = $1', [
+    productId,
+    units,
+  ]);
+}
+
+async function stock(productId: string): Promise<{ initial: number; available: number }> {
+  const { rows } = await api.pool.query<{ initial: number; available: number }>(
+    'SELECT initial, available FROM inventory WHERE product_id = $1',
+    [productId],
+  );
+  assert.ok(rows[0], productId);
+  return rows[0];
+}
+
+/** Units of `productId` held by live orders whose customer_ref starts with `prefix`. */
+async function soldUnits(productId: string, prefix: string): Promise<number> {
+  const { rows } = await api.pool.query<{ units: number }>(
+    `SELECT coalesce(sum(oi.quantity), 0)::int AS units
+       FROM order_items oi JOIN orders o ON o.id = oi.order_id
+      WHERE oi.product_id = $1 AND o.customer_ref LIKE $2 || '%'
+        AND o.status IN ('pending_payment', 'paid')`,
+    [productId, prefix],
+  );
+  return rows[0]?.units ?? -1;
+}
+
+function tally(statuses: number[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const status of statuses) counts[String(status)] = (counts[String(status)] ?? 0) + 1;
+  return counts;
+}
+
+describe('stock under contention (S1-04)', () => {
+  it('TC-S1-04-01 200 concurrent orders for 100 units, three rounds in a row: 100 win, 100 get 409, no 5xx, stock never negative', async () => {
+    for (const round of [1, 2, 3]) {
+      await setStock(flash.id, 100);
+      const createdBefore = await counter('flashmart_orders_created_total');
+      const soldOutBefore = await counter('flashmart_checkout_rejected_total', {
+        reason: 'out_of_stock',
+      });
+      const prefix = `qa-r${round}-`;
+
+      const responses = await Promise.all(
+        Array.from({ length: 200 }, (_, i) =>
+          post([{ product_id: flash.id, quantity: 1 }], `${prefix}${i}`),
+        ),
+      );
+      const statuses = responses.map((res) => res.status);
+      for (const res of responses) {
+        assert.equal(res.headers.get('cache-control'), 'private, no-store');
+        await res.text();
+      }
+
+      assert.deepEqual(tally(statuses), { '201': 100, '409': 100 }, `round ${round}`);
+      assert.deepEqual(await stock(flash.id), { initial: 100, available: 0 }, `round ${round}`);
+      assert.equal(await soldUnits(flash.id, prefix), 100, `round ${round}: initial - available`);
+      assert.equal(await counter('flashmart_orders_created_total'), createdBefore + 100);
+      assert.equal(
+        await counter('flashmart_checkout_rejected_total', { reason: 'out_of_stock' }),
+        soldOutBefore + 100,
+      );
+    }
+  });
+
+  it('TC-S1-04-02 negative control: the same contention oversells with a read-then-write reservation (the GD-3 bug)', async () => {
+    // Not the api code: the version 1 game-day bug (architecture.md section 8, CHAOS_OVERSELL), run on
+    // the same database with the same pool size. It shows TC-S1-04-01 is concurrent enough to see an
+    // oversell. CHAOS_OVERSELL itself does not exist yet (GD-3).
+    await setStock(flash.id, 100);
+    const naiveReserve = async (): Promise<boolean> => {
+      const client = await api.pool.connect();
+      try {
+        await client.query('BEGIN');
+        const { rows } = await client.query<{ available: number }>(
+          'SELECT available FROM inventory WHERE product_id = $1',
+          [flash.id],
+        );
+        if ((rows[0]?.available ?? 0) < 1) {
+          await client.query('ROLLBACK');
+          return false;
+        }
+        await client.query('SELECT pg_sleep(0.002)');
+        await client.query('UPDATE inventory SET available = available - 1 WHERE product_id = $1', [
+          flash.id,
+        ]);
+        await client.query('COMMIT');
+        return true;
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
+    };
+    try {
+      const outcomes = await Promise.all(Array.from({ length: 200 }, naiveReserve));
+      const sold = outcomes.filter(Boolean).length;
+      const { available } = await stock(flash.id);
+      assert.ok(sold > 100 && available < 0, `expected an oversell, got sold ${sold}, available ${available}`);
+    } finally {
+      await setStock(flash.id, 100);
+    }
+  });
+
+  it('TC-S1-04-05 120 concurrent two-item orders listing the items in opposite order: no deadlock, all or nothing', async () => {
+    // checkout locks inventory rows in product_id order; the scarce product is the one locked second,
+    // so the orders that lose must roll back the unit they already took of the first product.
+    const [first = '', second = ''] = [productA.id, productB.id].sort((a, b) => a.localeCompare(b));
+    await setStock(first, 50);
+    await setStock(second, 30);
+    try {
+      const lineFirst = { product_id: first, quantity: 1 };
+      const lineSecond = { product_id: second, quantity: 1 };
+      const responses = await Promise.all(
+        Array.from({ length: 120 }, (_, i) =>
+          post(i % 2 === 0 ? [lineFirst, lineSecond] : [lineSecond, lineFirst], `qa-lock-${i}`),
+        ),
+      );
+      const bodies = await Promise.all(
+        responses.map(async (res) => (await res.json()) as Record<string, unknown>),
+      );
+      assert.deepEqual(tally(responses.map((res) => res.status)), { '201': 30, '409': 90 });
+      for (const [i, res] of responses.entries()) {
+        if (res.status === 409) assert.equal(bodies[i]?.['product_id'], second);
+      }
+      assert.deepEqual(await stock(first), { initial: 50, available: 20 });
+      assert.deepEqual(await stock(second), { initial: 30, available: 0 });
+
+      const { rows } = await api.pool.query<{ items: number; units: number }>(
+        `SELECT count(*)::int AS items, sum(oi.quantity)::int AS units
+           FROM orders o JOIN order_items oi ON oi.order_id = o.id
+          WHERE o.customer_ref LIKE 'qa-lock-%'
+          GROUP BY o.id`,
+      );
+      assert.equal(rows.length, 30, 'one order per 201');
+      assert.ok(
+        rows.every((row) => row.items === 2 && row.units === 2),
+        'every order holds both lines',
+      );
+    } finally {
+      await setStock(first, REGULAR_STOCK);
+      await setStock(second, REGULAR_STOCK);
+    }
+  });
+});
+
+describe('TC-S1-04-07 flash sale price and per-order limit', () => {
+  before(() => setStock(flash.id, 100));
+
+  it('charges the sale price for exactly the per-order limit', async () => {
+    const res = await post(
+      [{ product_id: flash.id, quantity: FLASH_SALE.perOrderLimit }],
+      'qa-fs-limit',
+    );
+    assert.equal(res.status, 201);
+    const placed = (await res.json()) as PlacedOrder;
+    assert.equal(placed.total_vnd, FLASH_SALE.perOrderLimit * FLASH_SALE.salePriceVnd);
+    const { rows } = await api.pool.query<{ quantity: number; unit_price_vnd: number }>(
+      'SELECT quantity, unit_price_vnd FROM order_items WHERE order_id = $1',
+      [placed.order_id],
+    );
+    assert.deepEqual(rows, [
+      { quantity: FLASH_SALE.perOrderLimit, unit_price_vnd: FLASH_SALE.salePriceVnd },
+    ]);
+    assert.equal((await stock(flash.id)).available, 100 - FLASH_SALE.perOrderLimit);
+  });
+
+  it('refuses the limit + 1 with 400 quantity_over_limit, reserves nothing and calls no gateway', async () => {
+    const before = await stock(flash.id);
+    const invalid = await counter('flashmart_checkout_rejected_total', { reason: 'invalid' });
+    const sessions = gateway.requests.length;
+    const res = await post(
+      [{ product_id: flash.id, quantity: FLASH_SALE.perOrderLimit + 1 }],
+      'qa-fs-over',
+    );
+    assert.equal(res.status, 400);
+    assert.equal(res.headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual(await res.json(), {
+      error: 'quantity_over_limit',
+      product_id: flash.id,
+      per_order_limit: FLASH_SALE.perOrderLimit,
+      request_id: res.headers.get('x-request-id'),
+    });
+    assert.deepEqual(await stock(flash.id), before);
+    assert.equal(
+      await counter('flashmart_checkout_rejected_total', { reason: 'invalid' }),
+      invalid + 1,
+    );
+    assert.equal(gateway.requests.length, sessions);
+  });
+
+  it('prices a mixed order line by line: sale price for the sale product, list price for the other', async () => {
+    const res = await post(
+      [
+        { product_id: productA.id, quantity: 2 },
+        { product_id: flash.id, quantity: 1 },
+      ],
+      'qa-fs-mixed',
+    );
+    assert.equal(res.status, 201);
+    const placed = (await res.json()) as PlacedOrder;
+    assert.equal(placed.total_vnd, FLASH_SALE.salePriceVnd + 2 * productA.price_vnd);
+    const session = gateway.requests.find((r) => r.body['order_id'] === placed.order_id);
+    assert.equal(session?.body['amount_vnd'], placed.total_vnd, 'the gateway is asked for the total');
+  });
+
+  it('uses the list price and no per-order limit before the sale starts and after it ends', async () => {
+    const { rows } = await api.pool.query<{ starts_at: Date; ends_at: Date }>(
+      'SELECT starts_at, ends_at FROM flash_sales WHERE product_id = $1',
+      [flash.id],
+    );
+    const window = rows[0];
+    assert.ok(window);
+    const move = (startsAt: string, endsAt: string) =>
+      api.pool.query(
+        `UPDATE flash_sales SET starts_at = now() + $2::interval, ends_at = now() + $3::interval
+          WHERE product_id = $1`,
+        [flash.id, startsAt, endsAt],
+      );
+    try {
+      for (const [label, startsAt, endsAt] of [
+        ['ended', '-2 days', '-1 second'],
+        ['not started', '1 hour', '2 hours'],
+      ] as const) {
+        await move(startsAt, endsAt);
+        const res = await post([{ product_id: flash.id, quantity: 3 }], `qa-fs-${label.replace(' ', '-')}`);
+        assert.equal(res.status, 201, label);
+        const placed = (await res.json()) as PlacedOrder;
+        assert.equal(placed.total_vnd, 3 * flash.price_vnd, label);
+      }
+    } finally {
+      await api.pool.query(
+        'UPDATE flash_sales SET starts_at = $2, ends_at = $3 WHERE product_id = $1',
+        [flash.id, window.starts_at, window.ends_at],
+      );
+    }
+  });
+});
+
+describe('TC-S1-04-03 request_id from the request to the order, the gateway call and the logs', () => {
+  it('keeps a safe incoming x-request-id end to end', async () => {
+    const res = await post([{ product_id: productA.id, quantity: 1 }], 'qa-rid-1', {
+      'x-request-id': 'qa-rid-0001',
+    });
+    assert.equal(res.status, 201);
+    assert.equal(res.headers.get('x-request-id'), 'qa-rid-0001');
+    const placed = (await res.json()) as PlacedOrder;
+
+    const { rows } = await api.pool.query<{ request_id: string }>(
+      'SELECT request_id FROM orders WHERE id = $1',
+      [placed.order_id],
+    );
+    assert.equal(rows[0]?.request_id, 'qa-rid-0001');
+    const session = gateway.requests.find((r) => r.body['order_id'] === placed.order_id);
+    assert.equal(session?.requestId, 'qa-rid-0001', 'sent to payment-mock');
+
+    const lines = api.logs.lines().filter((line) => line['request_id'] === 'qa-rid-0001');
+    const created = lines.find((line) => line['event'] === 'order.created');
+    assert.equal(created?.['order_id'], placed.order_id);
+    const access = lines.filter((line) => line['msg'] === 'request completed');
+    assert.equal(access.length, 1, 'one access log line per request');
+    assert.deepEqual(
+      { ...(access[0]?.['http'] as Record<string, unknown>), duration_ms: 0 },
+      { method: 'POST', route: '/api/orders', status_code: 201, duration_ms: 0 },
+    );
+  });
+
+  it('TC-S1-01-03 replaces an unsafe x-request-id with one UUID used everywhere', async () => {
+    const unsafe = 'qa unsafe <script>';
+    const res = await post([{ product_id: productA.id, quantity: 1 }], 'qa-rid-2', {
+      'x-request-id': unsafe,
+    });
+    assert.equal(res.status, 201);
+    const id = res.headers.get('x-request-id') ?? '';
+    assert.match(id, UUID);
+    const placed = (await res.json()) as PlacedOrder;
+    const { rows } = await api.pool.query<{ request_id: string }>(
+      'SELECT request_id FROM orders WHERE id = $1',
+      [placed.order_id],
+    );
+    assert.equal(rows[0]?.request_id, id);
+    assert.equal(gateway.requests.find((r) => r.body['order_id'] === placed.order_id)?.requestId, id);
+    assert.ok(api.logs.lines().some((line) => line['request_id'] === id && line['event'] === 'order.created'));
+    assert.ok(!api.logs.text().includes(unsafe), 'the unsafe value never reaches the log');
+  });
+
+  it('puts the request id of the response header in every error body', async () => {
+    await setStock(productB.id, 0);
+    try {
+      const responses = [
+        await post([{ product_id: productB.id, quantity: 1 }], 'qa-rid-3'),
+        await post([{ product_id: productA.id, quantity: 0 }], 'qa-rid-4'),
+        await fetch(`${api.url}/api/orders/00000000-0000-4000-8000-000000000000`),
+      ];
+      assert.deepEqual(
+        responses.map((res) => res.status),
+        [409, 400, 404],
+      );
+      for (const res of responses) {
+        const body = (await res.json()) as Record<string, unknown>;
+        assert.equal(body['request_id'], res.headers.get('x-request-id'));
+        assert.equal(res.headers.get('cache-control'), 'private, no-store');
+      }
+    } finally {
+      await setStock(productB.id, REGULAR_STOCK);
+    }
+  });
+
+  it('TC-S1-01-14 never writes the order body or personal data to the log', async () => {
+    const res = await fetch(`${api.url}/api/orders`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        customer_ref: 'qa-body-marker-7f3a',
+        items: [{ product_id: productA.id, quantity: 1 }],
+        note: 'qa+marker-7f3a@example.com',
+        phone: '0900111222',
+      }),
+    });
+    assert.equal(res.status, 201);
+    const text = api.logs.text();
+    for (const marker of ['qa-body-marker-7f3a', 'qa+marker-7f3a@example.com', '0900111222']) {
+      assert.ok(!text.includes(marker), `${marker} reached the log`);
+    }
+  });
+});
+
+describe('TC-S1-04-06 request validation at the HTTP boundary', () => {
+  it('answers 4xx with private, no-store and calls no gateway for every refused body', async () => {
+    const regular = list.filter((p) => p.sku !== FLASH_SALE_SKU);
+    const items = (n: number) => regular.slice(0, n).map((p) => ({ product_id: p.id, quantity: 1 }));
+    const json = (body: unknown) => JSON.stringify(body);
+    const cases: [label: string, body: string, contentType: string, status: number, error: string][] = [
+      ['malformed JSON', '{"customer_ref":', 'application/json', 400, 'invalid_json'],
+      ['17 KB body', json({ customer_ref: 'x', pad: 'y'.repeat(17_000) }), 'application/json', 413, 'payload_too_large'],
+      ['text/plain', json({ customer_ref: 'x', items: items(1) }), 'text/plain', 400, 'invalid_order'],
+      ['SQL-like customer_ref', json({ customer_ref: "' OR 1=1 --", items: items(1) }), 'application/json', 400, 'invalid_order'],
+      ['quantity as a string', json({ customer_ref: 'x', items: [{ product_id: productA.id, quantity: '2' }] }), 'application/json', 400, 'invalid_order'],
+      ['quantity 11', json({ customer_ref: 'x', items: [{ product_id: productA.id, quantity: 11 }] }), 'application/json', 400, 'invalid_order'],
+      ['11 lines', json({ customer_ref: 'x', items: items(11) }), 'application/json', 400, 'invalid_order'],
+      ['customer_ref of 65 characters', json({ customer_ref: 'x'.repeat(65), items: items(1) }), 'application/json', 400, 'invalid_order'],
+    ];
+    const sessions = gateway.requests.length;
+    for (const [label, body, contentType, status, error] of cases) {
+      const res = await postRaw(body, contentType);
+      assert.equal(res.status, status, label);
+      assert.equal(res.headers.get('cache-control'), 'private, no-store', label);
+      const answer = (await res.json()) as Record<string, unknown>;
+      assert.equal(answer['error'], error, label);
+      assert.equal(answer['request_id'], res.headers.get('x-request-id'), label);
+    }
+    assert.equal(gateway.requests.length, sessions, 'no payment session for a refused order');
+  });
+
+  it('accepts the upper bounds: 10 lines, quantity 10, and an upper-case product id', async () => {
+    const regular = list.filter((p) => p.sku !== FLASH_SALE_SKU);
+    const ten = regular.slice(0, 10).map((p) => ({ product_id: p.id, quantity: 1 }));
+    const res10 = await post(ten, 'qa-bounds-lines');
+    assert.equal(res10.status, 201);
+    const total = regular.slice(0, 10).reduce((sum, p) => sum + p.price_vnd, 0);
+    assert.equal(((await res10.json()) as PlacedOrder).total_vnd, total);
+
+    const resQty = await post([{ product_id: productA.id, quantity: 10 }], 'qa-bounds-qty');
+    assert.equal(resQty.status, 201);
+    assert.equal(((await resQty.json()) as PlacedOrder).total_vnd, 10 * productA.price_vnd);
+
+    const resUpper = await post([{ product_id: productA.id.toUpperCase(), quantity: 1 }], 'qa-bounds-upper');
+    assert.equal(resUpper.status, 201);
+    const placed = (await resUpper.json()) as PlacedOrder;
+    const { rows } = await api.pool.query<{ product_id: string }>(
+      'SELECT product_id FROM order_items WHERE order_id = $1',
+      [placed.order_id],
+    );
+    assert.deepEqual(rows, [{ product_id: productA.id }]);
+  });
+
+  it(
+    'counts malformed and oversized checkout bodies as rejected checkouts (reason invalid)',
+    { todo: 'BUG-003: express.json errors bypass Orders.reject, so they are not counted or logged' },
+    async () => {
+      const invalid = await counter('flashmart_checkout_rejected_total', { reason: 'invalid' });
+      assert.equal((await postRaw('{"customer_ref":')).status, 400);
+      assert.equal((await postRaw(JSON.stringify({ pad: 'y'.repeat(17_000) }))).status, 413);
+      assert.equal(
+        await counter('flashmart_checkout_rejected_total', { reason: 'invalid' }),
+        invalid + 2,
+      );
+    },
+  );
+});
