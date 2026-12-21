@@ -202,6 +202,7 @@ export class Orders {
         orderId: order.id,
         amountVnd: order.totalVnd,
         returnUrl: `/orders/${order.id}`,
+        expiresAt: order.expiresAt,
       });
       payUrl = session.pay_url;
     } catch (err) {

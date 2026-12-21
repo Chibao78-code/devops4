@@ -31,10 +31,12 @@ const mock = createPaymentMock({
   chaosEnabled: config.CHAOS_ENABLED,
   chaosToken: config.CHAOS_TOKEN,
   secret: config.PAYMENT_HMAC_SECRET,
-  callbackUrl: config.CALLBACK_URL,
-  callbackTimeoutMs: config.CALLBACK_TIMEOUT_MS,
-  callbackMaxAttempts: config.CALLBACK_MAX_ATTEMPTS,
-  callbackRetryBaseMs: config.CALLBACK_RETRY_BASE_MS,
+  callbackUrl: config.API_CALLBACK_URL,
+  callbackDelayMs: config.PAYMENT_CALLBACK_DELAY_MS,
+  callbackTimeoutMs: config.PAYMENT_CALLBACK_TIMEOUT_MS,
+  callbackMaxAttempts: config.PAYMENT_CALLBACK_MAX_ATTEMPTS,
+  callbackBackoffBaseMs: config.PAYMENT_CALLBACK_BACKOFF_BASE_MS,
+  callbackBackoffMaxMs: config.PAYMENT_CALLBACK_BACKOFF_MAX_MS,
 });
 
 // No dependencies to check: ready until shutdown starts.
@@ -49,7 +51,7 @@ const internal = createInternalServer({
 
 const shutdown = new GracefulShutdown({ logger, health });
 shutdown.addServer(server);
-// Retries still waiting are cancelled: their orders stay pending and expire (S1-07).
+// Callbacks still waiting are abandoned and logged once (BR-P18): their orders expire (S1-07).
 shutdown.onCleanup('callbacks', () => mock.callbacks.close());
 shutdown.onCleanup('internal-server', () => closeServer(internal));
 shutdown.listen();
@@ -63,5 +65,5 @@ logger.info(
     internal_port: config.INTERNAL_PORT,
     chaos_enabled: mock.chaos.enabled,
   },
-  'payment-mock started',
+  'service.started',
 );
