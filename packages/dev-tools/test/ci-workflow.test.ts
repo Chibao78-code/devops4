@@ -78,3 +78,95 @@ describe('the integration job of ci.yml (S1-13, TL decision D23)', () => {
     assert.ok(ports.includes(`${api.port}:8025`), 'Mailpit API port');
   });
 });
+
+/** The steps of a job, as mappings. */
+function steps(job: YamlMap): YamlMap[] {
+  const list = job['steps'];
+  assert.ok(Array.isArray(list), 'steps');
+  return list.filter(isYamlMap);
+}
+
+describe('every job of ci.yml', () => {
+  it('pins each action to a commit SHA and uploads nothing', () => {
+    for (const [name, job] of Object.entries(jobs)) {
+      for (const step of steps(map(job, name))) {
+        const uses = text(step['uses']);
+        if (uses === '') continue;
+        assert.match(uses, /^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/, `${name}: ${uses}`);
+        assert.ok(!uses.startsWith('actions/upload-artifact@'), `${name} uploads an artifact`);
+      }
+    }
+  });
+});
+
+describe('the images job of ci.yml (S1-11)', () => {
+  it('builds the Dockerfile of every app, web included, with no condition', () => {
+    const job = map(jobs['images'], 'jobs.images');
+    const script = steps(job)
+      .map((step) => text(step['run']))
+      .join('\n');
+    const apps = readdirSync(new URL('apps/', root)).filter((app) =>
+      readdirSync(new URL(`apps/${app}/`, root)).includes('Dockerfile'),
+    );
+    assert.ok(apps.includes('web'));
+    for (const app of apps) {
+      assert.match(script, new RegExp(`^\\s*build ${app}$`, 'm'), `apps/${app}/Dockerfile`);
+    }
+    assert.doesNotMatch(script, /if \[ -f apps\//, 'no build is skipped when a file is missing');
+  });
+});
+
+describe('the stack job of ci.yml (S1-11)', () => {
+  const job = map(jobs['stack'], 'jobs.stack');
+  const all = steps(job);
+  const scripts = all.map((step) => text(step['run'])).join('\n');
+
+  it('runs on pull requests only, with read-only permissions and a time limit', () => {
+    assert.equal(job['if'], "github.event_name == 'pull_request'");
+    assert.deepEqual(job['permissions'], { contents: 'read' });
+    assert.ok(Number(text(job['timeout-minutes'])) > 0);
+    assert.equal(map(job['env'], 'env')['COMPOSE_PROFILES'], 'app');
+  });
+
+  it('starts the stack from a throwaway env file, never prints a secret and never deletes volumes', () => {
+    const secrets = all.find((step) => text(step['run']).includes('openssl rand'));
+    assert.ok(secrets, 'a step makes the secrets');
+    const script = text(secrets['run']);
+    // Every app secret of compose.yaml, at the length the apps require (64 hex characters).
+    for (const name of [
+      'POSTGRES_PASSWORD',
+      'PAYMENT_HMAC_SECRET',
+      'JWT_SECRET',
+      'REVALIDATE_TOKEN',
+    ]) {
+      assert.match(script, new RegExp(`\\b${name}\\b`), name);
+    }
+    assert.match(script, /openssl rand -hex 32/);
+    assert.match(script, /::add-mask::\$value/);
+    assert.match(script, /umask 077/);
+    assert.doesNotMatch(scripts, /set -x|echo "\$value"|cat "\$env_file"/);
+    assert.match(scripts, /up --build --detach --wait/);
+    assert.doesNotMatch(scripts, /down (.* )?(-v|--volumes)\b/);
+    // `docker compose config` without --quiet would print the resolved secrets.
+    assert.doesNotMatch(scripts, /compose [^\n]*config(?! --quiet)/);
+  });
+
+  it('checks the gateway and runs the k6 smoke through Caddy', () => {
+    assert.match(scripts, /npm run check:gateway -- --url http:\/\/127\.0\.0\.1:8080/);
+    const k6 = all.find((step) => text(step['run']).includes('smoke.js'));
+    assert.ok(k6, 'a k6 step');
+    const toolsImage = /image:\s*(grafana\/k6:\S+)/.exec(
+      repoFile('deploy/compose/tools.yaml'),
+    )?.[1];
+    assert.equal(map(k6['env'], 'k6 env')['K6_IMAGE'], toolsImage);
+    assert.match(text(k6['run']), /BASE_URL=http:\/\/127\.0\.0\.1:8080/);
+  });
+
+  it('prints the container logs on failure and always stops the stack last', () => {
+    const logs = all.find((step) => /docker compose [^\n]* logs /.test(text(step['run'])));
+    assert.equal(logs?.['if'], 'failure()');
+    const last = all.at(-1);
+    assert.equal(last?.['if'], 'always()');
+    assert.match(text(last?.['run']), /docker compose [^\n]* down /);
+  });
+});
