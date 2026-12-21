@@ -38,10 +38,10 @@ export async function expireOrder(
     );
     const order = closed.rows[0];
     if (order === undefined) return { expired: false };
-    // Lock the stock rows in product order, the order checkout and the payment callback use, so a
-    // release and a concurrent checkout of the same products cannot deadlock.
-    await metrics.timeQuery('inventory_lock', () =>
-      client.query(
+    const unitsReleased = await metrics.timeQuery('inventory_release', async () => {
+      // Lock the stock rows in product order, the order checkout and the payment callback use, so
+      // a release and a concurrent checkout of the same products cannot deadlock.
+      await client.query(
         `SELECT i.product_id
            FROM inventory AS i
            JOIN order_items AS oi ON oi.product_id = i.product_id
@@ -49,23 +49,18 @@ export async function expireOrder(
           ORDER BY i.product_id
             FOR UPDATE OF i`,
         [orderId],
-      ),
-    );
-    const released = await metrics.timeQuery('inventory_release', () =>
-      client.query<{ quantity: number }>(
+      );
+      const released = await client.query<{ quantity: number }>(
         `UPDATE inventory AS i
             SET available = i.available + oi.quantity, updated_at = now()
            FROM order_items AS oi
           WHERE oi.order_id = $1 AND i.product_id = oi.product_id
       RETURNING oi.quantity`,
         [orderId],
-      ),
-    );
-    return {
-      expired: true,
-      expiresAt: order.expires_at,
-      unitsReleased: released.rows.reduce((sum, row) => sum + row.quantity, 0),
-    };
+      );
+      return released.rows.reduce((sum, row) => sum + row.quantity, 0);
+    });
+    return { expired: true, expiresAt: order.expires_at, unitsReleased };
   });
 
   // Metrics and events only after the transaction committed.
@@ -84,7 +79,7 @@ export async function expireOrder(
   }
   // Paid, payment_failed or already expired: nothing to do. No row at all usually means the local
   // database was reset while the job waited in Redis (BR-P73).
-  const { rowCount } = await metrics.timeQuery('order_lookup', () =>
+  const { rowCount } = await metrics.timeQuery('order_expiry_lookup', () =>
     pool.query('SELECT 1 FROM orders WHERE id = $1', [orderId]),
   );
   return { result: rowCount === 0 ? 'order_not_found' : 'not_pending' };
