@@ -1,9 +1,52 @@
-# Local data services for FlashMart (plan S0-06).
+# FlashMart on Docker Compose. Ports bind to 127.0.0.1 only (architecture.md section 3.4).
+# Image versions: docs/versions.md.
+#
+# Data services (plan S0-06), always on:
 #   npm run infra:up    start and wait until every container is healthy
 #   npm run infra:ps    show status
 #   npm run infra:down  stop and remove containers (named volumes are kept)
-# Ports bind to 127.0.0.1 only (architecture.md, section 3.4). Image versions: docs/versions.md.
+#
+# The whole app on top of them, profile `app` (plan S1-11; "full" mode of architecture.md section 13):
+#   docker compose -f deploy/compose/compose.yaml --env-file .env --profile app up --build -d --wait
+#   docker compose -f deploy/compose/compose.yaml --env-file .env --profile app stop api   (one service)
+# Pass VERSION and GIT_SHA in the environment to stamp the images (architecture.md section 7.7).
+# Run either this profile or the services on the host (`npm run dev`), not both: same ports.
 name: flashmart
+
+x-logging: &logging
+  # Docker's own log files: at most 3 x 10 MB per container, so a long k6 run cannot fill the disk
+  # (plan S3-05).
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: '3'
+
+x-app-service: &app-service
+  profiles: [app]
+  restart: unless-stopped
+  # Longer than the 20 s drain of the services (architecture.md section 7.6).
+  stop_grace_period: 30s
+  logging: *logging
+  networks: [default, app]
+
+x-build-args: &build-args
+  VERSION: ${VERSION:-0.0.0-dev}
+  GIT_SHA: ${GIT_SHA:-unknown}
+
+# Variables every service reads (packages/telemetry/src/config.ts). An empty value means the default.
+x-app-env: &app-env
+  APP_ENV: ${APP_ENV:-local}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  BIND_HOST: 0.0.0.0
+  CHAOS_ENABLED: ${CHAOS_ENABLED:-false}
+  CHAOS_TOKEN: ${CHAOS_TOKEN:-}
+
+x-database-env: &database-env
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: '5432'
+  POSTGRES_USER: ${POSTGRES_USER:-flashmart}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (copy .env.example)}
+  POSTGRES_DB: ${POSTGRES_DB:-flashmart}
 
 services:
   postgres:
@@ -31,6 +74,7 @@ services:
           memory: 512M
     stop_grace_period: 30s
     restart: unless-stopped
+    logging: *logging
 
   redis:
     image: redis:8.8.6-alpine
@@ -61,6 +105,7 @@ services:
           cpus: '0.5'
           memory: 256M
     restart: unless-stopped
+    logging: *logging
 
   mailpit:
     image: axllent/mailpit:v1.35.1
@@ -84,6 +129,225 @@ services:
           cpus: '0.25'
           memory: 128M
     restart: unless-stopped
+    logging: *logging
+
+  # ---- Profile app. Images: apps/*/Dockerfile (non-root, HEALTHCHECK on the internal port). ----
+
+  # One-shot: the migrations, then the seed (both can run again safely). api and worker wait for it.
+  migrate:
+    <<: *app-service
+    build: &api-build
+      context: ../..
+      dockerfile: apps/api/Dockerfile
+      args: *build-args
+    command: ['sh', '-c', 'node src/db/migrate.ts && node src/db/seed.ts']
+    environment:
+      <<: [*app-env, *database-env]
+      ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: 'no'
+    healthcheck:
+      disable: true
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+
+  api:
+    <<: *app-service
+    build: *api-build
+    environment:
+      <<: [*app-env, *database-env]
+      PORT: '4000'
+      INTERNAL_PORT: '9402'
+      REDIS_URL: redis://redis:6379
+      # Straight to payment-mock on the Compose network, not through Caddy.
+      PAYMENT_BASE_URL: http://payment-mock:4002
+      PAYMENT_HMAC_SECRET: ${PAYMENT_HMAC_SECRET:-}
+      JWT_SECRET: ${JWT_SECRET:-}
+      # Only Caddy (10.89.0.10, below) is a trusted proxy (gateway spec BR-G22, S1-08 BR-A20).
+      TRUSTED_PROXY_CIDRS: 10.89.0.10/32
+      CLIENT_IP_HEADER: ${CLIENT_IP_HEADER:-x-forwarded-for}
+    ports:
+      - '127.0.0.1:4000:4000'
+      - '127.0.0.1:9402:9402' # metrics, health
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 384M
+
+  worker:
+    <<: *app-service
+    build:
+      context: ../..
+      dockerfile: apps/worker/Dockerfile
+      args: *build-args
+    environment:
+      <<: [*app-env, *database-env]
+      INTERNAL_PORT: '9403'
+      REDIS_URL: redis://redis:6379
+      SMTP_HOST: mailpit
+      SMTP_PORT: '1025'
+      EMAIL_TO: ${EMAIL_TO:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      # web's internal port, never through Caddy (TL decision D15).
+      WEB_REVALIDATE_URL: http://web:9401/internal/revalidate
+      REVALIDATE_TOKEN: ${REVALIDATE_TOKEN:-}
+      CDN_INVALIDATION_MODE: ${CDN_INVALIDATION_MODE:-log}
+      CLOUDFRONT_DISTRIBUTION_ID: ${CLOUDFRONT_DISTRIBUTION_ID:-}
+    ports:
+      - '127.0.0.1:9403:9403' # metrics, health
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 384M
+
+  payment-mock:
+    <<: *app-service
+    build:
+      context: ../..
+      dockerfile: apps/payment-mock/Dockerfile
+      args: *build-args
+    environment:
+      <<: *app-env
+      PORT: '4002'
+      INTERNAL_PORT: '9404'
+      PAYMENT_HMAC_SECRET: ${PAYMENT_HMAC_SECRET:-}
+      # Straight to the api on the Compose network, not through Caddy (payments spec section 2).
+      API_CALLBACK_URL: http://api:4000/api/payments/callback
+      PAYMENT_CALLBACK_DELAY_MS: ${PAYMENT_CALLBACK_DELAY_MS:-}
+      PAYMENT_CALLBACK_TIMEOUT_MS: ${PAYMENT_CALLBACK_TIMEOUT_MS:-}
+      PAYMENT_CALLBACK_MAX_ATTEMPTS: ${PAYMENT_CALLBACK_MAX_ATTEMPTS:-}
+      PAYMENT_CALLBACK_BACKOFF_BASE_MS: ${PAYMENT_CALLBACK_BACKOFF_BASE_MS:-}
+      PAYMENT_CALLBACK_BACKOFF_MAX_MS: ${PAYMENT_CALLBACK_BACKOFF_MAX_MS:-}
+    ports:
+      - '127.0.0.1:4002:4002'
+      - '127.0.0.1:9404:9404' # metrics, health, chaos
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 192M
+
+  web:
+    <<: *app-service
+    # apps/web/Dockerfile comes with S1-09 (Next.js standalone, TL decision D19).
+    build:
+      context: ../..
+      dockerfile: apps/web/Dockerfile
+      args: *build-args
+    environment:
+      <<: *app-env
+      # The Next.js standalone server reads PORT and HOSTNAME (web spec section 2.1).
+      PORT: '3000'
+      HOSTNAME: 0.0.0.0
+      INTERNAL_PORT: '9401'
+      API_INTERNAL_URL: http://api:4000
+      REVALIDATE_TOKEN: ${REVALIDATE_TOKEN:-}
+    ports:
+      - '127.0.0.1:3000:3000'
+      - '127.0.0.1:9401:9401' # metrics, health, revalidate
+    # The same check as the other images, in case the web image does not define one.
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'wget -q -T 2 -O /dev/null "http://127.0.0.1:$${INTERNAL_PORT}/readyz" || exit 1',
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+    depends_on:
+      api:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+
+  # The gateway (S1-10, deploy/caddy/Caddyfile). CADDY_HTTP_PORT moves the app port off 8080 when
+  # something else holds it; BASE_URL of the tests follows.
+  caddy:
+    <<: *app-service
+    image: caddy:2.11.9-alpine
+    # Any non-root user works: the image makes /config/caddy and /data/caddy writable for everyone.
+    user: '65534:65534'
+    command: ['caddy', 'run', '--config', '/etc/caddy/Caddyfile', '--adapter', 'caddyfile']
+    environment:
+      CADDY_BIND_HOST: 0.0.0.0
+      CADDY_HTTP_PORT: ${CADDY_HTTP_PORT:-8080}
+      CADDY_METRICS_PORT: ${CADDY_METRICS_PORT:-9180}
+      API_UPSTREAM: api:4000
+      PAYMENT_UPSTREAM: payment-mock:4002
+      WEB_UPSTREAM: web:3000
+      # Empty locally; staging gets it from SSM Parameter Store (architecture.md section 9.5).
+      ORIGIN_VERIFY_SECRET: ${ORIGIN_VERIFY_SECRET:-}
+    volumes:
+      - ../caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+    ports:
+      - '127.0.0.1:${CADDY_HTTP_PORT:-8080}:${CADDY_HTTP_PORT:-8080}'
+      - '127.0.0.1:${CADDY_METRICS_PORT:-9180}:${CADDY_METRICS_PORT:-9180}' # metrics, health
+    # Only on the app network, at the one address the api trusts (BR-G22).
+    networks:
+      app:
+        ipv4_address: 10.89.0.10
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'wget -q -T 2 -O /dev/null "http://127.0.0.1:$${CADDY_METRICS_PORT}/healthz" || exit 1',
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+      start_interval: 2s
+    depends_on:
+      api:
+        condition: service_healthy
+      payment-mock:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 128M
+
+networks:
+  # Profile app (gateway spec BR-G22, A-09): a fixed subnet that matches neither the VPC 10.40.0.0/16
+  # nor Docker's default pools, so the api can trust exactly one proxy address, Caddy's 10.89.0.10.
+  # Dynamic addresses come from the upper half only, so .10 is always free for Caddy.
+  app:
+    ipam:
+      config:
+        - subnet: 10.89.0.0/24
+          ip_range: 10.89.0.128/25
 
 volumes:
   postgres-data:
