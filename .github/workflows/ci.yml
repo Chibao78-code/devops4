@@ -115,6 +115,79 @@ jobs:
       - run: npm ci
       - run: npm run test:integration
 
+  # Builds every app image on pull requests, without pushing (S1-11, TL decisions D21, D23); publishing
+  # to GHCR is images.yml (architecture.md section 10.1). Developers' machines may have no Docker,
+  # so this is where the Dockerfiles are really built. Each image must run as non-root, have a
+  # HEALTHCHECK and carry VERSION and GIT_SHA. On push to main the job is skipped (reported as passed).
+  images:
+    name: images
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compose files are valid
+        env:
+          # Placeholder for the interpolation only: nothing starts in this step.
+          POSTGRES_PASSWORD: ci-placeholder
+        run: |
+          docker compose -f deploy/compose/compose.yaml --profile app config --quiet
+          docker compose -f deploy/compose/tools.yaml config --quiet
+      - name: Build the images without pushing
+        env:
+          VERSION: ci-${{ github.run_number }}
+          GIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          build() {
+            local app="$1" image="flashmart-$1:ci"
+            echo "::group::apps/$app"
+            docker build --file "apps/$app/Dockerfile" \
+              --build-arg VERSION="$VERSION" --build-arg GIT_SHA="$GIT_SHA" \
+              --tag "$image" .
+            echo "::endgroup::"
+            local user health env
+            user="$(docker image inspect --format '{{.Config.User}}' "$image")"
+            health="$(docker image inspect --format '{{if .Config.Healthcheck}}{{join .Config.Healthcheck.Test " "}}{{end}}' "$image")"
+            env="$(docker image inspect --format '{{join .Config.Env " "}}' "$image")"
+            case "$user" in
+              '' | root | root:* | 0 | 0:*)
+                echo "::error file=apps/$app/Dockerfile::$image runs as root"
+                return 1
+                ;;
+            esac
+            if [ -z "$health" ]; then
+              echo "::error file=apps/$app/Dockerfile::$image has no HEALTHCHECK"
+              return 1
+            fi
+            for pair in "VERSION=$VERSION" "GIT_SHA=$GIT_SHA"; do
+              case " $env " in
+                *" $pair "*) ;;
+                *)
+                  echo "::error file=apps/$app/Dockerfile::$image does not set $pair"
+                  return 1
+                  ;;
+              esac
+            done
+            echo "$image: user $user, healthcheck '$health'"
+          }
+          build api
+          build payment-mock
+          # The worker (S1-07) and web (S1-09) are written on their own branches. Until they are merged
+          # here their images cannot be built; the condition becomes true by itself after the merge.
+          if [ -f apps/worker/package.json ]; then
+            build worker
+          else
+            echo "::warning::apps/worker/package.json is not on this branch yet: worker image not built"
+          fi
+          if [ -f apps/web/Dockerfile ]; then
+            build web
+          else
+            echo "::warning::apps/web/Dockerfile is not on this branch yet: web image not built"
+          fi
+
   gitleaks:
     name: gitleaks
     runs-on: ubuntu-24.04
