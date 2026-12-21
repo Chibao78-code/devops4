@@ -1,4 +1,4 @@
-import { confirmationEmailJob, orderExpiryJob } from '@flashmart/jobs';
+import { cdnInvalidationJob, confirmationEmailJob, orderExpiryJob } from '@flashmart/jobs';
 import { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
 import assert from 'node:assert/strict';
@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import { createPool } from '../../src/db.ts';
 import { memoryLogger, seriesValue } from '../helpers.ts';
-import { closedPortUrl } from '../fake-web.ts';
+import { closedPortUrl, startFakeWeb } from '../fake-web.ts';
 import {
   clearTestRedis,
   prepareDatabase,
@@ -221,6 +221,65 @@ describe('queue gauges (spec section 6.7; AC-S1-07-10)', () => {
     } finally {
       await queues.expiry.close();
       await queues.email.close();
+    }
+  });
+
+  it('counts a promoted job from when it was due and a retry from the end of its backoff (D32)', async () => {
+    const web = await startFakeWeb([500]);
+    const queues = {
+      expiry: new Queue('order-expiry', { connection: redis }),
+      cdn: new Queue('cdn-invalidation', { connection: redis }),
+    };
+    try {
+      // A cdn-invalidation job created 10 minutes ago fails once against a web answering 500 and
+      // waits 1 s for its retry; the worker stops right after, so nothing runs it again.
+      worker = await startWorker({
+        consume: ['cdn-invalidation'],
+        settings: { WEB_REVALIDATE_URL: web.url },
+      });
+      const change = cdnInvalidationJob({
+        productId: randomUUID(),
+        reason: 'product_updated',
+        requestedAt: new Date(),
+      });
+      const retried = await queues.cdn.add(change.name, change.data, {
+        ...change.opts,
+        backoff: { type: 'fixed', delay: 1_000 },
+        timestamp: Date.now() - 600_000,
+      });
+      await waitFor('the first failed attempt', () => worker?.log.events('job.failed')[0]);
+      await worker.close();
+      worker = undefined;
+      assert.equal(await retried.getState(), 'delayed');
+
+      // An order-expiry job created 2 minutes ago with a 1 minute delay: due 1 minute ago.
+      const expiry = orderExpiryJob({ id: randomUUID(), expiresAt: new Date() });
+      const due = await queues.expiry.add(expiry.name, expiry.data, {
+        ...expiry.opts,
+        delay: 60_000,
+        timestamp: Date.now() - 120_000,
+      });
+
+      // Promote both as a worker would once they are due (BullMQ resets their delay to 0).
+      await new Promise((resolve) => setTimeout(resolve, 1_200));
+      for (const job of [retried, due]) {
+        await job.promote();
+        assert.equal(await job.getState(), 'waiting');
+      }
+      assert.equal((await queues.expiry.getJob(String(due.id)))?.delay, 0);
+
+      const reader = await startWorker({ consume: [] });
+      worker = reader;
+      const oldest = (queue: string) =>
+        seriesValue(reader.metrics, 'flashmart_queue_oldest_waiting_seconds', { queue });
+      const expiryAge = (await oldest('order-expiry')) ?? -1;
+      assert.ok(expiryAge >= 59 && expiryAge < 65, `order-expiry waits ${expiryAge} s, not 120`);
+      const retryAge = (await oldest('cdn-invalidation')) ?? -1;
+      assert.ok(retryAge >= 0 && retryAge < 5, `the retry waits ${retryAge} s, not 600`);
+    } finally {
+      await queues.expiry.close();
+      await queues.cdn.close();
+      await web.close();
     }
   });
 });
