@@ -1,0 +1,1153 @@
+openapi: 3.1.0
+info:
+  title: FlashMart api
+  version: 1.0.0
+  summary: Products, orders, payment callbacks and admin routes of the FlashMart api.
+  description: |
+    Contract of the `api` service (Express). Business rules and acceptance criteria are in
+    `docs/specs/`:
+
+    - public products and orders: current code of S1-03 and S1-04 (`apps/api/src`), plus the
+      `429 rate_limited` answer of S1-08;
+    - payment callback: `payments-and-jobs.md` section 4 and 5 (rule ids `BR-Pxx`); the request
+      schema and headers come from `payment-mock-openapi.yaml`;
+    - admin routes, rate limits and audit: `S1-08-admin-rate-limit-audit.md` (rule ids `BR-Axx`).
+
+    Every response carries `x-request-id` (the incoming value when it matches
+    `^[A-Za-z0-9._:-]{1,128}$`, otherwise a new UUID) and a `Cache-Control` header from
+    architecture.md section 6. Error bodies always have `error` (stable machine-readable code) and
+    `request_id`. Unknown routes answer `404 not_found` with `Cache-Control: no-store`.
+
+    Browsers reach the api through Caddy under `/api/*` on the shop origin. web calls it directly
+    on the internal network for server-side rendering. The internal port 9402 (`/metrics`,
+    `/healthz`, `/readyz`) belongs to `packages/telemetry` and is not part of this document.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: '{origin}'
+    description: Shop origin. Caddy routes `/api/*` to api (behind CloudFront on staging).
+    variables:
+      origin:
+        default: http://localhost:8080
+        description: '`http://localhost:8080` locally, `https://<distribution>.cloudfront.net` on staging.'
+  - url: 'http://{host}:4000'
+    description: api app port, used by web for server-side rendering and by payment-mock callbacks.
+    variables:
+      host:
+        default: api
+        enum: [api, localhost]
+        description: '`api` on the Compose network, `localhost` in dev mode (127.0.0.1).'
+tags:
+  - name: products
+    description: Public catalog, cached by CloudFront and Redis.
+  - name: orders
+    description: Checkout and order status. Never cached.
+  - name: payments
+    description: Signed callback sent by payment-mock.
+  - name: admin
+    description: Admin login and catalog changes. Bearer JWT, never cached.
+security: []
+paths:
+  /api/public/products:
+    get:
+      tags: [products]
+      operationId: listProducts
+      summary: List every product with stock and the running or next flash sale
+      description: |
+        Read from PostgreSQL on every call (only single products are cached in Redis). Sorted by
+        `sku`, no pagination: version 1 has 50 products and no product creation.
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+      responses:
+        '200':
+          description: All products.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlProductList'
+            x-request-id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductList'
+        '500':
+          $ref: '#/components/responses/PublicInternalError'
+  /api/public/products/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ProductId'
+    get:
+      tags: [products]
+      operationId: getProduct
+      summary: Get one product
+      description: |
+        Cache-aside in Redis under `product:{id}` for 60 seconds. Stock shown here may be stale;
+        `POST /api/orders` always checks stock again in PostgreSQL. A malformed id answers 404 like
+        an unknown one.
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+      responses:
+        '200':
+          description: The product.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlProductDetail'
+            x-request-id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Product'
+        '404':
+          description: No product with this id.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlError'
+            x-request-id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: product_not_found
+                request_id: 6f1c2a9e-3b7d-4c1e-9a55-2d8e4b1f0c77
+        '500':
+          $ref: '#/components/responses/PublicInternalError'
+  /api/orders:
+    post:
+      tags: [orders]
+      operationId: placeOrder
+      summary: Place an order and reserve its stock
+      description: |
+        Order of checks: JSON body (`400 invalid_order`), rate limits per `customer_ref` and per
+        client IP (`429`, BR-A20 to BR-A27), then one transaction that reserves every line with a
+        conditional `UPDATE` (`409 out_of_stock` rolls back all lines). The order is committed as
+        `pending_payment` for 15 minutes before api asks payment-mock for a session (timeout 10 s
+        on purpose, game day GD-2). When the session fails the order stays pending and keeps its
+        stock until it expires; the error carries `order_id` (TL decision D10).
+
+        The unit price is the flash sale price while a sale of the product is running.
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderRequest'
+            example:
+              customer_ref: web-5b1f0a3c-2d4e-4f6a-8b9c-0d1e2f3a4b5c
+              items:
+                - product_id: b7e0c3d2-1a4f-4e8b-9c21-5d6e7f8a9b0c
+                  quantity: 1
+      responses:
+        '201':
+          description: Order created as `pending_payment`; send the browser to `pay_url`.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlPrivate'
+            x-request-id:
+              $ref: '#/components/headers/XRequestId'
+            Location:
+              description: '`/api/orders/{order_id}`.'
+              schema:
+                type: string
+                format: uri-reference
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlacedOrder'
+        '400':
+          description: |
+            `invalid_order` (body does not match `OrderRequest`, with `problems`), `invalid_json`,
+            `unknown_product` (a product id does not exist) or `quantity_over_limit` (more than the
+            `per_order_limit` of a running flash sale, with `product_id` and `per_order_limit`).
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlPrivate'
+            x-request-id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderRejected'
+              example:
+                error: quantity_over_limit
+                product_id: b7e0c3d2-1a4f-4e8b-9c21-5d6e7f8a9b0c
+                per_order_limit: 2
+                request_id: 6f1c2a9e-3b7d-4c1e-9a55-2d8e4b1f0c77
+        '409':
+          description: '`out_of_stock`: not enough `available` for `product_id`. Nothing was reserved.'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlPrivate'
+            x-request-id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderRejected'
+              example:
+                error: out_of_stock
+                product_id: b7e0c3d2-1a4f-4e8b-9c21-5d6e7f8a9b0c
+                request_id: 6f1c2a9e-3b7d-4c1e-9a55-2d8e4b1f0c77
+        '413':
+          $ref: '#/components/responses/PrivatePayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/PrivateInternalError'
+        '502':
+          description: '`payment_provider_error`: payment-mock answered an error. The order stays pending until it expires.'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlPrivate'
+            x-request-id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentProviderFailure'
+              example:
+                error: payment_provider_error
+                order_id: b7e0c3d2-1a4f-4e8b-9c21-5d6e7f8a9b0c
+                request_id: 6f1c2a9e-3b7d-4c1e-9a55-2d8e4b1f0c77
+        '504':
+          description: '`payment_provider_timeout`: payment-mock did not answer within `PAYMENT_TIMEOUT_MS`.'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlPrivate'
+            x-request-id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentProviderFailure'
+              example:
+                error: payment_provider_timeout
+                order_id: b7e0c3d2-1a4f-4e8b-9c21-5d6e7f8a9b0c
+                request_id: 6f1c2a9e-3b7d-4c1e-9a55-2d8e4b1f0c77
+  /api/orders/{id}:
+    parameters:
+      - $ref: '#/components/parameters/OrderId'
+    get:
+      tags: [orders]
+      operationId: getOrder
+      summary: Get the status and lines of an order
+      description: |
+        Anyone who knows the order id (a random UUID) can read the order; the response has no
+        personal data and no `customer_ref`. The order page of web polls this route while the
+        order is `pending_payment`.
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+      responses:
+        '200':
+          description: The order.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlPrivate'
+            x-request-id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '404':
+          description: '`order_not_found`, also for a malformed id.'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlPrivate'
+            x-request-id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: order_not_found
+                request_id: 6f1c2a9e-3b7d-4c1e-9a55-2d8e4b1f0c77
+        '500':
+          $ref: '#/components/responses/PrivateInternalError'
+  /api/payments/callback:
+    post:
+      tags: [payments]
+      operationId: receivePaymentCallback
+      summary: Receive the signed payment result from payment-mock
+      description: |
+        Implements the `paymentCallback` webhook of `payment-mock-openapi.yaml`. The raw body (at
+        most 16 KiB) is verified before JSON parsing: `X-Signature` is `sha256=` + lowercase hex
+        HMAC-SHA256 of `X-Timestamp + "." + raw body` with `PAYMENT_HMAC_SECRET`, and
+        `X-Timestamp` must be within 300 seconds of the api clock (BR-P20 to BR-P25, TL decision
+        D1). Duplicates of a recorded `provider_txn_id` answer `200 duplicate` without changing
+        anything (BR-P31). A callback for an order that is no longer `pending_payment` is recorded
+        and logged only (BR-P35, D2).
+
+        The code of S1-05 and S1-06 still signs the body only and names the time field
+        `occurred_at`; it moves to this contract with TL decision D1 (`payments-and-jobs.md`
+        section 10).
+      parameters:
+        - $ref: 'payment-mock-openapi.yaml#/components/parameters/XTimestamp'
+        - $ref: 'payment-mock-openapi.yaml#/components/parameters/XSignature'
+        - $ref: 'payment-mock-openapi.yaml#/components/parameters/XCallbackAttempt'
+        - $ref: '#/components/parameters/XRequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: 'payment-mock-openapi.yaml#/components/schemas/PaymentCallback'
+      responses:
+        '200':
+          description: '`processed` (first time this `provider_txn_id` is recorded) or `duplicate`.'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlPrivate'
+            x-request-id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: 'payment-mock-openapi.yaml#/components/schemas/PaymentCallbackResponse'
+              example:
+                result: processed
+        '400':
+          description: '`validation_failed`: the signature is valid but the body does not match `PaymentCallback`.'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlPrivate'
+            x-request-id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: validation_failed
+                request_id: 6f1c2a9e-3b7d-4c1e-9a55-2d8e4b1f0c77
+        '401':
+          description: |
+            `invalid_signature` for every reason: missing or malformed header, timestamp outside
+            the window, signature mismatch. The reason is only logged.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlPrivate'
+            x-request-id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: invalid_signature
+                request_id: 6f1c2a9e-3b7d-4c1e-9a55-2d8e4b1f0c77
+        '404':
+          description: '`order_not_found`: the signature is valid but the order does not exist.'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlPrivate'
+            x-request-id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: order_not_found
+                request_id: 6f1c2a9e-3b7d-4c1e-9a55-2d8e4b1f0c77
+        '413':
+          $ref: '#/components/responses/PrivatePayloadTooLarge'
+        '500':
+          $ref: '#/components/responses/PrivateInternalError'
+  /api/admin/login:
+    post:
+      tags: [admin]
+      operationId: adminLogin
+      summary: Log in as admin and get a 15-minute JWT
+      description: |
+        Rate limited per client IP before the body is read (`RATE_LIMIT_LOGIN_PER_IP`, default 5
+        per 60 seconds): over the limit the answer is 429 even with the right password (BR-A24).
+        A wrong username and a wrong password get the same 401 body (BR-A05, BR-A10). The body is
+        never logged.
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              username: admin
+              password: correct-horse-battery-staple
+      responses:
+        '200':
+          description: 'Logged in. Send the token as `Authorization: Bearer <token>`.'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlPrivate'
+            x-request-id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          description: '`invalid_credentials`, identical for an unknown username and a wrong password.'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlPrivate'
+            x-request-id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: invalid_credentials
+                request_id: 6f1c2a9e-3b7d-4c1e-9a55-2d8e4b1f0c77
+        '413':
+          $ref: '#/components/responses/PrivatePayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/PrivateInternalError'
+  /api/admin/products:
+    get:
+      tags: [admin]
+      operationId: adminListProducts
+      summary: List products with price, stock counters and flash sales for the admin page
+      description: |
+        Read straight from PostgreSQL (no Redis, no CDN), so the admin page sees a change at once.
+        `flash_sales` lists the sales of the product that have not ended, by `starts_at`.
+      security:
+        - adminBearer: []
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+      responses:
+        '200':
+          description: All products, sorted by `sku`.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlPrivate'
+            x-request-id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminProductList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/PrivateInternalError'
+  /api/admin/products/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ProductId'
+    patch:
+      tags: [admin]
+      operationId: adminUpdateProduct
+      summary: Change the price and/or the stock of a product
+      description: |
+        `stock_delta` is added to both `initial` and `available` in one conditional `UPDATE`
+        (TL decision D18); the result must keep `available` between 0 and 10 000 000, otherwise
+        `409 stock_out_of_range` and nothing changes (BR-A31 to BR-A33).
+
+        After the commit api deletes Redis `product:{id}` and enqueues one `cdn-invalidation` job
+        (`reason=product_updated`). A failed enqueue never fails the request; it is reported in
+        `cdn_invalidation` (BR-A50 to BR-A53). Every committed change writes one
+        `admin.product.updated` audit event (BR-A60 to BR-A62). A body that changes nothing
+        answers 200 with `changed: []` and does not invalidate anything.
+      security:
+        - adminBearer: []
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminProductPatch'
+            examples:
+              price:
+                summary: New regular price
+                value:
+                  price_vnd: 590000
+              restock:
+                summary: Add 50 units
+                value:
+                  stock_delta: 50
+      responses:
+        '200':
+          description: The product after the change.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlPrivate'
+            x-request-id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminProductUpdate'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/AdminProductNotFound'
+        '409':
+          description: '`stock_out_of_range`: `available + stock_delta` is below 0 or above 10 000 000. Nothing changed.'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlPrivate'
+            x-request-id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockOutOfRange'
+        '413':
+          $ref: '#/components/responses/PrivatePayloadTooLarge'
+        '500':
+          $ref: '#/components/responses/PrivateInternalError'
+  /api/admin/flash-sales:
+    post:
+      tags: [admin]
+      operationId: adminCreateFlashSale
+      summary: Create a flash sale for a product
+      description: |
+        Rules (BR-A40 to BR-A44): `starts_at < ends_at`, `ends_at` in the future, at most 31 days
+        long, `sale_price_vnd` below the current `price_vnd`, `per_order_limit` 1 to 10, no other
+        sale of the same product overlapping in time. A `starts_at` in the past starts the sale
+        at once.
+
+        After the commit api deletes Redis `product:{id}` and enqueues two delayed
+        `cdn-invalidation` jobs with `reason=flash_sale`, due at `starts_at` and `ends_at` (TL
+        decision D5). Writes one `admin.flash_sale.created` audit event.
+      security:
+        - adminBearer: []
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FlashSaleCreateRequest'
+            example:
+              product_id: b7e0c3d2-1a4f-4e8b-9c21-5d6e7f8a9b0c
+              sale_price_vnd: 590000
+              starts_at: '2027-01-05T12:00:00+07:00'
+              ends_at: '2027-01-05T14:00:00+07:00'
+              per_order_limit: 2
+      responses:
+        '201':
+          description: Flash sale created.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlPrivate'
+            x-request-id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FlashSaleCreated'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/AdminProductNotFound'
+        '409':
+          description: |
+            `sale_price_not_lower` (with the current `price_vnd`) or `flash_sale_overlap` (with the
+            `flash_sale_id` of the overlapping sale). Nothing was created.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlPrivate'
+            x-request-id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FlashSaleConflict'
+              example:
+                error: flash_sale_overlap
+                flash_sale_id: 0c9d8e7f-6a5b-4c3d-9e2f-1a0b9c8d7e6f
+                request_id: 6f1c2a9e-3b7d-4c1e-9a55-2d8e4b1f0c77
+        '413':
+          $ref: '#/components/responses/PrivatePayloadTooLarge'
+        '500':
+          $ref: '#/components/responses/PrivateInternalError'
+components:
+  securitySchemes:
+    adminBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        HS256 JWT from `POST /api/admin/login`, valid 15 minutes, `iss=flashmart-api`,
+        `aud=flashmart-admin`. Missing, malformed, expired or wrongly signed tokens (including
+        `alg: none`) get `401 unauthorized` with `WWW-Authenticate: Bearer`.
+  parameters:
+    XRequestId:
+      name: x-request-id
+      in: header
+      required: false
+      description: |
+        Correlation id (architecture.md section 7.4). Caddy sets it when missing. A value that does
+        not match the pattern is replaced by a new UUID.
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9._:-]{1,128}$'
+      example: 6f1c2a9e-3b7d-4c1e-9a55-2d8e4b1f0c77
+    ProductId:
+      name: id
+      in: path
+      required: true
+      description: Product id. A value that is not a UUID answers 404.
+      schema:
+        type: string
+      example: b7e0c3d2-1a4f-4e8b-9c21-5d6e7f8a9b0c
+    OrderId:
+      name: id
+      in: path
+      required: true
+      description: Order id from `POST /api/orders`. A value that is not a UUID answers 404.
+      schema:
+        type: string
+      example: b7e0c3d2-1a4f-4e8b-9c21-5d6e7f8a9b0c
+  headers:
+    XRequestId:
+      description: The request id used in every log line of this request.
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9._:-]{1,128}$'
+    CacheControlProductList:
+      description: CloudFront keeps the list 30 seconds.
+      schema:
+        type: string
+        const: public, s-maxage=30
+    CacheControlProductDetail:
+      description: CloudFront keeps a product 600 seconds; a price or stock change invalidates it.
+      schema:
+        type: string
+        const: public, s-maxage=600
+    CacheControlPrivate:
+      description: Orders, payments and admin responses, including their errors, are never stored.
+      schema:
+        type: string
+        const: private, no-store
+    CacheControlError:
+      description: Error responses of public routes are never stored.
+      schema:
+        type: string
+        const: no-store
+    RetryAfter:
+      description: Seconds until the rate limit window ends, at least 1.
+      schema:
+        type: integer
+        minimum: 1
+    WwwAuthenticate:
+      description: Always `Bearer` (RFC 6750).
+      schema:
+        type: string
+        const: Bearer
+  responses:
+    PublicInternalError:
+      description: '`internal_error`. Never cached, so CloudFront does not keep serving the outage.'
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/CacheControlError'
+        x-request-id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: internal_error
+            request_id: 6f1c2a9e-3b7d-4c1e-9a55-2d8e4b1f0c77
+    PrivateInternalError:
+      description: '`internal_error`, for example PostgreSQL unreachable. The transaction was rolled back.'
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/CacheControlPrivate'
+        x-request-id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: internal_error
+            request_id: 6f1c2a9e-3b7d-4c1e-9a55-2d8e4b1f0c77
+    PrivatePayloadTooLarge:
+      description: '`payload_too_large`: the body is over the limit of the route (16 KiB for orders and callbacks, 4 KiB for admin routes).'
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/CacheControlPrivate'
+        x-request-id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: payload_too_large
+            request_id: 6f1c2a9e-3b7d-4c1e-9a55-2d8e4b1f0c77
+    InvalidRequest:
+      description: '`invalid_request` (with `problems`, field paths and messages only, never values) or `invalid_json`.'
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/CacheControlPrivate'
+        x-request-id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: invalid_request
+            problems:
+              - 'price_vnd: Too big: expected number to be <=20000000'
+            request_id: 6f1c2a9e-3b7d-4c1e-9a55-2d8e4b1f0c77
+    Unauthorized:
+      description: '`unauthorized`: missing, malformed, expired or invalid admin token.'
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/CacheControlPrivate'
+        x-request-id:
+          $ref: '#/components/headers/XRequestId'
+        WWW-Authenticate:
+          $ref: '#/components/headers/WwwAuthenticate'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: unauthorized
+            request_id: 6f1c2a9e-3b7d-4c1e-9a55-2d8e4b1f0c77
+    AdminProductNotFound:
+      description: '`product_not_found`, also for a malformed id.'
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/CacheControlPrivate'
+        x-request-id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: product_not_found
+            request_id: 6f1c2a9e-3b7d-4c1e-9a55-2d8e4b1f0c77
+    RateLimited:
+      description: |
+        `rate_limited`: the fixed window counter of `limit` is over its threshold (BR-A22 to
+        BR-A25). Nothing was done; retry after `Retry-After` seconds.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/CacheControlPrivate'
+        x-request-id:
+          $ref: '#/components/headers/XRequestId'
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RateLimited'
+          example:
+            error: rate_limited
+            limit: customer
+            retry_after_seconds: 42
+            request_id: 6f1c2a9e-3b7d-4c1e-9a55-2d8e4b1f0c77
+  schemas:
+    Uuid:
+      type: string
+      format: uuid
+      example: b7e0c3d2-1a4f-4e8b-9c21-5d6e7f8a9b0c
+    Vnd:
+      type: integer
+      minimum: 0
+      maximum: 2147483647
+      description: Amount in VND (integer, no decimals).
+    Error:
+      type: object
+      required: [error, request_id]
+      properties:
+        error:
+          type: string
+          description: Stable machine-readable code, for example `out_of_stock`.
+        request_id:
+          type: string
+          description: Same value as the `x-request-id` response header. Show it on error pages.
+        problems:
+          type: array
+          items:
+            type: string
+          description: One entry per invalid field (`invalid_order`, `invalid_request`).
+    OrderRejected:
+      allOf:
+        - $ref: '#/components/schemas/Error'
+        - type: object
+          properties:
+            product_id:
+              $ref: '#/components/schemas/Uuid'
+            per_order_limit:
+              type: integer
+              minimum: 1
+    PaymentProviderFailure:
+      allOf:
+        - $ref: '#/components/schemas/Error'
+        - type: object
+          required: [order_id]
+          properties:
+            order_id:
+              $ref: '#/components/schemas/Uuid'
+    StockOutOfRange:
+      allOf:
+        - $ref: '#/components/schemas/Error'
+        - type: object
+          required: [available]
+          properties:
+            error:
+              const: stock_out_of_range
+            available:
+              type: integer
+              description: Current `available`; the largest decrease allowed.
+      example:
+        error: stock_out_of_range
+        available: 10
+        request_id: 6f1c2a9e-3b7d-4c1e-9a55-2d8e4b1f0c77
+    FlashSaleConflict:
+      allOf:
+        - $ref: '#/components/schemas/Error'
+        - type: object
+          properties:
+            error:
+              enum: [sale_price_not_lower, flash_sale_overlap]
+            price_vnd:
+              $ref: '#/components/schemas/Vnd'
+            flash_sale_id:
+              $ref: '#/components/schemas/Uuid'
+    RateLimited:
+      type: object
+      required: [error, limit, retry_after_seconds, request_id]
+      properties:
+        error:
+          const: rate_limited
+        limit:
+          type: string
+          enum: [customer, ip]
+          description: '`customer`: per `customer_ref` (orders only). `ip`: per client IP.'
+        retry_after_seconds:
+          type: integer
+          minimum: 1
+        request_id:
+          type: string
+    FlashSaleView:
+      type: object
+      required: [id, sale_price_vnd, starts_at, ends_at, per_order_limit]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        sale_price_vnd:
+          $ref: '#/components/schemas/Vnd'
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        per_order_limit:
+          type: integer
+          minimum: 1
+    Product:
+      type: object
+      required: [id, sku, name, price_vnd, image_path, available, flash_sale, updated_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        sku:
+          type: string
+          example: FM-0001
+        name:
+          type: string
+          example: FlashMart Phone X
+        price_vnd:
+          $ref: '#/components/schemas/Vnd'
+        image_path:
+          type: string
+          description: Path on the shop origin, served by web.
+          example: /images/products/fm-0001.svg
+        available:
+          type: integer
+          description: Units that can still be ordered. May be stale (caches); checkout checks again.
+        flash_sale:
+          description: |
+            The running or the next flash sale, `null` when there is none. Clients compare
+            `starts_at` and `ends_at` with the current time to know whether the sale price applies.
+          oneOf:
+            - $ref: '#/components/schemas/FlashSaleView'
+            - type: 'null'
+        updated_at:
+          type: string
+          format: date-time
+    ProductList:
+      type: object
+      required: [products]
+      properties:
+        products:
+          type: array
+          items:
+            $ref: '#/components/schemas/Product'
+    OrderRequest:
+      type: object
+      required: [customer_ref, items]
+      properties:
+        customer_ref:
+          type: string
+          pattern: '^[A-Za-z0-9._:-]{1,64}$'
+          description: |
+            Fake buyer reference generated by k6 or by web (`web-<uuid>`), never an e-mail or a
+            phone number. Key of the per-customer rate limit.
+        items:
+          type: array
+          minItems: 1
+          maxItems: 10
+          description: Each product at most once.
+          items:
+            type: object
+            required: [product_id, quantity]
+            properties:
+              product_id:
+                $ref: '#/components/schemas/Uuid'
+              quantity:
+                type: integer
+                minimum: 1
+                maximum: 10
+    PlacedOrder:
+      type: object
+      required: [order_id, status, total_vnd, expires_at, pay_url]
+      properties:
+        order_id:
+          $ref: '#/components/schemas/Uuid'
+        status:
+          const: pending_payment
+        total_vnd:
+          $ref: '#/components/schemas/Vnd'
+        expires_at:
+          type: string
+          format: date-time
+          description: 15 minutes after creation; the worker expires the order then.
+        pay_url:
+          type: string
+          format: uri-reference
+          description: Relative URL `/pay/{session_id}` on the shop origin (payment-mock through Caddy).
+          example: /pay/3f1d2c4b-5a69-4e7f-8a1b-2c3d4e5f6a7b
+    OrderStatus:
+      type: string
+      enum: [pending_payment, paid, expired, payment_failed]
+    Order:
+      type: object
+      required:
+        - order_id
+        - status
+        - total_vnd
+        - created_at
+        - expires_at
+        - paid_at
+        - closed_at
+        - close_reason
+        - items
+      properties:
+        order_id:
+          $ref: '#/components/schemas/Uuid'
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        total_vnd:
+          $ref: '#/components/schemas/Vnd'
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        paid_at:
+          type: [string, 'null']
+          format: date-time
+        closed_at:
+          type: [string, 'null']
+          format: date-time
+        close_reason:
+          type: [string, 'null']
+          enum: [expired, payment_failed, null]
+        items:
+          type: array
+          items:
+            type: object
+            required: [product_id, sku, name, quantity, unit_price_vnd]
+            properties:
+              product_id:
+                $ref: '#/components/schemas/Uuid'
+              sku:
+                type: string
+              name:
+                type: string
+              quantity:
+                type: integer
+                minimum: 1
+              unit_price_vnd:
+                $ref: '#/components/schemas/Vnd'
+    LoginRequest:
+      type: object
+      required: [username, password]
+      additionalProperties: false
+      properties:
+        username:
+          type: string
+          pattern: '^[A-Za-z0-9._-]{1,64}$'
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+          writeOnly: true
+    LoginResponse:
+      type: object
+      required: [token, token_type, expires_at]
+      properties:
+        token:
+          type: string
+          description: HS256 JWT with `sub`, `username`, `jti`, `iat`, `exp`, `iss`, `aud`. Never log it.
+        token_type:
+          const: Bearer
+        expires_at:
+          type: string
+          format: date-time
+          description: '`exp` of the token, 15 minutes after login.'
+    FlashSale:
+      type: object
+      required: [id, product_id, sale_price_vnd, starts_at, ends_at, per_order_limit]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        product_id:
+          $ref: '#/components/schemas/Uuid'
+        sale_price_vnd:
+          $ref: '#/components/schemas/Vnd'
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        per_order_limit:
+          type: integer
+          minimum: 1
+          maximum: 10
+    AdminProduct:
+      type: object
+      required: [id, sku, name, price_vnd, initial, available, updated_at, flash_sales]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        sku:
+          type: string
+        name:
+          type: string
+        price_vnd:
+          $ref: '#/components/schemas/Vnd'
+        initial:
+          type: integer
+          description: Units put on sale in total; `initial - available` units are held or sold.
+        available:
+          type: integer
+        updated_at:
+          type: string
+          format: date-time
+          description: Latest of `products.updated_at` and `inventory.updated_at`.
+        flash_sales:
+          type: array
+          description: Sales that have not ended, by `starts_at`.
+          items:
+            $ref: '#/components/schemas/FlashSale'
+    AdminProductList:
+      type: object
+      required: [products]
+      properties:
+        products:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminProduct'
+    AdminProductPatch:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        price_vnd:
+          type: integer
+          minimum: 1
+          maximum: 20000000
+          description: New regular price.
+        stock_delta:
+          type: integer
+          minimum: -1000000
+          maximum: 1000000
+          not:
+            const: 0
+          description: Units to add (positive) or remove (negative) on both `initial` and `available`.
+    AdminProductUpdate:
+      allOf:
+        - $ref: '#/components/schemas/AdminProduct'
+        - type: object
+          required: [changed, cdn_invalidation]
+          properties:
+            changed:
+              type: array
+              uniqueItems: true
+              items:
+                type: string
+                enum: [price_vnd, stock]
+            cdn_invalidation:
+              type: string
+              enum: [queued, enqueue_failed, not_needed]
+              description: |
+                `queued`: the `cdn-invalidation` job is in the queue. `enqueue_failed`: the change
+                is saved but caches keep the old value until they expire; run a manual
+                invalidation. `not_needed`: nothing changed.
+    FlashSaleCreateRequest:
+      type: object
+      required: [product_id, sale_price_vnd, starts_at, ends_at, per_order_limit]
+      additionalProperties: false
+      properties:
+        product_id:
+          $ref: '#/components/schemas/Uuid'
+        sale_price_vnd:
+          type: integer
+          minimum: 1
+          maximum: 20000000
+          description: Must be below the current `price_vnd` of the product.
+        starts_at:
+          type: string
+          format: date-time
+          description: ISO 8601 with a time zone offset. In the past means the sale starts now.
+        ends_at:
+          type: string
+          format: date-time
+          description: After `starts_at` and after now, at most 31 days after `starts_at`.
+        per_order_limit:
+          type: integer
+          minimum: 1
+          maximum: 10
+    FlashSaleCreated:
+      allOf:
+        - $ref: '#/components/schemas/FlashSale'
+        - type: object
+          required: [cdn_invalidation]
+          properties:
+            cdn_invalidation:
+              type: string
+              enum: [scheduled, enqueue_failed]
+              description: '`scheduled`: both delayed `cdn-invalidation` jobs are queued.'
