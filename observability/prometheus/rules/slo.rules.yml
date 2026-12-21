@@ -1,0 +1,126 @@
+# SLI recording rules for the SLOs of plan.md section 7 (plan S2-03). Every SLO is a ratio of good
+# events to valid events; the label slo names it. Sprint 4 (S4-02) adds the longer windows of the
+# burn-rate alerts on top of the same two series.
+#   slo:valid_events:rate5m   valid events per second
+#   slo:good_events:rate5m    good events per second
+#   slo:sli:ratio_rate5m      good / valid over 5 minutes, only while there are valid events
+#   slo:objective:ratio       the target of plan.md section 7
+# Not here yet: "CDN freshness" needs flashmart_cdn_stale_seconds of the freshness-exporter (S5-11).
+# Latency thresholds are bucket boundaries (plan.md section 7). Prometheus 3 stores le as a float, so
+# the buckets are le="0.25", le="1.0" and le="120.0" (le="1" or le="120" would match nothing).
+# Tests: observability/prometheus/tests/slo.rules.test.yml.
+groups:
+  - name: slo-sli
+    rules:
+      # Browse availability: GET /api/public/* answered without 5xx (99.5%).
+      - record: slo:valid_events:rate5m
+        labels:
+          slo: browse_availability
+        expr: |
+          sum by (env) (
+            rate(http_server_request_duration_seconds_count{service="api", method="GET", route=~"/api/public/.+"}[5m])
+          )
+      # "or 0 * valid": a total outage has no non-5xx series left, and the SLI must read 0, not
+      # disappear.
+      - record: slo:good_events:rate5m
+        labels:
+          slo: browse_availability
+        expr: |
+          sum by (env) (
+            rate(http_server_request_duration_seconds_count{service="api", method="GET", route=~"/api/public/.+", status_code!~"5.."}[5m])
+          )
+          or
+          0 * sum by (env) (slo:valid_events:rate5m{slo="browse_availability"})
+
+      # Browse latency: GET /api/public/products/:id within 250 ms (95%).
+      - record: slo:valid_events:rate5m
+        labels:
+          slo: browse_latency
+        expr: |
+          sum by (env) (
+            rate(http_server_request_duration_seconds_count{service="api", method="GET", route="/api/public/products/:id"}[5m])
+          )
+      - record: slo:good_events:rate5m
+        labels:
+          slo: browse_latency
+        expr: |
+          sum by (env) (
+            rate(http_server_request_duration_seconds_bucket{service="api", method="GET", route="/api/public/products/:id", le="0.25"}[5m])
+          )
+
+      # Checkout availability: POST /api/orders without 5xx (99%). Out of stock (409) and rate
+      # limited (429) are 4xx: correct answers, not errors.
+      - record: slo:valid_events:rate5m
+        labels:
+          slo: checkout_availability
+        expr: |
+          sum by (env) (
+            rate(http_server_request_duration_seconds_count{service="api", method="POST", route="/api/orders"}[5m])
+          )
+      - record: slo:good_events:rate5m
+        labels:
+          slo: checkout_availability
+        expr: |
+          sum by (env) (
+            rate(http_server_request_duration_seconds_count{service="api", method="POST", route="/api/orders", status_code!~"5.."}[5m])
+          )
+          or
+          0 * sum by (env) (slo:valid_events:rate5m{slo="checkout_availability"})
+
+      # Checkout latency: POST /api/orders within 1 s (95%).
+      - record: slo:valid_events:rate5m
+        labels:
+          slo: checkout_latency
+        expr: |
+          sum by (env) (
+            rate(http_server_request_duration_seconds_count{service="api", method="POST", route="/api/orders"}[5m])
+          )
+      - record: slo:good_events:rate5m
+        labels:
+          slo: checkout_latency
+        expr: |
+          sum by (env) (
+            rate(http_server_request_duration_seconds_bucket{service="api", method="POST", route="/api/orders", le="1.0"}[5m])
+          )
+
+      # Payment confirmation: successful payments confirmed within 2 minutes (99%). The gateway
+      # counts the payments (payment-mock, TL decision D3), the api the confirmations (payments spec
+      # section 5.4), so a callback that never arrives lowers the SLI.
+      - record: slo:valid_events:rate5m
+        labels:
+          slo: payment_confirmation
+        expr: |
+          sum by (env) (rate(flashmart_payment_sessions_completed_total{status="succeeded"}[5m]))
+      - record: slo:good_events:rate5m
+        labels:
+          slo: payment_confirmation
+        expr: |
+          sum by (env) (rate(flashmart_payment_confirmation_seconds_bucket{le="120.0"}[5m]))
+
+      # good / valid. clamp_max: at the edge of the window a confirmation can be counted before its
+      # payment, so the ratio can exceed 1 for a moment (payments spec section 5.4).
+      - record: slo:sli:ratio_rate5m
+        expr: clamp_max(slo:good_events:rate5m / (slo:valid_events:rate5m > 0), 1)
+
+  - name: slo-objectives
+    rules:
+      - record: slo:objective:ratio
+        labels:
+          slo: browse_availability
+        expr: vector(0.995)
+      - record: slo:objective:ratio
+        labels:
+          slo: browse_latency
+        expr: vector(0.95)
+      - record: slo:objective:ratio
+        labels:
+          slo: checkout_availability
+        expr: vector(0.99)
+      - record: slo:objective:ratio
+        labels:
+          slo: checkout_latency
+        expr: vector(0.95)
+      - record: slo:objective:ratio
+        labels:
+          slo: payment_confirmation
+        expr: vector(0.99)

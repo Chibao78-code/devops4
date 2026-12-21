@@ -1,0 +1,40 @@
+# Business recording rules (plan S2-03) for the Business dashboard (S2-05): orders, payments and
+# revenue per second over 5 minutes (the dashboard shows them per minute), from the counters of
+# architecture.md section 7.2. The gauges of the worker (stock, oversold units, stuck orders) are read
+# directly: they need no rate.
+# Tests: observability/prometheus/tests/business.rules.test.yml.
+groups:
+  - name: business
+    rules:
+      - record: env:flashmart_orders_created:rate5m
+        expr: sum by (env) (rate(flashmart_orders_created_total[5m]))
+      - record: env:flashmart_orders_paid:rate5m
+        expr: sum by (env) (rate(flashmart_orders_paid_total[5m]))
+      # Closed without payment: expired (worker), payment_failed (api).
+      - record: env_reason:flashmart_orders_closed:rate5m
+        expr: sum by (env, reason) (rate(flashmart_orders_closed_total[5m]))
+      - record: env:flashmart_revenue_vnd:rate5m
+        expr: sum by (env) (rate(flashmart_revenue_vnd_total[5m]))
+      # Refused with a 4xx: out_of_stock, rate_limited, invalid.
+      - record: env_reason:flashmart_checkout_rejected:rate5m
+        expr: sum by (env, reason) (rate(flashmart_checkout_rejected_total[5m]))
+      # processed, duplicate (idempotency at work), invalid_signature.
+      - record: env_result:flashmart_payment_callbacks:rate5m
+        expr: sum by (env, result) (rate(flashmart_payment_callbacks_total[5m]))
+      # Sessions completed at the gateway: succeeded, failed.
+      - record: env_status:flashmart_payment_sessions_completed:rate5m
+        expr: sum by (env, status) (rate(flashmart_payment_sessions_completed_total[5m]))
+      # Paid orders per created order over 30 minutes, the window of alert CheckoutSuccessRateLow
+      # (plan.md section 6). A paid order may have been created before the window, so this is a
+      # trend, not an exact conversion rate.
+      - record: env:flashmart_orders_paid_per_created:ratio_rate30m
+        expr: |
+          sum by (env) (rate(flashmart_orders_paid_total[30m]))
+          /
+          (sum by (env) (rate(flashmart_orders_created_total[30m])) > 0)
+      # Admin activity (S1-08): logins by result (success, failure, rate_limited, invalid) and
+      # committed changes by action, for alert AdminLoginFailuresHigh later (S4-13).
+      - record: env_result:flashmart_admin_login_attempts:rate5m
+        expr: sum by (env, result) (rate(flashmart_admin_login_attempts_total[5m]))
+      - record: env_action:flashmart_admin_actions:rate5m
+        expr: sum by (env, action) (rate(flashmart_admin_actions_total[5m]))

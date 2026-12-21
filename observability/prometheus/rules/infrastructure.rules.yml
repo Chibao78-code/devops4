@@ -1,0 +1,61 @@
+# Host and container recording rules (plan S2-03) for the Infrastructure dashboard (S2-05), from
+# node_exporter and cAdvisor (S2-02). Names follow the node-mixin of node_exporter
+# (instance:node_cpu_utilisation:rate5m...). On Docker Desktop the host is Docker Desktop's Linux VM
+# (architecture.md section 13). cAdvisor series are already limited to the Compose project
+# flashmart by the scrape job (prometheus.yml).
+# Tests: observability/prometheus/tests/infrastructure.rules.test.yml.
+groups:
+  - name: node
+    rules:
+      # Share of CPU time busy (0 to 1): all modes but idle, iowait and steal, averaged over CPUs.
+      - record: instance:node_cpu_utilisation:rate5m
+        expr: |
+          1 - avg without (cpu) (
+            sum without (mode) (rate(node_cpu_seconds_total{mode=~"idle|iowait|steal"}[5m]))
+          )
+      - record: instance:node_load1_per_cpu:ratio
+        expr: node_load1 / count without (cpu, mode) (node_cpu_seconds_total{mode="idle"})
+      - record: instance:node_memory_utilisation:ratio
+        expr: 1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)
+      # Free space per mount point (0 to 1), real file systems only.
+      - record: instance_mountpoint:node_filesystem_avail_bytes:ratio
+        expr: |
+          node_filesystem_avail_bytes{fstype!~"tmpfs|ramfs|squashfs|overlay|nsfs|fuse.*"}
+          /
+          node_filesystem_size_bytes{fstype!~"tmpfs|ramfs|squashfs|overlay|nsfs|fuse.*"}
+      - record: instance:node_network_receive_bytes_excluding_lo:rate5m
+        expr: sum without (device) (rate(node_network_receive_bytes_total{device!="lo"}[5m]))
+      - record: instance:node_network_transmit_bytes_excluding_lo:rate5m
+        expr: sum without (device) (rate(node_network_transmit_bytes_total{device!="lo"}[5m]))
+      # Share of time each disk was busy (0 to 1).
+      - record: instance_device:node_disk_io_time_seconds:rate5m
+        expr: rate(node_disk_io_time_seconds_total[5m])
+
+  # Per container (name is the container name, compose_service its Compose service).
+  - name: containers
+    rules:
+      - record: name:container_cpu_usage_seconds:rate5m
+        expr: |
+          sum by (env, name, compose_service) (rate(container_cpu_usage_seconds_total{name!=""}[5m]))
+      # Working set per memory limit (alert ContainerMemoryNearLimit, S4-03). Containers without a
+      # limit report 0 and are left out.
+      - record: name:container_memory_working_set_per_limit:ratio
+        expr: |
+          sum by (env, name, compose_service) (container_memory_working_set_bytes{name!=""})
+          /
+          (sum by (env, name, compose_service) (container_spec_memory_limit_bytes{name!=""}) > 0)
+      - record: name:container_network_receive_bytes:rate5m
+        expr: |
+          sum by (env, name, compose_service) (
+            rate(container_network_receive_bytes_total{name!=""}[5m])
+          )
+      - record: name:container_network_transmit_bytes:rate5m
+        expr: |
+          sum by (env, name, compose_service) (
+            rate(container_network_transmit_bytes_total{name!=""}[5m])
+          )
+      # Restarts: a restarted container keeps its name and gets a new start time
+      # (alert ContainerRestarted, S4-03).
+      - record: name:container_start_time_seconds:changes10m
+        expr: |
+          sum by (env, name, compose_service) (changes(container_start_time_seconds{name!=""}[10m]))

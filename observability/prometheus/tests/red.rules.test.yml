@@ -1,0 +1,308 @@
+# promtool test rules observability/prometheus/tests/red.rules.test.yml (plan S2-03, CI observability.yml)
+# Inputs are the series as Prometheus stores them: target labels added (env, service, job, instance)
+# and le as a float ("1.0"). One step is 15 s, so "+3" per step is 0.2 per second.
+rule_files:
+  - ../rules/red.rules.yml
+
+evaluation_interval: 30s
+
+tests:
+  - name: HTTP RED of the apps and the gateway
+    interval: 15s
+    input_series:
+      # api: 9 GET /api/public/products per step (0.6/s), 6 of them under 50 ms, all under 100 ms.
+      - series: 'http_server_request_duration_seconds_count{env="local",service="api",job="api",instance="api:9402",method="GET",route="/api/public/products",status_code="200"}'
+        values: '0+9x80'
+      - series: 'http_server_request_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",method="GET",route="/api/public/products",status_code="200",le="0.05"}'
+        values: '0+6x80'
+      - series: 'http_server_request_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",method="GET",route="/api/public/products",status_code="200",le="0.1"}'
+        values: '0+9x80'
+      - series: 'http_server_request_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",method="GET",route="/api/public/products",status_code="200",le="0.25"}'
+        values: '0+9x80'
+      - series: 'http_server_request_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",method="GET",route="/api/public/products",status_code="200",le="+Inf"}'
+        values: '0+9x80'
+      # api: 1 POST /api/orders answered 500 per step, between 100 and 250 ms.
+      - series: 'http_server_request_duration_seconds_count{env="local",service="api",job="api",instance="api:9402",method="POST",route="/api/orders",status_code="500"}'
+        values: '0+1x80'
+      - series: 'http_server_request_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",method="POST",route="/api/orders",status_code="500",le="0.05"}'
+        values: '0+0x80'
+      - series: 'http_server_request_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",method="POST",route="/api/orders",status_code="500",le="0.1"}'
+        values: '0+0x80'
+      - series: 'http_server_request_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",method="POST",route="/api/orders",status_code="500",le="0.25"}'
+        values: '0+1x80'
+      - series: 'http_server_request_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",method="POST",route="/api/orders",status_code="500",le="+Inf"}'
+        values: '0+1x80'
+      # payment-mock: no request during the window (the counter does not move).
+      - series: 'http_server_request_duration_seconds_count{env="local",service="payment-mock",job="payment-mock",instance="payment-mock:9404",method="GET",route="/pay/:session_id",status_code="200"}'
+        values: '5+0x80'
+      - series: 'http_server_request_duration_seconds_bucket{env="local",service="payment-mock",job="payment-mock",instance="payment-mock:9404",method="GET",route="/pay/:session_id",status_code="200",le="+Inf"}'
+        values: '5+0x80'
+      # Caddy: 15 answers 200 (1/s) and 3 answers 502 (0.2/s) per step on the gateway server, and
+      # Prometheus' own scrapes on the metrics server, which are not traffic.
+      - series: 'caddy_http_request_duration_seconds_count{env="local",service="caddy",job="caddy",instance="caddy:9180",server="gateway",handler="request_body",method="GET",code="200"}'
+        values: '0+15x80'
+      - series: 'caddy_http_request_duration_seconds_count{env="local",service="caddy",job="caddy",instance="caddy:9180",server="gateway",handler="request_body",method="POST",code="502"}'
+        values: '0+3x80'
+      - series: 'caddy_http_request_duration_seconds_count{env="local",service="caddy",job="caddy",instance="caddy:9180",server="metrics",handler="subroute",method="GET",code="200"}'
+        values: '0+1x80'
+      - series: 'caddy_http_request_duration_seconds_bucket{env="local",service="caddy",job="caddy",instance="caddy:9180",server="gateway",handler="request_body",method="GET",code="200",le="0.05"}'
+        values: '0+15x80'
+      - series: 'caddy_http_request_duration_seconds_bucket{env="local",service="caddy",job="caddy",instance="caddy:9180",server="gateway",handler="request_body",method="GET",code="200",le="+Inf"}'
+        values: '0+15x80'
+      - series: 'caddy_http_request_duration_seconds_bucket{env="local",service="caddy",job="caddy",instance="caddy:9180",server="metrics",handler="subroute",method="GET",code="200",le="+Inf"}'
+        values: '0+1x80'
+    promql_expr_test:
+      - expr: service_status:http_requests:rate5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'service_status:http_requests:rate5m{env="local",service="api",status_code="200"}'
+            value: 0.6
+          - labels: 'service_status:http_requests:rate5m{env="local",service="api",status_code="500"}'
+            value: 0.06666666666666667
+          - labels: 'service_status:http_requests:rate5m{env="local",service="payment-mock",status_code="200"}'
+            value: 0
+          - labels: 'service_status:http_requests:rate5m{env="local",service="caddy",status_code="200"}'
+            value: 0.9999999999999999
+          - labels: 'service_status:http_requests:rate5m{env="local",service="caddy",status_code="502"}'
+            value: 0.19999999999999998
+      - expr: service:http_requests:rate5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'service:http_requests:rate5m{env="local",service="api"}'
+            value: 0.6666666666666666
+          - labels: 'service:http_requests:rate5m{env="local",service="payment-mock"}'
+            value: 0
+          - labels: 'service:http_requests:rate5m{env="local",service="caddy"}'
+            value: 1.2
+      # payment-mock has no 5xx series at all: 0, not missing.
+      - expr: service:http_errors:rate5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'service:http_errors:rate5m{env="local",service="api"}'
+            value: 0.06666666666666667
+          - labels: 'service:http_errors:rate5m{env="local",service="payment-mock"}'
+            value: 0
+          - labels: 'service:http_errors:rate5m{env="local",service="caddy"}'
+            value: 0.19999999999999998
+      # No ratio without traffic (payment-mock), never NaN.
+      - expr: service:http_errors_per_requests:ratio_rate5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'service:http_errors_per_requests:ratio_rate5m{env="local",service="api"}'
+            value: 0.1
+          - labels: 'service:http_errors_per_requests:ratio_rate5m{env="local",service="caddy"}'
+            value: 0.16666666666666666
+      # api buckets per second: le 0.05 -> 0.4, 0.1 -> 0.6, 0.25 and +Inf -> 0.667.
+      # p50: rank 0.333 in (0, 0.05] = 0.05 * 0.333 / 0.4. p95: rank 0.633 in (0.1, 0.25].
+      - expr: service:http_request_duration_seconds:p50_5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'service:http_request_duration_seconds:p50_5m{env="local",service="api"}'
+            value: 0.04166666666666667
+          - labels: 'service:http_request_duration_seconds:p50_5m{env="local",service="caddy"}'
+            value: 0.025
+      - expr: service:http_request_duration_seconds:p95_5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'service:http_request_duration_seconds:p95_5m{env="local",service="api"}'
+            value: 0.175
+          - labels: 'service:http_request_duration_seconds:p95_5m{env="local",service="caddy"}'
+            value: 0.0475
+      - expr: service:http_request_duration_seconds:p99_5m{service="api"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'service:http_request_duration_seconds:p99_5m{env="local",service="api"}'
+            value: 0.2349999999999999
+      # Per route: GET products alone has le 0.05 -> 0.4, 0.1 -> 0.6: p95 rank 0.57 in (0.05, 0.1].
+      - expr: service_method_route_status:http_requests:rate5m{service="api"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'service_method_route_status:http_requests:rate5m{env="local",service="api",method="GET",route="/api/public/products",status_code="200"}'
+            value: 0.6
+          - labels: 'service_method_route_status:http_requests:rate5m{env="local",service="api",method="POST",route="/api/orders",status_code="500"}'
+            value: 0.06666666666666667
+      - expr: service_method_route:http_request_duration_seconds:p95_5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'service_method_route:http_request_duration_seconds:p95_5m{env="local",service="api",method="GET",route="/api/public/products"}'
+            value: 0.0925
+          - labels: 'service_method_route:http_request_duration_seconds:p95_5m{env="local",service="api",method="POST",route="/api/orders"}'
+            value: 0.24249999999999997
+
+  - name: worker jobs
+    interval: 15s
+    input_series:
+      # email: 3 completed (0.2/s) and 1 retried (0.067/s) per step, none failed for good.
+      - series: 'flashmart_queue_job_duration_seconds_count{env="local",service="worker",job="worker",instance="worker:9403",queue="email",status="completed"}'
+        values: '0+3x80'
+      - series: 'flashmart_queue_job_duration_seconds_count{env="local",service="worker",job="worker",instance="worker:9403",queue="email",status="retried"}'
+        values: '0+1x80'
+      - series: 'flashmart_queue_job_duration_seconds_count{env="local",service="worker",job="worker",instance="worker:9403",queue="email",status="failed"}'
+        values: '0+0x80'
+      # order-expiry: idle.
+      - series: 'flashmart_queue_job_duration_seconds_count{env="local",service="worker",job="worker",instance="worker:9403",queue="order-expiry",status="completed"}'
+        values: '4+0x80'
+      # email buckets: completed 2 under 0.1 s and 3 under 0.25 s; the retried one under 1 s.
+      - series: 'flashmart_queue_job_duration_seconds_bucket{env="local",service="worker",job="worker",instance="worker:9403",queue="email",status="completed",le="0.1"}'
+        values: '0+2x80'
+      - series: 'flashmart_queue_job_duration_seconds_bucket{env="local",service="worker",job="worker",instance="worker:9403",queue="email",status="completed",le="0.25"}'
+        values: '0+3x80'
+      - series: 'flashmart_queue_job_duration_seconds_bucket{env="local",service="worker",job="worker",instance="worker:9403",queue="email",status="completed",le="1.0"}'
+        values: '0+3x80'
+      - series: 'flashmart_queue_job_duration_seconds_bucket{env="local",service="worker",job="worker",instance="worker:9403",queue="email",status="completed",le="+Inf"}'
+        values: '0+3x80'
+      - series: 'flashmart_queue_job_duration_seconds_bucket{env="local",service="worker",job="worker",instance="worker:9403",queue="email",status="retried",le="0.1"}'
+        values: '0+0x80'
+      - series: 'flashmart_queue_job_duration_seconds_bucket{env="local",service="worker",job="worker",instance="worker:9403",queue="email",status="retried",le="0.25"}'
+        values: '0+0x80'
+      - series: 'flashmart_queue_job_duration_seconds_bucket{env="local",service="worker",job="worker",instance="worker:9403",queue="email",status="retried",le="1.0"}'
+        values: '0+1x80'
+      - series: 'flashmart_queue_job_duration_seconds_bucket{env="local",service="worker",job="worker",instance="worker:9403",queue="email",status="retried",le="+Inf"}'
+        values: '0+1x80'
+      - series: 'flashmart_queue_job_duration_seconds_bucket{env="local",service="worker",job="worker",instance="worker:9403",queue="order-expiry",status="completed",le="+Inf"}'
+        values: '4+0x80'
+    promql_expr_test:
+      - expr: service_queue_status:flashmart_queue_job_attempts:rate5m{queue="email"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'service_queue_status:flashmart_queue_job_attempts:rate5m{env="local",service="worker",queue="email",status="completed"}'
+            value: 0.19999999999999998
+          - labels: 'service_queue_status:flashmart_queue_job_attempts:rate5m{env="local",service="worker",queue="email",status="retried"}'
+            value: 0.06666666666666667
+          - labels: 'service_queue_status:flashmart_queue_job_attempts:rate5m{env="local",service="worker",queue="email",status="failed"}'
+            value: 0
+      # 1 failed attempt in 4; nothing for the idle queue.
+      - expr: service_queue:flashmart_queue_job_errors_per_attempts:ratio_rate5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'service_queue:flashmart_queue_job_errors_per_attempts:ratio_rate5m{env="local",service="worker",queue="email"}'
+            value: 0.25
+      # Buckets per second: 0.1 -> 0.133, 0.25 -> 0.2, 1.0 -> 0.267: rank 0.253 in (0.25, 1.0].
+      - expr: service_queue:flashmart_queue_job_duration_seconds:p95_5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'service_queue:flashmart_queue_job_duration_seconds:p95_5m{env="local",service="worker",queue="email"}'
+            value: 0.8499999999999996
+
+  - name: dependencies seen by the services
+    interval: 15s
+    input_series:
+      # api -> payment-mock create_session: 8 success, 1 error, 1 timeout per step.
+      - series: 'flashmart_http_client_request_duration_seconds_count{env="local",service="api",job="api",instance="api:9402",target="payment-mock",operation="create_session",outcome="success"}'
+        values: '0+8x80'
+      - series: 'flashmart_http_client_request_duration_seconds_count{env="local",service="api",job="api",instance="api:9402",target="payment-mock",operation="create_session",outcome="error"}'
+        values: '0+1x80'
+      - series: 'flashmart_http_client_request_duration_seconds_count{env="local",service="api",job="api",instance="api:9402",target="payment-mock",operation="create_session",outcome="timeout"}'
+        values: '0+1x80'
+      - series: 'flashmart_http_client_request_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",target="payment-mock",operation="create_session",outcome="success",le="0.25"}'
+        values: '0+8x80'
+      - series: 'flashmart_http_client_request_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",target="payment-mock",operation="create_session",outcome="success",le="10.0"}'
+        values: '0+8x80'
+      - series: 'flashmart_http_client_request_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",target="payment-mock",operation="create_session",outcome="success",le="+Inf"}'
+        values: '0+8x80'
+      - series: 'flashmart_http_client_request_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",target="payment-mock",operation="create_session",outcome="error",le="0.25"}'
+        values: '0+1x80'
+      - series: 'flashmart_http_client_request_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",target="payment-mock",operation="create_session",outcome="error",le="10.0"}'
+        values: '0+1x80'
+      - series: 'flashmart_http_client_request_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",target="payment-mock",operation="create_session",outcome="error",le="+Inf"}'
+        values: '0+1x80'
+      - series: 'flashmart_http_client_request_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",target="payment-mock",operation="create_session",outcome="timeout",le="0.25"}'
+        values: '0+0x80'
+      - series: 'flashmart_http_client_request_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",target="payment-mock",operation="create_session",outcome="timeout",le="10.0"}'
+        values: '0+1x80'
+      - series: 'flashmart_http_client_request_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",target="payment-mock",operation="create_session",outcome="timeout",le="+Inf"}'
+        values: '0+1x80'
+      # payment-mock -> api payment_callback: only successes.
+      - series: 'flashmart_http_client_request_duration_seconds_count{env="local",service="payment-mock",job="payment-mock",instance="payment-mock:9404",target="api",operation="payment_callback",outcome="success"}'
+        values: '0+3x80'
+      # api queries and Redis commands.
+      - series: 'flashmart_db_query_duration_seconds_count{env="local",service="api",job="api",instance="api:9402",query="order_insert"}'
+        values: '0+3x80'
+      - series: 'flashmart_db_query_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",query="order_insert",le="0.005"}'
+        values: '0+1x80'
+      - series: 'flashmart_db_query_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",query="order_insert",le="0.01"}'
+        values: '0+3x80'
+      - series: 'flashmart_db_query_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",query="order_insert",le="+Inf"}'
+        values: '0+3x80'
+      - series: 'flashmart_redis_command_duration_seconds_count{env="local",service="api",job="api",instance="api:9402",command="get"}'
+        values: '0+6x80'
+      - series: 'flashmart_redis_command_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",command="get",le="0.001"}'
+        values: '0+6x80'
+      - series: 'flashmart_redis_command_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",command="get",le="+Inf"}'
+        values: '0+6x80'
+      # Cache: product 6 hits, 2 misses, 1 error per step; product_list only misses.
+      - series: 'flashmart_cache_requests_total{env="local",service="api",job="api",instance="api:9402",cache="product",result="hit"}'
+        values: '0+6x80'
+      - series: 'flashmart_cache_requests_total{env="local",service="api",job="api",instance="api:9402",cache="product",result="miss"}'
+        values: '0+2x80'
+      - series: 'flashmart_cache_requests_total{env="local",service="api",job="api",instance="api:9402",cache="product",result="error"}'
+        values: '0+1x80'
+      - series: 'flashmart_cache_requests_total{env="local",service="api",job="api",instance="api:9402",cache="product_list",result="miss"}'
+        values: '0+3x80'
+      - series: 'flashmart_queue_enqueue_failures_total{env="local",service="api",job="api",instance="api:9402",queue="order-expiry"}'
+        values: '0+0x80'
+      - series: 'flashmart_ratelimit_errors_total{env="local",service="api",job="api",instance="api:9402",limiter="orders"}'
+        values: '0+3x80'
+      - series: 'process_cpu_seconds_total{env="local",service="api",job="api",instance="api:9402"}'
+        values: '0+1.5x80'
+    promql_expr_test:
+      - expr: service_target_operation_outcome:flashmart_http_client_requests:rate5m{outcome="success"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'service_target_operation_outcome:flashmart_http_client_requests:rate5m{env="local",service="api",target="payment-mock",operation="create_session",outcome="success"}'
+            value: 0.5333333333333333
+          - labels: 'service_target_operation_outcome:flashmart_http_client_requests:rate5m{env="local",service="payment-mock",target="api",operation="payment_callback",outcome="success"}'
+            value: 0.19999999999999998
+      # Errors and timeouts both count; a call without failures reads 0.
+      - expr: service_target_operation:flashmart_http_client_errors_per_requests:ratio_rate5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'service_target_operation:flashmart_http_client_errors_per_requests:ratio_rate5m{env="local",service="api",target="payment-mock",operation="create_session"}'
+            value: 0.2
+          - labels: 'service_target_operation:flashmart_http_client_errors_per_requests:ratio_rate5m{env="local",service="payment-mock",target="api",operation="payment_callback"}'
+            value: 0
+      # Buckets per second: 0.25 -> 0.6, 10.0 -> 0.667: rank 0.633 in (0.25, 10.0].
+      - expr: service_target_operation:flashmart_http_client_request_duration_seconds:p95_5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'service_target_operation:flashmart_http_client_request_duration_seconds:p95_5m{env="local",service="api",target="payment-mock",operation="create_session"}'
+            value: 5.125
+      - expr: service_query:flashmart_db_queries:rate5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'service_query:flashmart_db_queries:rate5m{env="local",service="api",query="order_insert"}'
+            value: 0.19999999999999998
+      # Buckets per second: 0.005 -> 0.067, 0.01 -> 0.2: rank 0.19 in (0.005, 0.01].
+      - expr: service_query:flashmart_db_query_duration_seconds:p95_5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'service_query:flashmart_db_query_duration_seconds:p95_5m{env="local",service="api",query="order_insert"}'
+            value: 0.009625000000000002
+      - expr: service_command:flashmart_redis_command_duration_seconds:p95_5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'service_command:flashmart_redis_command_duration_seconds:p95_5m{env="local",service="api",command="get"}'
+            value: 0.00095
+      # 6 hits in 9 lookups; a cache with only misses reads 0.
+      - expr: service_cache:flashmart_cache_hits_per_requests:ratio_rate5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'service_cache:flashmart_cache_hits_per_requests:ratio_rate5m{env="local",service="api",cache="product"}'
+            value: 0.6666666666666666
+          - labels: 'service_cache:flashmart_cache_hits_per_requests:ratio_rate5m{env="local",service="api",cache="product_list"}'
+            value: 0
+      - expr: service_queue:flashmart_queue_enqueue_failures:rate5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'service_queue:flashmart_queue_enqueue_failures:rate5m{env="local",service="api",queue="order-expiry"}'
+            value: 0
+      - expr: service_limiter:flashmart_ratelimit_errors:rate5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'service_limiter:flashmart_ratelimit_errors:rate5m{env="local",service="api",limiter="orders"}'
+            value: 0.19999999999999998
+      - expr: service:process_cpu_seconds:rate5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'service:process_cpu_seconds:rate5m{env="local",service="api"}'
+            value: 0.09999999999999999

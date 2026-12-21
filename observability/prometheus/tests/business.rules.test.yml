@@ -1,0 +1,99 @@
+# promtool test rules observability/prometheus/tests/business.rules.test.yml (plan S2-03)
+# One step is 15 s, so "+3" per step is 0.2 per second (12 per minute).
+rule_files:
+  - ../rules/business.rules.yml
+
+evaluation_interval: 30s
+
+tests:
+  - name: orders, payments and revenue
+    interval: 15s
+    input_series:
+      - series: 'flashmart_orders_created_total{env="local",service="api",job="api",instance="api:9402"}'
+        values: '0+3x160'
+      - series: 'flashmart_orders_paid_total{env="local",service="api",job="api",instance="api:9402"}'
+        values: '0+1x160'
+      - series: 'flashmart_revenue_vnd_total{env="local",service="api",job="api",instance="api:9402"}'
+        values: '0+150000x160'
+      # The worker expires orders, the api closes failed payments: one series each.
+      - series: 'flashmart_orders_closed_total{env="local",service="worker",job="worker",instance="worker:9403",reason="expired"}'
+        values: '0+2x160'
+      - series: 'flashmart_orders_closed_total{env="local",service="api",job="api",instance="api:9402",reason="payment_failed"}'
+        values: '0+0x160'
+      - series: 'flashmart_checkout_rejected_total{env="local",service="api",job="api",instance="api:9402",reason="out_of_stock"}'
+        values: '0+3x160'
+      - series: 'flashmart_payment_callbacks_total{env="local",service="api",job="api",instance="api:9402",result="duplicate"}'
+        values: '0+0.75x160'
+      - series: 'flashmart_payment_sessions_completed_total{env="local",service="payment-mock",job="payment-mock",instance="payment-mock:9404",status="succeeded"}'
+        values: '0+1x160'
+      - series: 'flashmart_admin_login_attempts_total{env="local",service="api",job="api",instance="api:9402",result="failure"}'
+        values: '0+3x160'
+      - series: 'flashmart_admin_actions_total{env="local",service="api",job="api",instance="api:9402",action="product_update"}'
+        values: '0+0x160'
+    promql_expr_test:
+      - expr: env:flashmart_orders_created:rate5m
+        eval_time: 30m
+        exp_samples:
+          - labels: 'env:flashmart_orders_created:rate5m{env="local"}'
+            value: 0.19999999999999998
+      - expr: env:flashmart_orders_paid:rate5m
+        eval_time: 30m
+        exp_samples:
+          - labels: 'env:flashmart_orders_paid:rate5m{env="local"}'
+            value: 0.06666666666666667
+      - expr: env:flashmart_revenue_vnd:rate5m
+        eval_time: 30m
+        exp_samples:
+          - labels: 'env:flashmart_revenue_vnd:rate5m{env="local"}'
+            value: 9999.999999999998
+      # Both sources of closed orders end up under one env, by reason.
+      - expr: env_reason:flashmart_orders_closed:rate5m
+        eval_time: 30m
+        exp_samples:
+          - labels: 'env_reason:flashmart_orders_closed:rate5m{env="local",reason="expired"}'
+            value: 0.13333333333333333
+          - labels: 'env_reason:flashmart_orders_closed:rate5m{env="local",reason="payment_failed"}'
+            value: 0
+      - expr: env_reason:flashmart_checkout_rejected:rate5m
+        eval_time: 30m
+        exp_samples:
+          - labels: 'env_reason:flashmart_checkout_rejected:rate5m{env="local",reason="out_of_stock"}'
+            value: 0.19999999999999998
+      - expr: env_result:flashmart_payment_callbacks:rate5m
+        eval_time: 30m
+        exp_samples:
+          - labels: 'env_result:flashmart_payment_callbacks:rate5m{env="local",result="duplicate"}'
+            value: 0.049999999999999996
+      - expr: env_status:flashmart_payment_sessions_completed:rate5m
+        eval_time: 30m
+        exp_samples:
+          - labels: 'env_status:flashmart_payment_sessions_completed:rate5m{env="local",status="succeeded"}'
+            value: 0.06666666666666667
+      # 1 paid per 3 created over 30 minutes.
+      - expr: env:flashmart_orders_paid_per_created:ratio_rate30m
+        eval_time: 30m
+        exp_samples:
+          - labels: 'env:flashmart_orders_paid_per_created:ratio_rate30m{env="local"}'
+            value: 0.33333333333333337
+      - expr: env_result:flashmart_admin_login_attempts:rate5m
+        eval_time: 30m
+        exp_samples:
+          - labels: 'env_result:flashmart_admin_login_attempts:rate5m{env="local",result="failure"}'
+            value: 0.19999999999999998
+      - expr: env_action:flashmart_admin_actions:rate5m
+        eval_time: 30m
+        exp_samples:
+          - labels: 'env_action:flashmart_admin_actions:rate5m{env="local",action="product_update"}'
+            value: 0
+
+  - name: no conversion ratio without orders
+    interval: 15s
+    input_series:
+      - series: 'flashmart_orders_created_total{env="local",service="api",job="api",instance="api:9402"}'
+        values: '7+0x160'
+      - series: 'flashmart_orders_paid_total{env="local",service="api",job="api",instance="api:9402"}'
+        values: '3+0x160'
+    promql_expr_test:
+      - expr: env:flashmart_orders_paid_per_created:ratio_rate30m
+        eval_time: 40m
+        exp_samples: []

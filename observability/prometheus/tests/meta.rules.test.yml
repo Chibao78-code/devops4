@@ -1,0 +1,87 @@
+# promtool test rules observability/prometheus/tests/meta.rules.test.yml (plan S2-03, S2-08)
+# One step is 15 s.
+rule_files:
+  - ../rules/meta.rules.yml
+
+evaluation_interval: 30s
+
+tests:
+  - name: targets and their limits
+    interval: 15s
+    input_series:
+      # api uses 600 of its 3000 samples; a target that exposed 4500 was refused.
+      - series: 'scrape_samples_scraped{env="local",service="api",job="api",instance="api:9402"}'
+        values: '600x40'
+      - series: 'scrape_sample_limit{env="local",service="api",job="api",instance="api:9402"}'
+        values: '3000x40'
+      - series: 'scrape_samples_post_metric_relabeling{env="local",service="api",job="api",instance="api:9402"}'
+        values: '600x40'
+      - series: 'scrape_samples_scraped{env="local",service="api",job="api",instance="bomb:19199"}'
+        values: '4500x40'
+      - series: 'scrape_sample_limit{env="local",service="api",job="api",instance="bomb:19199"}'
+        values: '3000x40'
+      # A job without a limit (0) gets no ratio.
+      - series: 'scrape_samples_scraped{env="local",service="x",job="x",instance="x:1"}'
+        values: '10x40'
+      - series: 'scrape_sample_limit{env="local",service="x",job="x",instance="x:1"}'
+        values: '0x40'
+      - series: 'scrape_samples_post_metric_relabeling{env="local",service="worker",job="worker",instance="worker:9403"}'
+        values: '500x40'
+      - series: 'prometheus_tsdb_head_samples_appended_total{env="local",service="prometheus",job="prometheus",instance="localhost:9090"}'
+        values: '0+1500x40'
+      - series: 'prometheus_target_scrapes_exceeded_sample_limit_total{env="local",service="prometheus",job="prometheus",instance="localhost:9090"}'
+        values: '0+1x40'
+      - series: 'prometheus_target_scrape_pool_exceeded_label_limits_total{env="local",service="prometheus",job="prometheus",instance="localhost:9090"}'
+        values: '0+0x40'
+      - series: 'prometheus_rule_evaluation_failures_total{env="local",service="prometheus",job="prometheus",instance="localhost:9090",rule_group="/etc/prometheus/rules/red.rules.yml;red-http"}'
+        values: '0+0x40'
+      - series: 'prometheus_sd_file_read_errors_total{env="local",service="prometheus",job="prometheus",instance="localhost:9090"}'
+        values: '0+0x40'
+      - series: 'grafana_http_request_duration_seconds_count{env="local",service="grafana",job="grafana",instance="grafana:3000",handler="/api/health",method="GET",status_code="200",status_source="server",slo_group="high-fast"}'
+        values: '0+3x40'
+    promql_expr_test:
+      - expr: instance:scrape_samples_per_sample_limit:ratio
+        eval_time: 5m
+        exp_samples:
+          - labels: 'instance:scrape_samples_per_sample_limit:ratio{env="local",service="api",job="api",instance="api:9402"}'
+            value: 0.2
+          - labels: 'instance:scrape_samples_per_sample_limit:ratio{env="local",service="api",job="api",instance="bomb:19199"}'
+            value: 1.5
+      - expr: env_job:scrape_samples_post_metric_relabeling:sum
+        eval_time: 5m
+        exp_samples:
+          - labels: 'env_job:scrape_samples_post_metric_relabeling:sum{env="local",job="api"}'
+            value: 600
+          - labels: 'env_job:scrape_samples_post_metric_relabeling:sum{env="local",job="worker"}'
+            value: 500
+      - expr: env:prometheus_tsdb_head_samples_appended:rate5m
+        eval_time: 5m
+        exp_samples:
+          - labels: 'env:prometheus_tsdb_head_samples_appended:rate5m{env="local"}'
+            value: 99.99999999999999
+      # One refused scrape every 15 s.
+      - expr: env:prometheus_target_scrapes_exceeded_sample_limit:rate5m
+        eval_time: 5m
+        exp_samples:
+          - labels: 'env:prometheus_target_scrapes_exceeded_sample_limit:rate5m{env="local"}'
+            value: 0.06666666666666667
+      - expr: env:prometheus_target_scrape_pool_exceeded_label_limits:rate5m
+        eval_time: 5m
+        exp_samples:
+          - labels: 'env:prometheus_target_scrape_pool_exceeded_label_limits:rate5m{env="local"}'
+            value: 0
+      - expr: env:prometheus_rule_evaluation_failures:rate5m
+        eval_time: 5m
+        exp_samples:
+          - labels: 'env:prometheus_rule_evaluation_failures:rate5m{env="local"}'
+            value: 0
+      - expr: env:prometheus_sd_file_read_errors:rate5m
+        eval_time: 5m
+        exp_samples:
+          - labels: 'env:prometheus_sd_file_read_errors:rate5m{env="local"}'
+            value: 0
+      - expr: env_status_code:grafana_http_requests:rate5m
+        eval_time: 5m
+        exp_samples:
+          - labels: 'env_status_code:grafana_http_requests:rate5m{env="local",status_code="200"}'
+            value: 0.19999999999999998

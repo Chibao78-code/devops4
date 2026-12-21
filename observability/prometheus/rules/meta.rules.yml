@@ -1,0 +1,35 @@
+# Meta-monitoring recording rules (plan S2-03, S2-08) for the Meta-monitoring dashboard (S2-05): is
+# the monitoring itself healthy, and how close each target is to its limits.
+# Tests: observability/prometheus/tests/meta.rules.test.yml.
+groups:
+  - name: meta-scrape
+    rules:
+      # Samples of the last scrape per sample_limit (scrape_sample_limit comes from
+      # extra_scrape_metrics). Above 1 the target is refused: up == 0 and nothing of that scrape is
+      # stored, while scrape_samples_scraped still shows how many samples it exposed.
+      - record: instance:scrape_samples_per_sample_limit:ratio
+        expr: scrape_samples_scraped / (scrape_sample_limit > 0)
+      # Series per job: the samples a job's targets exposed at their last scrape (the cardinality
+      # view of S2-06 and S3-08, without a costly count over every series).
+      - record: env_job:scrape_samples_post_metric_relabeling:sum
+        expr: sum by (env, job) (scrape_samples_post_metric_relabeling)
+
+  - name: meta-prometheus
+    rules:
+      - record: env:prometheus_tsdb_head_samples_appended:rate5m
+        expr: sum by (env) (rate(prometheus_tsdb_head_samples_appended_total[5m]))
+      # Scrapes refused for sample_limit or label_limit (alert ScrapeSampleLimitHit, S4-03). The
+      # counters have no target label: up == 0 and the target's last error say which one.
+      - record: env:prometheus_target_scrapes_exceeded_sample_limit:rate5m
+        expr: sum by (env) (rate(prometheus_target_scrapes_exceeded_sample_limit_total[5m]))
+      - record: env:prometheus_target_scrape_pool_exceeded_label_limits:rate5m
+        expr: sum by (env) (rate(prometheus_target_scrape_pool_exceeded_label_limits_total[5m]))
+      - record: env:prometheus_rule_evaluation_failures:rate5m
+        expr: sum by (env) (rate(prometheus_rule_evaluation_failures_total[5m]))
+      - record: env:prometheus_sd_file_read_errors:rate5m
+        expr: sum by (env) (rate(prometheus_sd_file_read_errors_total[5m]))
+
+  - name: meta-grafana
+    rules:
+      - record: env_status_code:grafana_http_requests:rate5m
+        expr: sum by (env, status_code) (rate(grafana_http_request_duration_seconds_count[5m]))
