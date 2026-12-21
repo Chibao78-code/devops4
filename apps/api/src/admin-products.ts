@@ -6,8 +6,9 @@
 // Stock moves by a delta on both initial and available (D18), so initial - available stays the
 // number of units held by pending orders or sold, and the InventoryOversold formula (sold - initial)
 // still means a real oversell. A delta that would take available below 0 is refused with 409.
-// Only after the commit: DEL Redis product:{id}, then the cdn-invalidation job (one at once for a
-// product change, two delayed ones at starts_at and ends_at for a flash sale), then one audit line.
+// Only after the commit: DEL Redis product:{id}, then the cdn-invalidation jobs (one at once for a
+// product change; for a flash sale one at once and two delayed ones at starts_at and ends_at), then
+// one audit line.
 // Neither the DEL nor the enqueue can fail the request, since the change is saved: the response says
 // cdn_invalidation "enqueue_failed" so the admin page can warn (BR-A52, BR-A53).
 import type { JobProducer } from '@flashmart/jobs';
@@ -102,6 +103,7 @@ export interface AdminProductUpdate extends AdminProductView {
 }
 
 export interface FlashSaleCreated extends AdminFlashSale {
+  /** `scheduled` when all three cdn-invalidation jobs were added (D5, D35), else `enqueue_failed`. */
   cdn_invalidation: 'scheduled' | 'enqueue_failed';
 }
 
@@ -358,12 +360,21 @@ export class AdminProducts {
       return { product: locked, sale: created };
     });
 
+    const committedAt = new Date();
     // The cached product view shows the running or next sale, so it is stale from now on (BR-A43).
     await this.#dropCachedProduct(product.id);
-    // D5: the shown price changes at starts_at and at ends_at; each job runs then, and its
-    // requested_at is that moment, so lag_ms counts from the price change (BR-A51).
-    const queued = await Promise.all(
-      [sale.startsAt, sale.endsAt].map((at) =>
+    // D35: one job at once, so the product page shows the coming sale right away (AC-S1-09-05); its
+    // requested_at is the commit, as for a product change (BR-A50).
+    // D5: the shown price changes again at starts_at and at ends_at; each of those jobs runs then,
+    // and its requested_at is that moment, so lag_ms counts from the price change (BR-A51).
+    // The three requested_at differ, so do the CloudFront CallerReferences made from them (D33).
+    const queued = await Promise.all([
+      jobs.enqueueCdnInvalidation({
+        productId: product.id,
+        reason: 'flash_sale',
+        requestedAt: committedAt,
+      }),
+      ...[sale.startsAt, sale.endsAt].map((at) =>
         jobs.enqueueCdnInvalidation({
           productId: product.id,
           reason: 'flash_sale',
@@ -371,7 +382,7 @@ export class AdminProducts {
           runAt: at,
         }),
       ),
-    );
+    ]);
     const cdnInvalidation = queued.every(Boolean) ? 'scheduled' : 'enqueue_failed';
     metrics.adminActions.inc({ action: 'flash_sale_create' });
     const view = toFlashSale(sale);

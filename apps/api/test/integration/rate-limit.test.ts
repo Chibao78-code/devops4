@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { after, before, beforeEach, describe, it } from 'node:test';
-import type { AdminProductUpdate } from '../../src/admin-products.ts';
+import type { AdminProductUpdate, FlashSaleCreated } from '../../src/admin-products.ts';
 import { rateLimitKey } from '../../src/rate-limit.ts';
 import {
   adminRequest,
@@ -269,6 +269,44 @@ describe('when Redis is down (BR-A26, BR-A52, BR-A53; AC-S1-08-14, AC-S1-08-15)'
     assert.equal(enqueueFailed?.['queue'], 'cdn-invalidation');
     assert.equal(enqueueFailed?.['product_id'], target.id);
     const [audit] = log.events('admin.product.updated');
+    assert.equal(audit?.['cdn_invalidation'], 'enqueue_failed');
+  });
+
+  it('saves a flash sale and answers 201 enqueue_failed when none of its three jobs reach Redis', async () => {
+    const log = memoryLogger();
+    const api = await shop({ redisUrl, logger: log.logger });
+    const target = await productRow(api.pool, 'FM-0024');
+    await seedAdmin(api.pool);
+    const token = await adminToken(api);
+
+    const res = await adminRequest(api, 'POST', '/api/admin/flash-sales', {
+      token,
+      body: {
+        product_id: target.id,
+        sale_price_vnd: Math.floor(target.price_vnd / 2),
+        starts_at: new Date(Date.now() + 60_000).toISOString(),
+        ends_at: new Date(Date.now() + 3_600_000).toISOString(),
+        per_order_limit: 1,
+      },
+    });
+    assert.equal(res.status, 201);
+    const sale = (await res.json()) as FlashSaleCreated;
+    assert.equal(sale.cdn_invalidation, 'enqueue_failed');
+    const { rows } = await api.pool.query('SELECT 1 FROM flash_sales WHERE id = $1', [sale.id]);
+    assert.equal(rows.length, 1);
+    assert.equal(
+      await seriesValue(api.metrics, 'flashmart_queue_enqueue_failures_total', {
+        queue: 'cdn-invalidation',
+      }),
+      3,
+    );
+    const failed = log.events('job.enqueue_failed');
+    assert.deepEqual(
+      failed.map((line) => [line['level'], line['queue'], line['product_id']]),
+      Array.from({ length: 3 }, () => ['error', 'cdn-invalidation', target.id]),
+    );
+    assert.equal(log.events('cache.invalidate_failed').length, 1);
+    const [audit] = log.events('admin.flash_sale.created');
     assert.equal(audit?.['cdn_invalidation'], 'enqueue_failed');
   });
 });
