@@ -1,5 +1,6 @@
 // Support for the QA suites (docs/qa/test-cases-sprint-1.md). The api is wired like src/main.ts, as in
 // ./api.ts, but with a logger whose lines the test can read, so tests can check log events too.
+import { JobProducer } from '@flashmart/jobs';
 import {
   closeServer,
   createLogger,
@@ -77,6 +78,12 @@ export async function startQaApi(options: QaApiOptions = {}): Promise<QaApi> {
     await redisReady(redis);
   }
   const apiMetrics = createApiMetrics(metrics.registry, pool);
+  // Real BullMQ queues on the test Redis, like src/main.ts and ./api.ts (S1-07, TL decision D12).
+  const jobs = new JobProducer({
+    connection: redis,
+    logger: logs.logger,
+    registry: metrics.registry,
+  });
   const db = createDatabase(pool);
   const app = createApp({
     logger: logs.logger,
@@ -91,12 +98,14 @@ export async function startQaApi(options: QaApiOptions = {}): Promise<QaApi> {
         timeoutMs: options.paymentTimeoutMs ?? 2_000,
         metrics,
       }),
+      jobs,
     }),
     payments: new Payments({
       db,
       metrics: apiMetrics,
       logger: logs.logger,
       secret: TEST_HMAC_SECRET,
+      jobs,
     }),
   });
   const server = createServer(app);
@@ -109,6 +118,8 @@ export async function startQaApi(options: QaApiOptions = {}): Promise<QaApi> {
     logs,
     async close() {
       await closeServer(server);
+      // The queues share the Redis client, so they close first (as in src/main.ts).
+      await jobs.close();
       await closeRedis(redis);
       if (options.pool === undefined) await pool.end();
     },
@@ -127,7 +138,11 @@ export async function closedPort(): Promise<number> {
 
 /** A pool that has been ended: every query fails at once, like PostgreSQL refusing connections. */
 export async function endedPool(): Promise<Pool> {
-  const pool = createPool(testDatabaseConfig(), createLogger({ service: 'api', env: 'local', version: 'qa', level: 'silent' }), 'flashmart-api-qa');
+  const pool = createPool(
+    testDatabaseConfig(),
+    createLogger({ service: 'api', env: 'local', version: 'qa', level: 'silent' }),
+    'flashmart-api-qa',
+  );
   await pool.end();
   return pool;
 }

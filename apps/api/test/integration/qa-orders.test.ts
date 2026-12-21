@@ -162,7 +162,10 @@ describe('stock under contention (S1-04)', () => {
       const outcomes = await Promise.all(Array.from({ length: 200 }, naiveReserve));
       const sold = outcomes.filter(Boolean).length;
       const { available } = await stock(flash.id);
-      assert.ok(sold > 100 && available < 0, `expected an oversell, got sold ${sold}, available ${available}`);
+      assert.ok(
+        sold > 100 && available < 0,
+        `expected an oversell, got sold ${sold}, available ${available}`,
+      );
     } finally {
       await setStock(flash.id, 100);
     }
@@ -267,7 +270,11 @@ describe('TC-S1-04-07 flash sale price and per-order limit', () => {
     const placed = (await res.json()) as PlacedOrder;
     assert.equal(placed.total_vnd, FLASH_SALE.salePriceVnd + 2 * productA.price_vnd);
     const session = gateway.requests.find((r) => r.body['order_id'] === placed.order_id);
-    assert.equal(session?.body['amount_vnd'], placed.total_vnd, 'the gateway is asked for the total');
+    assert.equal(
+      session?.body['amount_vnd'],
+      placed.total_vnd,
+      'the gateway is asked for the total',
+    );
   });
 
   it('uses the list price and no per-order limit before the sale starts and after it ends', async () => {
@@ -289,7 +296,10 @@ describe('TC-S1-04-07 flash sale price and per-order limit', () => {
         ['not started', '1 hour', '2 hours'],
       ] as const) {
         await move(startsAt, endsAt);
-        const res = await post([{ product_id: flash.id, quantity: 3 }], `qa-fs-${label.replace(' ', '-')}`);
+        const res = await post(
+          [{ product_id: flash.id, quantity: 3 }],
+          `qa-fs-${label.replace(' ', '-')}`,
+        );
         assert.equal(res.status, 201, label);
         const placed = (await res.json()) as PlacedOrder;
         assert.equal(placed.total_vnd, 3 * flash.price_vnd, label);
@@ -345,8 +355,15 @@ describe('TC-S1-04-03 request_id from the request to the order, the gateway call
       [placed.order_id],
     );
     assert.equal(rows[0]?.request_id, id);
-    assert.equal(gateway.requests.find((r) => r.body['order_id'] === placed.order_id)?.requestId, id);
-    assert.ok(api.logs.lines().some((line) => line['request_id'] === id && line['event'] === 'order.created'));
+    assert.equal(
+      gateway.requests.find((r) => r.body['order_id'] === placed.order_id)?.requestId,
+      id,
+    );
+    assert.ok(
+      api.logs
+        .lines()
+        .some((line) => line['request_id'] === id && line['event'] === 'order.created'),
+    );
     assert.ok(!api.logs.text().includes(unsafe), 'the unsafe value never reaches the log');
   });
 
@@ -394,17 +411,66 @@ describe('TC-S1-04-03 request_id from the request to the order, the gateway call
 describe('TC-S1-04-06 request validation at the HTTP boundary', () => {
   it('answers 4xx with private, no-store and calls no gateway for every refused body', async () => {
     const regular = list.filter((p) => p.sku !== FLASH_SALE_SKU);
-    const items = (n: number) => regular.slice(0, n).map((p) => ({ product_id: p.id, quantity: 1 }));
+    const items = (n: number) =>
+      regular.slice(0, n).map((p) => ({ product_id: p.id, quantity: 1 }));
     const json = (body: unknown) => JSON.stringify(body);
-    const cases: [label: string, body: string, contentType: string, status: number, error: string][] = [
+    const cases: [
+      label: string,
+      body: string,
+      contentType: string,
+      status: number,
+      error: string,
+    ][] = [
       ['malformed JSON', '{"customer_ref":', 'application/json', 400, 'invalid_json'],
-      ['17 KB body', json({ customer_ref: 'x', pad: 'y'.repeat(17_000) }), 'application/json', 413, 'payload_too_large'],
-      ['text/plain', json({ customer_ref: 'x', items: items(1) }), 'text/plain', 400, 'invalid_order'],
-      ['SQL-like customer_ref', json({ customer_ref: "' OR 1=1 --", items: items(1) }), 'application/json', 400, 'invalid_order'],
-      ['quantity as a string', json({ customer_ref: 'x', items: [{ product_id: productA.id, quantity: '2' }] }), 'application/json', 400, 'invalid_order'],
-      ['quantity 11', json({ customer_ref: 'x', items: [{ product_id: productA.id, quantity: 11 }] }), 'application/json', 400, 'invalid_order'],
-      ['11 lines', json({ customer_ref: 'x', items: items(11) }), 'application/json', 400, 'invalid_order'],
-      ['customer_ref of 65 characters', json({ customer_ref: 'x'.repeat(65), items: items(1) }), 'application/json', 400, 'invalid_order'],
+      [
+        '17 KB body',
+        json({ customer_ref: 'x', pad: 'y'.repeat(17_000) }),
+        'application/json',
+        413,
+        'payload_too_large',
+      ],
+      [
+        'text/plain',
+        json({ customer_ref: 'x', items: items(1) }),
+        'text/plain',
+        400,
+        'invalid_order',
+      ],
+      [
+        'SQL-like customer_ref',
+        json({ customer_ref: "' OR 1=1 --", items: items(1) }),
+        'application/json',
+        400,
+        'invalid_order',
+      ],
+      [
+        'quantity as a string',
+        json({ customer_ref: 'x', items: [{ product_id: productA.id, quantity: '2' }] }),
+        'application/json',
+        400,
+        'invalid_order',
+      ],
+      [
+        'quantity 11',
+        json({ customer_ref: 'x', items: [{ product_id: productA.id, quantity: 11 }] }),
+        'application/json',
+        400,
+        'invalid_order',
+      ],
+      [
+        '11 lines',
+        json({ customer_ref: 'x', items: items(11) }),
+        'application/json',
+        400,
+        'invalid_order',
+      ],
+      [
+        'customer_ref of 65 characters',
+        json({ customer_ref: 'x'.repeat(65), items: items(1) }),
+        'application/json',
+        400,
+        'invalid_order',
+      ],
     ];
     const sessions = gateway.requests.length;
     for (const [label, body, contentType, status, error] of cases) {
@@ -430,7 +496,10 @@ describe('TC-S1-04-06 request validation at the HTTP boundary', () => {
     assert.equal(resQty.status, 201);
     assert.equal(((await resQty.json()) as PlacedOrder).total_vnd, 10 * productA.price_vnd);
 
-    const resUpper = await post([{ product_id: productA.id.toUpperCase(), quantity: 1 }], 'qa-bounds-upper');
+    const resUpper = await post(
+      [{ product_id: productA.id.toUpperCase(), quantity: 1 }],
+      'qa-bounds-upper',
+    );
     assert.equal(resUpper.status, 201);
     const placed = (await resUpper.json()) as PlacedOrder;
     const { rows } = await api.pool.query<{ product_id: string }>(
@@ -442,7 +511,9 @@ describe('TC-S1-04-06 request validation at the HTTP boundary', () => {
 
   it(
     'counts malformed and oversized checkout bodies as rejected checkouts (reason invalid)',
-    { todo: 'BUG-003: express.json errors bypass Orders.reject, so they are not counted or logged' },
+    {
+      todo: 'BUG-003: express.json errors bypass Orders.reject, so they are not counted or logged',
+    },
     async () => {
       const invalid = await counter('flashmart_checkout_rejected_total', { reason: 'invalid' });
       assert.equal((await postRaw('{"customer_ref":')).status, 400);
