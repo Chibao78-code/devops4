@@ -68,6 +68,53 @@ jobs:
       - run: npm ci
       - run: npm test
 
+  # Integration tests against real PostgreSQL and Redis (S1-13), the same images as
+  # deploy/compose/compose.yaml. The tests own the database flashmart_test and Redis database 15.
+  integration:
+    name: integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18.7-alpine
+        env:
+          POSTGRES_USER: flashmart
+          POSTGRES_DB: flashmart
+          # Throwaway value: the container lives only for this job and only the runner reaches it.
+          POSTGRES_PASSWORD: flashmart-ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U flashmart -d flashmart"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      redis:
+        image: redis:8.8.6-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: flashmart
+      POSTGRES_PASSWORD: flashmart-ci
+      TEST_REDIS_URL: redis://127.0.0.1:6379/15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run test:integration
+
   gitleaks:
     name: gitleaks
     runs-on: ubuntu-24.04
