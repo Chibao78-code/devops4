@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240" role="img" aria-label="FM-0026">
+  <rect width="240" height="240" rx="16" fill="hsl(142 70% 92%)"/>
+  <circle cx="120" cy="100" r="56" fill="hsl(142 65% 55%)"/>
+  <text x="120" y="196" font-family="system-ui, sans-serif" font-size="30" font-weight="700" text-anchor="middle" fill="hsl(142 60% 25%)">FM-0026</text>
+  <text x="120" y="222" font-family="system-ui, sans-serif" font-size="14" text-anchor="middle" fill="hsl(142 40% 35%)">FlashMart</text>
+</svg>

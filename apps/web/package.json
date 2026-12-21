@@ -2,20 +2,23 @@
   "name": "@flashmart/web",
   "version": "0.0.0",
   "private": true,
-  "description": "FlashMart web: product list, product page (ISR), checkout and order status.",
+  "description": "FlashMart web: product list, product page (ISR), checkout, order status and admin.",
   "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "typecheck": "next typegen && tsc --noEmit -p tsconfig.json"
+    "typecheck": "next typegen && tsc --noEmit -p tsconfig.json",
+    "test": "node --test \"test/unit/**/*.test.ts\"",
+    "test:integration": "node --test --test-concurrency=1 \"test/integration/**/*.test.ts\""
   },
   "dependencies": {
     "@flashmart/telemetry": "0.0.0",
     "next": "16.5.3",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/react": "19.3.4",
