@@ -9,7 +9,7 @@ import {
   type CdnInvalidationDeps,
 } from '../../src/jobs/cdn-invalidation.ts';
 import { closedPortUrl, fakeCloudFront, startFakeWeb, type FakeWeb } from '../fake-web.ts';
-import { fakeJob, memoryLogger, seriesValue, testMetrics } from '../helpers.ts';
+import { memoryLogger, seriesValue, testMetrics } from '../helpers.ts';
 
 const productId = '6f1c2a9e-3b7d-4c1e-9a55-2d8e4b1f0c77';
 const token = 'revalidate-token-0123456789';
@@ -45,7 +45,7 @@ describe('cdn-invalidation, log mode (BR-P84, BR-P85; AC-S1-07-07)', () => {
   it('revalidates the product tag with the token, then logs the four paths', async () => {
     const { web, log, metrics, deps } = await setup([200]);
     const result = await runWithRequestContext({ requestId: 'admin-req-1' }, () =>
-      invalidateProduct(deps, change, fakeJob(change, { attempts: 5 }), retrying),
+      invalidateProduct(deps, change, retrying),
     );
     assert.deepEqual(result, { result: 'invalidated' });
     assert.deepEqual(web.requests, [
@@ -80,10 +80,7 @@ describe('cdn-invalidation, log mode (BR-P84, BR-P85; AC-S1-07-07)', () => {
   it('fails at step nextjs_revalidate on any answer but 200, and never reaches step 2', async () => {
     for (const status of [500, 204, 401]) {
       const { log, cloudfront, deps } = await setup([status], 'cloudfront');
-      await assert.rejects(
-        invalidateProduct(deps, change, fakeJob(change, { attempts: 5 }), retrying),
-        new RegExp(`HTTP ${status}`),
-      );
+      await assert.rejects(invalidateProduct(deps, change, retrying), new RegExp(`HTTP ${status}`));
       const [failed] = log.events('cdn.invalidation.failed');
       assert.equal(failed?.['step'], 'nextjs_revalidate');
       assert.equal(failed?.['error_code'], `http_${status}`);
@@ -96,40 +93,53 @@ describe('cdn-invalidation, log mode (BR-P84, BR-P85; AC-S1-07-07)', () => {
   it('reports a web that does not answer as a network error', async () => {
     const { log, deps } = await setup([200]);
     const closed = { ...deps, revalidateUrl: await closedPortUrl() };
-    await assert.rejects(
-      invalidateProduct(closed, change, fakeJob(change, { attempts: 5 }), retrying),
-    );
+    await assert.rejects(invalidateProduct(closed, change, retrying));
     assert.equal(log.events('cdn.invalidation.failed')[0]?.['error_code'], 'ECONNREFUSED');
   });
 });
 
-describe('cdn-invalidation, cloudfront mode (BR-P85, BR-P86; AC-S1-07-08)', () => {
-  it('creates one invalidation of the four paths with CallerReference flashmart-cdn-<job id>', async () => {
+describe('cdn-invalidation, cloudfront mode (BR-P85, BR-P86; AC-S1-07-08; TL decision D33)', () => {
+  it('creates one invalidation of the four paths with CallerReference flashmart-cdn-<product>-<requested_at>', async () => {
     const { log, cloudfront, deps } = await setup([200], 'cloudfront');
-    await invalidateProduct(deps, change, fakeJob(change, { attempts: 5, id: '17' }), retrying);
+    await invalidateProduct(deps, change, retrying);
     assert.equal(cloudfront.commands.length, 1);
+    const reference = `flashmart-cdn-${productId}-${Date.parse(change.requested_at)}`;
     assert.deepEqual(cloudfront.commands[0]?.input, {
       DistributionId: 'E1A2SI6ABUP8J5',
       InvalidationBatch: {
-        CallerReference: callerReference('17'),
+        CallerReference: reference,
         Paths: { Quantity: 4, Items: cdnPaths(productId) },
       },
     });
-    assert.equal(callerReference('17'), 'flashmart-cdn-17');
+    assert.equal(callerReference(change), reference);
     const [succeeded] = log.events('cdn.invalidation.succeeded');
     assert.equal(succeeded?.['mode'], 'cloudfront');
     assert.equal(succeeded?.['invalidation_id'], 'I1');
     assert.equal(succeeded?.['paths'], undefined);
   });
 
+  it('gives each change its own CallerReference, from the change and not from the job id', () => {
+    const at = (iso: string, id = productId) =>
+      callerReference({ product_id: id, requested_at: iso });
+    // The same change keeps its reference, also when it is queued again under another job id
+    // after Redis lost its data; an offset is the same instant as its UTC form.
+    assert.equal(at('2027-01-05T09:30:12.345Z'), at('2027-01-05T16:30:12.345+07:00'));
+    assert.equal(at('2027-01-05T09:30:12.345Z'), `flashmart-cdn-${productId}-1799141412345`);
+    // Two changes of the same product, or the same time for two products, never share one.
+    assert.notEqual(at('2027-01-05T09:30:12.345Z'), at('2027-01-05T09:30:12.346Z'));
+    assert.notEqual(
+      at('2027-01-05T09:30:12.345Z'),
+      at('2027-01-05T09:30:12.345Z', 'b7e0c3d2-1a4f-4e8b-9c21-5d6e7f8a9b0c'),
+    );
+    assert.throws(() => at('not a date'), RangeError);
+  });
+
   it('logs AccessDenied at step cloudfront, warn while retrying and error on the last attempt', async () => {
     const { log, cloudfront, deps } = await setup([200], 'cloudfront', true);
-    const job = fakeJob(change, { attempts: 5, id: '18' });
-    await assert.rejects(invalidateProduct(deps, change, job, retrying), { name: 'AccessDenied' });
-    await assert.rejects(
-      invalidateProduct(deps, change, job, { number: 5, max: 5, willRetry: false }),
-      { name: 'AccessDenied' },
-    );
+    await assert.rejects(invalidateProduct(deps, change, retrying), { name: 'AccessDenied' });
+    await assert.rejects(invalidateProduct(deps, change, { number: 5, max: 5, willRetry: false }), {
+      name: 'AccessDenied',
+    });
     const failed = log.events('cdn.invalidation.failed');
     assert.deepEqual(
       failed.map((line) => [line['step'], line['error_code'], line['will_retry'], line['level']]),
@@ -141,6 +151,10 @@ describe('cdn-invalidation, cloudfront mode (BR-P85, BR-P86; AC-S1-07-08)', () =
     const references = cloudfront.commands.map(
       (command) => command.input.InvalidationBatch?.CallerReference,
     );
-    assert.deepEqual(references, ['flashmart-cdn-18', 'flashmart-cdn-18'], 'same on every attempt');
+    assert.deepEqual(
+      references,
+      [callerReference(change), callerReference(change)],
+      'same on every attempt',
+    );
   });
 });

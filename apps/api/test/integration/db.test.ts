@@ -64,11 +64,13 @@ describe('migrations and seed on a new database (S1-02)', () => {
       productsCreated: 50,
       inventoryCreated: 50,
       flashSalesCreated: 1,
+      adminSeeded: false,
     });
     assert.deepEqual(await seed(db), {
       productsCreated: 0,
       inventoryCreated: 0,
       flashSalesCreated: 0,
+      adminSeeded: false,
     });
 
     assert.equal(await count(pool, 'products'), 50);

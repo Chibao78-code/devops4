@@ -1,10 +1,11 @@
 // Order routes: never cached (architecture.md section 6).
 import express, { Router } from 'express';
+import type { ClientIpResolver } from '../client-ip.ts';
 import { CACHE_CONTROL, cacheControl, HttpError } from '../http.ts';
 import { orderRequestSchema, type Orders } from '../orders.ts';
 import { idSchema } from './products.ts';
 
-export function orderRoutes(orders: Orders): Router {
+export function orderRoutes(orders: Orders, clientIp: ClientIpResolver): Router {
   const router = Router();
   const noStore = cacheControl(CACHE_CONTROL.private);
 
@@ -16,6 +17,8 @@ export function orderRoutes(orders: Orders): Router {
         problems: parsed.error.issues.map((i) => `${i.path.join('.') || '(body)'}: ${i.message}`),
       });
     }
+    // Only a valid order counts against the rate limits (S1-08 BR-A23), before any stock moves.
+    await orders.admit(parsed.data, clientIp.forRequest(req));
     const placed = await orders.place(parsed.data);
     res.status(201).location(`/api/orders/${placed.order_id}`).json(placed);
   });

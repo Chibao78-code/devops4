@@ -1,10 +1,15 @@
 // Demo data (plan S1-02): 50 products, one of them (FM-0001) on flash sale with 100 units in stock.
 // The seed only adds what is missing, so running it again never changes prices, stock or orders.
+// With ADMIN_PASSWORD_HASH set (S1-08 BR-A03, TL D16) it also upserts the admin user `admin` with
+// that hash: changing the password is changing the variable and running the seed again.
 //   npm run db:seed -w @flashmart/api
-import { baseEnv, createLogger, loadConfig } from '@flashmart/telemetry';
+// The api never reads ADMIN_PASSWORD_HASH; print one with `npm run admin:hash -w @flashmart/api`.
+import { baseEnv, createLogger, loadConfigOrExit } from '@flashmart/telemetry';
 import { eq, inArray, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { parseScryptHash } from '../passwords.ts';
 import { createDatabase, createPool, databaseEnv, type Database } from './client.ts';
-import { flashSales, inventory, products } from './schema.ts';
+import { adminUsers, flashSales, inventory, products } from './schema.ts';
 
 export interface SeedProduct {
   sku: string;
@@ -17,6 +22,10 @@ export const FLASH_SALE_SKU = 'FM-0001';
 export const FLASH_SALE_STOCK = 100;
 export const FLASH_SALE = { salePriceVnd: 4_990_000, perOrderLimit: 2, durationDays: 30 };
 export const REGULAR_STOCK = 5_000;
+/** The only admin account of version 1 (spec BR-A01). */
+export const ADMIN_USERNAME = 'admin';
+const ADMIN_HASH_PROBLEM =
+  'expected scrypt$<N>$<r>$<p>$<salt>$<hash> as printed by npm run admin:hash -w @flashmart/api';
 
 const TYPES: [string, number][] = [
   ['Wireless Earbuds', 490_000],
@@ -67,10 +76,22 @@ export interface SeedResult {
   productsCreated: number;
   inventoryCreated: number;
   flashSalesCreated: number;
+  /** True when the admin user was created or got the given password hash. */
+  adminSeeded: boolean;
 }
 
-export async function seed(db: Database): Promise<SeedResult> {
+export interface SeedOptions {
+  /** ADMIN_PASSWORD_HASH (BR-A03): a scrypt hash of BR-A02; the admin user is left alone without it. */
+  adminPasswordHash?: string;
+}
+
+export async function seed(db: Database, options: SeedOptions = {}): Promise<SeedResult> {
   const list = seedProducts();
+  const { adminPasswordHash } = options;
+  if (adminPasswordHash !== undefined && parseScryptHash(adminPasswordHash) === undefined) {
+    // Never the value: it is a password hash.
+    throw new Error(`ADMIN_PASSWORD_HASH: ${ADMIN_HASH_PROBLEM}`);
+  }
   return db.transaction(async (tx) => {
     const createdProducts = await tx
       .insert(products)
@@ -126,16 +147,40 @@ export async function seed(db: Database): Promise<SeedResult> {
       flashSalesCreated = 1;
     }
 
+    let adminSeeded = false;
+    if (adminPasswordHash !== undefined) {
+      // BR-A03: running the seed again with another hash changes the password.
+      await tx
+        .insert(adminUsers)
+        .values({ username: ADMIN_USERNAME, passwordHash: adminPasswordHash })
+        .onConflictDoUpdate({
+          target: adminUsers.username,
+          set: { passwordHash: sql`excluded.password_hash` },
+        });
+      adminSeeded = true;
+    }
+
     return {
       productsCreated: createdProducts.length,
       inventoryCreated: createdInventory.length,
       flashSalesCreated,
+      adminSeeded,
     };
   });
 }
 
+/** The seed's variables. A malformed ADMIN_PASSWORD_HASH stops it with exit code 1 (BR-A03). */
+export const seedEnv = baseEnv.extend({
+  ...databaseEnv.shape,
+  ADMIN_PASSWORD_HASH: z
+    .string()
+    .refine((value) => parseScryptHash(value) !== undefined, ADMIN_HASH_PROBLEM)
+    .optional(),
+});
+
 if (import.meta.main) {
-  const config = loadConfig(baseEnv.extend(databaseEnv.shape));
+  // config.invalid names the variable and the problem, never the value.
+  const config = loadConfigOrExit(seedEnv, 'api');
   const logger = createLogger({
     service: 'api',
     env: config.APP_ENV,
@@ -144,7 +189,9 @@ if (import.meta.main) {
   });
   const pool = createPool(config, logger, 'flashmart-api-seed');
   try {
-    const result = await seed(createDatabase(pool));
+    const result = await seed(createDatabase(pool), {
+      adminPasswordHash: config.ADMIN_PASSWORD_HASH,
+    });
     logger.info(
       {
         event: 'db.seeded',
@@ -152,6 +199,7 @@ if (import.meta.main) {
         products_created: result.productsCreated,
         inventory_created: result.inventoryCreated,
         flash_sales_created: result.flashSalesCreated,
+        admin_seeded: result.adminSeeded,
       },
       'seed applied',
     );

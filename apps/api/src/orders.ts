@@ -4,7 +4,9 @@
 // PostgreSQL locks the row for the UPDATE and re-checks the condition after a concurrent transaction
 // commits, so two buyers can never take the same unit and stock never goes below zero.
 // After the commit the order gets its order-expiry job, delayed until expires_at (S1-07, TL D12);
-// a failure to add it is logged and counted, never returned to the buyer. Rate limiting is S1-08.
+// a failure to add it is logged and counted, never returned to the buyer.
+// Before any of this, the order counts against two fixed-window rate limits (S1-08 BR-A23): one per
+// customer_ref and a wider one per client IP. Over either, the answer is 429 and nothing is reserved.
 import type { JobProducer } from '@flashmart/jobs';
 import { currentRequestId, type Logger } from '@flashmart/telemetry';
 import { and, eq, gt, gte, inArray, lte, sql } from 'drizzle-orm';
@@ -14,6 +16,7 @@ import { flashSales, inventory, orderItems, orders, products } from './db/schema
 import { HttpError } from './http.ts';
 import type { ApiMetrics } from './metrics.ts';
 import { PaymentProviderError, type PaymentClient } from './payment-client.ts';
+import { rateLimitedError, type RateLimits } from './rate-limit.ts';
 
 export const ORDER_TTL_MINUTES = 15;
 export const MAX_ITEMS = 10;
@@ -75,6 +78,7 @@ export interface OrdersDeps {
   logger: Logger;
   payments: PaymentClient;
   jobs: Pick<JobProducer, 'enqueueOrderExpiry'>;
+  limits: Pick<RateLimits, 'checkOrder'>;
 }
 
 export class Orders {
@@ -97,6 +101,29 @@ export class Orders {
       'checkout rejected',
     );
     return new HttpError(status, code, details);
+  }
+
+  /**
+   * BR-A23: counts the order against the rate limits of its customer_ref and of `clientIp`, and
+   * throws the 429 when one is over (BR-A25). Redis failing lets the order through (BR-A26).
+   */
+  async admit(request: OrderRequest, clientIp: string): Promise<void> {
+    const { limits, metrics, logger } = this.#deps;
+    const limited = await limits.checkOrder(request.customer_ref, clientIp);
+    if (limited === undefined) return;
+    metrics.checkoutRejected.inc({ reason: 'rate_limited' });
+    // Neither the customer_ref nor the IP is logged (BR-P92).
+    logger.info(
+      {
+        event: 'checkout.rejected',
+        reason: 'rate_limited',
+        code: 'rate_limited',
+        limit: limited.limit,
+        retry_after_s: limited.retryAfterSeconds,
+      },
+      'checkout rejected',
+    );
+    throw rateLimitedError(limited);
   }
 
   async place(request: OrderRequest): Promise<PlacedOrder> {
