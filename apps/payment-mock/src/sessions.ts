@@ -47,7 +47,10 @@ export type CompleteResult =
   | { kind: 'already_completed'; session: Session }
   | { kind: 'expired'; session: Session };
 
-/** A finished session is forgotten this long after the later of expires_at and the end of its callback (BR-P08). */
+/**
+ * A finished session is forgotten this long after the later of expires_at and the end of its
+ * callback (BR-P08).
+ */
 export const SESSION_RETENTION_MS = 60 * 60_000;
 /** Finished sessions are looked for at most this often, when a session is created. */
 export const SWEEP_INTERVAL_MS = 60_000;

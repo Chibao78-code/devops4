@@ -4,6 +4,7 @@ import {
   createLogger,
   createMetrics,
   listen,
+  type Logger,
   type Metrics,
 } from '@flashmart/telemetry';
 import type { Redis } from 'ioredis';
@@ -35,6 +36,31 @@ export const silentLogger = createLogger({
   level: 'silent',
 });
 
+export interface MemoryLogger {
+  logger: Logger;
+  lines(): Record<string, unknown>[];
+  /** Lines whose `event` field is `event`. */
+  events(event: string): Record<string, unknown>[];
+}
+
+/** A logger that keeps every line in memory, so tests can check the events of spec section 7. */
+export function memoryLogger(service = 'api'): MemoryLogger {
+  const written: string[] = [];
+  const logger = createLogger({
+    service,
+    env: 'local',
+    version: 'test',
+    level: 'info',
+    destination: { write: (line: string) => written.push(line) },
+  });
+  const lines = () => written.map((line) => JSON.parse(line) as Record<string, unknown>);
+  return {
+    logger,
+    lines,
+    events: (event) => lines().filter((line) => line['event'] === event),
+  };
+}
+
 /** Creates flashmart_test if needed, applies migrations, empties it and seeds it. */
 export async function prepareDatabase(): Promise<void> {
   await createDatabaseIfMissing(TEST_DATABASE);
@@ -64,9 +90,12 @@ export interface StartOptions {
   /** Where POST /sessions goes. Defaults to a closed port: tests that order pass a gateway. */
   paymentBaseUrl?: string;
   paymentTimeoutMs?: number;
+  /** Defaults to a silent logger. Pass memoryLogger().logger to check log events. */
+  logger?: Logger;
 }
 
 export async function startApi(options: StartOptions = {}): Promise<TestApi> {
+  const logger = options.logger ?? silentLogger;
   const metrics = createMetrics({ version: 'test', commit: 'test', defaultMetrics: false });
   const pool = options.pool ?? createPool(testDatabaseConfig(), silentLogger, 'flashmart-api-test');
   const redis = createRedis(options.redisUrl ?? TEST_REDIS_URL, silentLogger);
@@ -76,13 +105,13 @@ export async function startApi(options: StartOptions = {}): Promise<TestApi> {
   const apiMetrics = createApiMetrics(metrics.registry, pool);
   const db = createDatabase(pool);
   const app = createApp({
-    logger: silentLogger,
+    logger,
     metrics,
-    catalog: new Catalog({ db, redis, metrics: apiMetrics, logger: silentLogger }),
+    catalog: new Catalog({ db, redis, metrics: apiMetrics, logger }),
     orders: new Orders({
       db,
       metrics: apiMetrics,
-      logger: silentLogger,
+      logger,
       payments: new PaymentClient({
         baseUrl: options.paymentBaseUrl ?? 'http://127.0.0.1:1',
         timeoutMs: options.paymentTimeoutMs ?? 2_000,
@@ -92,7 +121,7 @@ export async function startApi(options: StartOptions = {}): Promise<TestApi> {
     payments: new Payments({
       db,
       metrics: apiMetrics,
-      logger: silentLogger,
+      logger,
       secret: TEST_HMAC_SECRET,
     }),
   });

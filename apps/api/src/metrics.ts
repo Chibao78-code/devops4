@@ -66,8 +66,9 @@ export function createApiMetrics(registry: Registry, pool: Pool) {
   });
   const paymentConfirmation = new Histogram({
     name: 'flashmart_payment_confirmation_seconds',
-    help: 'Time from the gateway reporting success to the order becoming paid (SLO: 2 minutes).',
-    buckets: [0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600],
+    help: 'Time from the gateway recording a successful payment to the order becoming paid (SLO: 2 minutes).',
+    // BR-P43: the SLO threshold of 120 s is a bucket boundary; 900 s is the longest an order lives.
+    buckets: [1, 2, 5, 10, 30, 60, 120, 300, 600, 900],
     registers,
   });
   new Gauge({
