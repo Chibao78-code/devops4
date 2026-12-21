@@ -32,6 +32,7 @@ type Flaw =
   | 'internal-open'
   | 'health-open'
   | 'no-body-limit'
+  | 'id-after-body-limit'
   | 'trust-forwarded-for'
   | 'leak-origin-header'
   | 'drop-query'
@@ -117,10 +118,18 @@ function fakeGateway(options: FakeOptions = {}) {
       return caddyText(404, 'Not Found', id);
     }
     if ((request.body ?? '').length > MAX_BODY_BYTES && !flaws.has('no-body-limit')) {
+      // BUG-001: Caddy refused a too large Content-Length before it checked the request id.
+      const shown = flaws.has('id-after-body-limit') ? (joined ?? '') : id;
+      const page = lower.startsWith('/api/')
+        ? {
+            type: 'application/json',
+            body: JSON.stringify({ error: 'payload_too_large', request_id: shown }),
+          }
+        : { type: 'text/html; charset=utf-8', body: `<p>Mã yêu cầu: ${shown}</p>` };
       return respond(
         413,
-        { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-request-id': id },
-        JSON.stringify({ error: 'payload_too_large', request_id: id }),
+        { 'content-type': page.type, 'cache-control': 'no-store', 'x-request-id': shown },
+        page.body,
       );
     }
 
@@ -197,6 +206,7 @@ function failed(results: CheckResult[]): string[] {
 const NOT_ROUTED = 'internal, health and metrics paths answer 404 from the gateway';
 const FORWARDED = 'upstreams get forwarded headers, the request id and no origin secret';
 const METRICS = 'metrics and health are on the metrics port only';
+const BODY_LIMIT = 'a body above 64 KiB gets 413 with a checked request id, JSON under /api/*';
 
 describe('runGatewayChecks', () => {
   it('passes against a gateway that behaves like the Caddyfile, with the stub web', async () => {
@@ -220,10 +230,11 @@ describe('runGatewayChecks', () => {
         'POST /pay/sessions never reaches POST /sessions (I-12)',
       ],
     ],
-    ['keep-invalid-id', ['an invalid or repeated request id is replaced']],
+    ['keep-invalid-id', ['an invalid or repeated request id is replaced', BODY_LIMIT]],
     ['internal-open', [NOT_ROUTED]],
     ['health-open', [NOT_ROUTED]],
-    ['no-body-limit', ['a body above 64 KiB gets 413 in the api error format']],
+    ['no-body-limit', [BODY_LIMIT]],
+    ['id-after-body-limit', [BODY_LIMIT]],
     ['trust-forwarded-for', [FORWARDED]],
     ['leak-origin-header', [FORWARDED]],
     ['drop-query', [FORWARDED]],
