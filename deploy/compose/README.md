@@ -2,8 +2,37 @@
 
 | File | What |
 |---|---|
-| `compose.yaml` | PostgreSQL, Redis, Mailpit (always), and with `--profile app` the whole app: migrate, api, worker, payment-mock, web, Caddy |
+| `compose.yaml` | PostgreSQL, Redis, Mailpit (always); with `--profile app` the whole app: migrate, api, worker, payment-mock, web, Caddy; with `--profile observability` Prometheus, Grafana, node_exporter, cAdvisor, postgres_exporter, redis_exporter |
 | `tools.yaml` | One-off tools with pinned versions: gitleaks, actionlint, k6 |
+
+## The observability profile (S2-01, S2-02, S2-04)
+
+Works with both local modes of architecture.md section 13. `PROMETHEUS_MODE` chooses the scrape
+targets: `dev` (default) while web, api, worker, payment-mock and Caddy run on the host, `full`
+with `--profile app`. Details, the native run without Docker and the checks: `observability/README.md`.
+
+```powershell
+# dev mode: the apps run on the host (npm run dev ...), the rest in Docker
+docker compose -f deploy/compose/compose.yaml --env-file .env --profile observability up -d --wait
+# full mode: everything in Docker
+$env:PROMETHEUS_MODE = 'full'
+docker compose -f deploy/compose/compose.yaml --env-file .env --profile app --profile observability up --build -d --wait
+```
+
+| Service | Image | Port (127.0.0.1) | Notes |
+|---|---|---|---|
+| prometheus | `prom/prometheus:v3.17.0` | 9090 | `observability/prometheus` mounted read-only; data in volume `prometheus-data` (7 days, 2 GB) |
+| grafana | `grafana/grafana:13.3.3` | 3001 | Datasource and dashboards provisioned from `observability/grafana`; stops if `GRAFANA_ADMIN_PASSWORD` is empty |
+| node-exporter | `prom/node-exporter:v1.13.1` | 9100 | Measures Docker Desktop's Linux VM, not Windows |
+| cadvisor | `ghcr.io/google/cadvisor:v0.61.1` | 8088 | Privileged, as in cAdvisor's quick start; Prometheus keeps the `flashmart` project's containers only |
+| postgres-exporter | `quay.io/prometheuscommunity/postgres-exporter:v0.21.1` | 9187 | Connects as `POSTGRES_USER` |
+| redis-exporter | `oliver006/redis_exporter:v1.100.0` | 9121 | No healthcheck: the image has no shell |
+
+Every service has a memory and CPU limit, restarts unless stopped and keeps at most 3 Docker log
+files of 10 MB, like the app profile. Deleting the `grafana-data` volume loses no dashboard: they
+come back from Git at the next start (S2-04). Never `docker compose down -v` for that: it also
+deletes the database volumes; remove only that volume, for example
+`docker volume rm flashmart_grafana-data` after `docker compose ... rm -s grafana`.
 
 ## The app profile (S1-11, "full" mode of architecture.md section 13)
 
@@ -42,6 +71,7 @@ Values the services read from `.env` (an empty value means the service default):
 | `JWT_SECRET`, `ADMIN_PASSWORD_HASH` | api, migrate (seed) | Admin login (S1-08, D16) |
 | `CHAOS_ENABLED`, `CHAOS_TOKEN` | every service | Off by default |
 | `CADDY_HTTP_PORT`, `CADDY_METRICS_PORT`, `ORIGIN_VERIFY_SECRET` | caddy | `ORIGIN_VERIFY_SECRET` stays empty locally |
+| `GRAFANA_ADMIN_PASSWORD`, `PROMETHEUS_MODE` | grafana, prometheus (profile observability) | Grafana stops without a password; `PROMETHEUS_MODE` is `dev` or `full` |
 | `APP_ENV`, `LOG_LEVEL`, `PAYMENT_CALLBACK_*`, `EMAIL_*`, `CDN_INVALIDATION_MODE`, `CLOUDFRONT_DISTRIBUTION_ID`, `CLIENT_IP_HEADER` | see `.env.example` | |
 
 Addresses between services (`http://api:4000`, `redis://redis:6379`, `mailpit:1025`...) are set in
