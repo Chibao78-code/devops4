@@ -183,16 +183,16 @@ Mục tiêu: repo và quy trình sẵn sàng để làm việc như ở công ty
 | S0-09 | Cài Ubuntu WSL, bật WSL integration; xử lý execution policy | `docker version` chạy được trong Ubuntu | **Chưa làm xong.** Đã cài Ubuntu 24.04.5 và đặt làm distro mặc định. Lý do: còn ba việc bạn phải tự làm: tạo user Linux; bật WSL integration (Docker Desktop có thể khởi động lại, làm dừng các container Splitly đang chạy); chọn cách xử lý execution policy |
 | S0-10 | Tạo Telegram bot (qua BotFather) và group nhận alert; tạo tài khoản healthchecks.io | Có bot token và chat ID, lưu ngoài Git | **Chưa làm.** Đã có hướng dẫn và lệnh kiểm tra (commit `f6099ea`). Lý do: bot, group và tài khoản healthchecks.io phải tạo bằng tài khoản của bạn, token không được gửi qua chat; bạn chưa có thời gian |
 
-**Tình trạng Sprint 0 (17/12/2026):** xong 3/10, chưa làm xong 6, chưa làm 1. Sprint 0 đang **tạm dừng** vì bạn chưa có thời gian. Mọi thay đổi nằm trên branch `chore/sprint-0-foundation`, chưa push lên GitHub. Kết quả kiểm chứng và các bước còn lại xem ở [tasks.md](tasks.md). Sprint 1 đến Sprint 7 chưa bắt đầu, vì phải xong Sprint 0 trước.
+**Tình trạng Sprint 0 (cập nhật 21/12/2026):** xong 5/10 (S0-03, S0-05, S0-06, S0-07, S0-08). Repo đã public trên GitHub (`Chibao78-code/devops4`), PR #1 đã merge ngày 17/12, CI của PR #1 xanh. Năm task còn lại đều cần tài khoản hoặc thao tác của bạn; danh sách và cách làm ở mục 14. [tasks.md](tasks.md) là bản theo dõi ngày 17/12, giữ lại để tra cứu.
 
 Quyết định còn chờ bạn:
 
 | Việc | Trạng thái | Lý do |
 |---|---|---|
-| Giữ email Gmail trong commit hay đổi sang email noreply của GitHub | Chưa quyết định | Phải chốt trước khi push, vì repo public sẽ hiện email trong mọi commit |
+| Giữ email Gmail trong commit hay đổi sang email noreply của GitHub | Coi như đã chốt: các commit đã public trên GitHub mang email Gmail | Đổi về sau chỉ áp dụng cho commit mới |
 | Cho phép Kiro thao tác trên GitHub (tạo repo, push, branch protection, label, board, issue, mở PR) | Chưa cho phép | Đây là thao tác công khai, khó hoàn tác, nên cần bạn đồng ý rõ ràng |
 | Mục 13.1: tracing, dashboard DORA, Grafana Faro | Chưa quyết định | Ảnh hưởng tới số task và lịch ở mục 4.1 |
-| Có đưa `docs/agent-kit/` vào repo không | Đã quyết định (18/12/2026) | Không đưa bộ kit vào repo. Luật trong kit đã được cài thành `AGENTS.md` và `.kiro/hooks/` |
+| Có đưa `docs/agent-kit/` vào repo không | Đã quyết định (18/12/2026) | Không đưa bộ kit vào repo. Luật trong kit đã được cài thành `AGENTS.md` và `.kiro/hooks/`; thư mục `agent-kit/` bị commit nhầm lên `main` ngày 20/12 được bỏ khỏi repo trên nhánh `chore/agent-team` |
 
 Bạn sẽ học: Git flow, Conventional Commits, Docker Compose (service, volume, network, healthcheck), quản lý secret.
 
@@ -544,3 +544,34 @@ Mỗi ADR là một file ngắn trong `docs/adr/NNNN-<ten>.md`, gồm: bối c�
 - Deploy tự động bằng GitHub Actions qua OIDC và SSM; canary hoặc blue-green.
 - Alert dựa trên log bằng Loki ruler.
 - Chạy lại toàn bộ trên Kubernetes (có thể là project tiếp theo).
+
+## 14. Việc của bạn (PO, CEO, CTO)
+
+> Tech lead cập nhật mục này mỗi khi team gặp việc cần bạn. Cập nhật lần cuối: 21/12/2026, trong lúc team làm Sprint 1.
+> Team không chờ các việc dưới đây: chỗ nào cần quyết định thì tạm dùng phương án ghi ở cột "Đang dùng", bạn đổi lại được.
+
+### 14.1 Quyết định nghiệp vụ (PO)
+
+| Mã | Câu hỏi | Đang dùng | Nguồn |
+|---|---|---|---|
+| PO-01 | Ngưỡng rate limit | 10 đơn mỗi phút cho một khách (`customer_ref`), 1.200 đơn mỗi phút cho một IP, 5 lần đăng nhập admin mỗi phút cho một IP | `docs/specs/S1-08-admin-rate-limit-audit.md` |
+| PO-02 | Giới hạn khi admin sửa | Giá tối đa 20.000.000 đồng, tồn kho tối đa 10.000.000; giá sale phải thấp hơn giá thường; hai đợt sale của cùng sản phẩm không chồng thời gian | S1-08 |
+| PO-03 | Giỏ hàng | Không có: mỗi đơn mua một sản phẩm | `docs/specs/S1-09-web.md` |
+| PO-04 | Không mở được trang thanh toán sau khi đã đặt đơn | Đơn giữ hàng 15 phút rồi tự huỷ; giao diện khuyên đặt đơn mới | S1-09 |
+| PO-05 | Phiên đăng nhập admin | Mất khi đóng tab, không dùng chung giữa các tab | S1-09 |
+| PO-06 | Callback báo thanh toán `failed` nhưng sai số tiền | Đơn giữ tồn kho tới khi hết hạn (15 phút), rồi worker trả lại | Báo cáo S1-06 |
+| PO-07 | Người mua đã trả tiền nhưng callback tới sau khi đơn hết hạn | Chỉ ghi nhận và ghi log (sự kiện `payment.order_not_pending`), không mở lại đơn | `docs/specs/payments-and-jobs.md` Q-01 |
+
+### 14.2 Việc cần tài khoản hoặc máy của bạn
+
+Làm theo thứ tự. Các bước có dấu (*) chặn việc kiểm chứng đầy đủ của team.
+
+| Mã | Việc | Task | Ghi chú |
+|---|---|---|---|
+| U-01 (*) | Cài Docker Desktop (kèm WSL 2) | S0-09, S1-11 | Cần quyền admin và có thể phải khởi động lại máy: làm khi team đã dừng việc, vì agent dừng khi máy khởi động lại. Có Docker thì build được image và chạy `docker compose --profile app up --build` (tiêu chí của S1-11) |
+| U-02 | Cài Git for Windows và GitHub CLI `gh` | S0-01, S0-02 | Hiện git chỉ có bản đi kèm GitHub Desktop |
+| U-03 (*) | Publish các branch và mở PR theo thứ tự tech lead đưa trong báo cáo, chờ CI xanh rồi merge | S0-04, S0-07, S1-13 | CI có thêm job `integration` (PostgreSQL và Redis thật) và `images` (build Dockerfile). Điền PR template (tiêu chí của S0-04) |
+| U-04 | Bật branch protection cho `main`: chỉ merge qua PR, check bắt buộc `lint`, `typecheck`, `test`, `integration`, `gitleaks` | S0-01 | Repo đang public nên bật được. Thử push thẳng vào `main` để thấy bị từ chối |
+| U-05 | Tạo label, board và issue bằng `npm.cmd run github:bootstrap -- --dry-run` rồi chạy thật | S0-02 | Cần `gh auth login --scopes project,workflow` |
+| U-06 | Tạo bot Telegram, group nhận alert, tài khoản healthchecks.io; điền `.env` | S0-10, S4-05, S4-06 | Hướng dẫn: [setup/alert-channels.md](setup/alert-channels.md). Không gửi token qua chat |
+| U-07 | Dọn các tiến trình test trên máy khi không dùng nữa | | PostgreSQL, Redis, Mailpit portable trong `C:\Users\a\.flashmart-dev\` (không cài vào hệ thống). Dừng: `powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\a\.flashmart-dev\infra.ps1 stop -Instance shared` (tương tự cho `tester`, `web`, `infra`, `worker`) |
