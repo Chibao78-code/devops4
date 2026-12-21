@@ -1,12 +1,20 @@
 // QA suite for S1-04 (checkout and stock reservation): docs/qa/test-cases-sprint-1.md, TC-S1-04-*,
 // with TC-S1-01-03, TC-S1-01-14 and TC-S1-01-15 (request id, logs and metric labels of the api).
 // Runs against flashmart_test and Redis database 15 like the other integration tests.
+// Since S1-08 every order also counts against two fixed-window rate limits (BR-A22, BR-A23): 10 per
+// customer_ref and 1,200 per client IP per minute. The api of this suite runs with those production
+// numbers. Bursts give every order its own customer_ref and send each burst from its own client IP
+// (X-Forwarded-For through the trusted loopback proxy, as Caddy sends it, BR-A20) with that IP's
+// counter emptied first, so a burst of 200 stays under both limits whatever ran before it. The
+// "rate limit inside a burst" cases then show the 429 inside the same kind of burst.
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
 import type { ProductView } from '../../src/catalog.ts';
 import { FLASH_SALE, FLASH_SALE_SKU } from '../../src/db/seed.ts';
 import type { PlacedOrder } from '../../src/orders.ts';
-import { prepareDatabase, seriesValue } from './api.ts';
+import { rateLimitKey } from '../../src/rate-limit.ts';
+import { DEFAULT_RATE_LIMITS, prepareDatabase, seriesValue } from './api.ts';
 import { startFakePayments, type FakePayments } from './fake-payments.ts';
 import { startQaApi, labelProblems, seriesCount, type QaApi } from './qa-support.ts';
 
@@ -44,11 +52,29 @@ after(async () => {
 type Item = { product_id: string; quantity: number };
 
 function post(items: Item[], customerRef: string, headers: Record<string, string> = {}) {
-  return fetch(`${api.url}/api/orders`, {
+  return postTo(api, items, customerRef, headers);
+}
+
+function postTo(
+  target: QaApi,
+  items: Item[],
+  customerRef: string,
+  headers: Record<string, string> = {},
+) {
+  return fetch(`${target.url}/api/orders`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...headers },
     body: JSON.stringify({ customer_ref: customerRef, items }),
   });
+}
+
+/**
+ * Headers that make the order come from client IP `ip` (TEST-NET addresses only), with the per-IP
+ * counter of that IP emptied first, so a burst starts a window of its own.
+ */
+async function fromFreshIp(target: QaApi, ip: string): Promise<Record<string, string>> {
+  await target.redis.del(rateLimitKey.ordersIp(ip));
+  return { 'x-forwarded-for': ip };
 }
 
 function postRaw(body: string, contentType = 'application/json') {
@@ -99,6 +125,9 @@ function tally(statuses: number[]): Record<string, number> {
 
 describe('stock under contention (S1-04)', () => {
   it('TC-S1-04-01 200 concurrent orders for 100 units, three rounds in a row: 100 win, 100 get 409, no 5xx, stock never negative', async () => {
+    // Production rate limits; each of the 200 orders has its own customer_ref (1 of 10 allowed) and
+    // each round comes from its own client IP (200 of 1,200 allowed), so no order may get a 429.
+    assert.ok(200 <= DEFAULT_RATE_LIMITS.ordersPerIp, 'a round fits in the per-IP limit');
     for (const round of [1, 2, 3]) {
       await setStock(flash.id, 100);
       const createdBefore = await counter('flashmart_orders_created_total');
@@ -106,10 +135,11 @@ describe('stock under contention (S1-04)', () => {
         reason: 'out_of_stock',
       });
       const prefix = `qa-r${round}-`;
+      const ip = await fromFreshIp(api, `198.51.100.${round}`);
 
       const responses = await Promise.all(
         Array.from({ length: 200 }, (_, i) =>
-          post([{ product_id: flash.id, quantity: 1 }], `${prefix}${i}`),
+          post([{ product_id: flash.id, quantity: 1 }], `${prefix}${i}`, ip),
         ),
       );
       const statuses = responses.map((res) => res.status);
@@ -179,11 +209,13 @@ describe('stock under contention (S1-04)', () => {
     await setStock(first, 50);
     await setStock(second, 30);
     try {
+      // Production limits again: 120 customer_refs, one order each, from one fresh client IP.
+      const ip = await fromFreshIp(api, '198.51.100.10');
       const lineFirst = { product_id: first, quantity: 1 };
       const lineSecond = { product_id: second, quantity: 1 };
       const responses = await Promise.all(
         Array.from({ length: 120 }, (_, i) =>
-          post(i % 2 === 0 ? [lineFirst, lineSecond] : [lineSecond, lineFirst], `qa-lock-${i}`),
+          post(i % 2 === 0 ? [lineFirst, lineSecond] : [lineSecond, lineFirst], `qa-lock-${i}`, ip),
         ),
       );
       const bodies = await Promise.all(
@@ -210,6 +242,120 @@ describe('stock under contention (S1-04)', () => {
     } finally {
       await setStock(first, REGULAR_STOCK);
       await setStock(second, REGULAR_STOCK);
+    }
+  });
+});
+
+describe('rate limit inside a checkout burst (S1-04 with S1-08 BR-A22, BR-A23, BR-A25)', () => {
+  type Sent = { ref: string; hot: boolean };
+
+  /** Checks one 429 of a burst against BR-A25 and returns its Retry-After. */
+  function assertRateLimited(res: Response, body: Record<string, unknown>, limit: string): number {
+    assert.equal(res.headers.get('cache-control'), 'private, no-store');
+    const retryAfter = Number(res.headers.get('retry-after'));
+    assert.ok(
+      Number.isInteger(retryAfter) &&
+        retryAfter >= 1 &&
+        retryAfter <= DEFAULT_RATE_LIMITS.windowSeconds,
+      `Retry-After ${res.headers.get('retry-after')}`,
+    );
+    assert.deepEqual(body, {
+      error: 'rate_limited',
+      limit,
+      retry_after_seconds: retryAfter,
+      request_id: res.headers.get('x-request-id'),
+    });
+    return retryAfter;
+  }
+
+  it('TC-S1-04-10 production limits: one customer_ref sending 50 of 200 concurrent orders gets exactly 10 through and 40 × 429, stock never negative', async () => {
+    // 150 buyers order once each while one customer_ref fires 50 orders at the same moment, all from
+    // one fresh client IP (200 of 1,200). The customer counter is one atomic MULTI per order, so
+    // exactly 10 of the 50 reach the stock transaction: 160 orders compete for 100 units.
+    await setStock(flash.id, 100);
+    const limitedBefore = await counter('flashmart_checkout_rejected_total', {
+      reason: 'rate_limited',
+    });
+    const createdBefore = await counter('flashmart_orders_created_total');
+    const sessionsBefore = gateway.requests.length;
+    const hot = `qa-hot-${randomUUID()}`;
+    const prefix = 'qa-burst-';
+    const sent: Sent[] = [
+      ...Array.from({ length: 150 }, (_, i) => ({ ref: `${prefix}${i}`, hot: false })),
+      ...Array.from({ length: 50 }, () => ({ ref: hot, hot: true })),
+    ].sort(() => Math.random() - 0.5);
+    const ip = await fromFreshIp(api, '198.51.100.30');
+
+    const responses = await Promise.all(
+      sent.map((s) => post([{ product_id: flash.id, quantity: 1 }], s.ref, ip)),
+    );
+    const bodies = await Promise.all(
+      responses.map(async (res) => (await res.json()) as Record<string, unknown>),
+    );
+
+    assert.deepEqual(tally(responses.map((res) => res.status)), {
+      '201': 100,
+      '409': 60,
+      '429': 40,
+    });
+    for (const [i, res] of responses.entries()) {
+      if (res.status !== 429) continue;
+      assert.ok(sent[i]?.hot, 'only the customer over its limit gets 429');
+      assertRateLimited(res, bodies[i] ?? {}, 'customer');
+    }
+    const hotStatuses = responses.filter((_res, i) => sent[i]?.hot).map((res) => res.status);
+    assert.equal(hotStatuses.filter((status) => status !== 429).length, 10, 'exactly 10 admitted');
+
+    // Nothing was reserved, stored or sent to the gateway for a 429.
+    assert.deepEqual(await stock(flash.id), { initial: 100, available: 0 });
+    const { rows } = await api.pool.query<{ n: number }>(
+      'SELECT count(*)::int AS n FROM orders WHERE customer_ref = $1',
+      [hot],
+    );
+    const hotWins = hotStatuses.filter((status) => status === 201).length;
+    assert.equal(rows[0]?.n, hotWins, 'one order row per 201 of the hot customer');
+    assert.equal((await soldUnits(flash.id, prefix)) + hotWins, 100);
+    assert.equal(await counter('flashmart_orders_created_total'), createdBefore + 100);
+    assert.equal(
+      await counter('flashmart_checkout_rejected_total', { reason: 'rate_limited' }),
+      limitedBefore + 40,
+    );
+    assert.equal(gateway.requests.length - sessionsBefore, 100, 'payment sessions for 201 only');
+    const pttl = await api.redis.pttl(rateLimitKey.orders(hot));
+    assert.ok(pttl > 0 && pttl <= DEFAULT_RATE_LIMITS.windowSeconds * 1_000, `PTTL ${pttl}`);
+  });
+
+  it('TC-S1-04-11 test-scoped limit of 120 orders per IP: 200 concurrent buyers from one IP, exactly 120 reach the stock, 80 × 429 limit=ip', async () => {
+    // A second api on the same database and Redis with RATE_LIMIT_ORDERS_PER_IP=120 for this test
+    // only (the customer limit stays 10): 200 different customer_refs, one order each, one client IP.
+    const scoped = await startQaApi({
+      paymentBaseUrl: gateway.url,
+      rateLimits: { ordersPerIp: 120 },
+    });
+    try {
+      await setStock(flash.id, 100);
+      const ip = await fromFreshIp(scoped, '198.51.100.31');
+      const run = randomUUID().slice(0, 8);
+      const responses = await Promise.all(
+        Array.from({ length: 200 }, (_, i) =>
+          postTo(scoped, [{ product_id: flash.id, quantity: 1 }], `qa-ip-${run}-${i}`, ip),
+        ),
+      );
+      const bodies = await Promise.all(
+        responses.map(async (res) => (await res.json()) as Record<string, unknown>),
+      );
+      assert.deepEqual(tally(responses.map((res) => res.status)), {
+        '201': 100,
+        '409': 20,
+        '429': 80,
+      });
+      for (const [i, res] of responses.entries()) {
+        if (res.status === 429) assertRateLimited(res, bodies[i] ?? {}, 'ip');
+      }
+      assert.deepEqual(await stock(flash.id), { initial: 100, available: 0 });
+      assert.equal(await scoped.redis.get(rateLimitKey.ordersIp('198.51.100.31')), '200');
+    } finally {
+      await scoped.close();
     }
   });
 });
