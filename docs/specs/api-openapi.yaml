@@ -952,7 +952,16 @@ components:
       enum: [pending_payment, paid, expired, payment_failed]
     Order:
       type: object
-      required: [order_id, status, total_vnd, created_at, expires_at, paid_at, closed_at, close_reason, items]
+      required:
+        - order_id
+        - status
+        - total_vnd
+        - created_at
+        - expires_at
+        - paid_at
+        - closed_at
+        - close_reason
+        - items
       properties:
         order_id:
           $ref: '#/components/schemas/Uuid'
