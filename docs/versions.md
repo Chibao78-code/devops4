@@ -44,6 +44,8 @@
 | TypeScript | `6.0.3` | `package.json` | `7.0.2` đã ra, nhưng `typescript-eslint@8.76.0` chỉ hỗ trợ `typescript >=4.8.4 <6.1.0` (peerDependencies) |
 | ESLint | `10.17.0` | `package.json` | Kèm `@eslint/js@10.0.1`, `typescript-eslint@8.76.0`, `eslint-config-prettier@10.2.0`, `globals@17.15.0` |
 | Prettier | `3.10.3` | `package.json` | |
+| Playwright (`@playwright/test`) | `1.66.1` | `apps/web/package.json` | Chỉ cho test E2E của web (S1-09), không chạy trong `npm test`. Bản mới nhất ngày 21/12/2026 (`npm view @playwright/test version`). Ở local dùng Chrome cài sẵn (`E2E_BROWSER_CHANNEL=chrome`), không tải Chromium của Playwright |
+| Caddy (bản portable cho test E2E local) | `2.11.9` | Release `caddyserver/caddy` trên GitHub, SHA-512 khớp file checksums | Cùng phiên bản với image `caddy:2.11.9-alpine` ở mục 2; Caddyfile tạm để ngoài repo |
 | `actions/checkout` | `v7.0.1` | SHA `3d3c42e5aac5ba805825da76410c181273ba90b1` | |
 | `actions/setup-node` | `v7.2.0` | SHA `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` | |
 | Runner GitHub Actions | `ubuntu-24.04` | `.github/workflows/ci.yml` | |

@@ -34,6 +34,7 @@ export {
   closeServer,
   createInternalServer,
   listen,
+  type InternalRoute,
   type InternalServerOptions,
 } from './internal-server.ts';
 export { DRAIN_TIMEOUT_MS, GracefulShutdown, type ShutdownOptions } from './shutdown.ts';
