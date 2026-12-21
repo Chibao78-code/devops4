@@ -64,6 +64,18 @@ describe('GET /api/public/products/:id (S1-03)', () => {
     assert.deepEqual(cached, product);
   });
 
+  it('uses the lower-case cache key for an upper-case id, so an admin change never leaves a stale copy', async () => {
+    const product = bySku('FM-0005');
+    const upper = product.id.toUpperCase();
+    await api.redis.del(productCacheKey(product.id), productCacheKey(upper));
+
+    const res = await fetch(`${api.url}/api/public/products/${upper}`);
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), product);
+    assert.equal(await api.redis.exists(productCacheKey(upper)), 0);
+    assert.equal(await api.redis.exists(productCacheKey(product.id)), 1);
+  });
+
   it('serves the cached copy until the key is deleted (cache-aside)', async () => {
     const product = bySku('FM-0004');
     const url = `${api.url}/api/public/products/${product.id}`;

@@ -5,8 +5,12 @@ import { z } from 'zod';
 import type { Catalog } from '../catalog.ts';
 import { CACHE_CONTROL, cacheControl, HttpError } from '../http.ts';
 
-/** Any 8-4-4-4-12 hex string, the format PostgreSQL accepts for uuid. */
-export const idSchema = z.guid();
+/**
+ * Any 8-4-4-4-12 hex string, the format PostgreSQL accepts for uuid, lower-cased: PostgreSQL compares
+ * uuids without case, but the Redis key `product:{id}` does not, so an upper-case URL must not create a
+ * second cache entry that an admin change (which deletes the lower-case key) would leave stale.
+ */
+export const idSchema = z.guid().transform((id) => id.toLowerCase());
 
 export function productRoutes(catalog: Catalog): Router {
   const router = Router();
