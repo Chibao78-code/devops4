@@ -11,7 +11,9 @@
     "start": "next start",
     "typecheck": "next typegen && tsc --noEmit -p tsconfig.json",
     "test": "node --test \"test/unit/**/*.test.ts\"",
-    "test:integration": "node --test --test-concurrency=1 \"test/integration/**/*.test.ts\""
+    "test:integration": "node --test --test-concurrency=1 \"test/integration/**/*.test.ts\"",
+    "test:e2e": "playwright test --project=stack",
+    "test:e2e:api-down": "playwright test --project=api-down"
   },
   "dependencies": {
     "@flashmart/telemetry": "0.0.0",
@@ -21,6 +23,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.1",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0"
   }
