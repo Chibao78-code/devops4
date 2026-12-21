@@ -1,108 +1,176 @@
-# FlashMart gateway (plan S1-10, ADR 0005, architecture.md sections 2.1, 3.4, 7.4, 9.4).
+# FlashMart gateway (plan S1-10, docs/specs/S1-10-gateway.md, ADR 0005, TL decision D20).
 # One file for Docker Compose, staging and a plain caddy binary on a developer machine: the listen
-# addresses and the upstreams come from environment variables, with the Compose values as defaults.
+# addresses and the upstreams come from environment variables (spec section 2.1).
 #
-#   BIND_HOST              interface to listen on (default 127.0.0.1; containers set 0.0.0.0)
-#   CADDY_PORT             gateway port (default 8080)
-#   CADDY_METRICS_PORT     Prometheus metrics port (default 9180)
-#   API_UPSTREAM           api app port (default api:4000)
-#   PAYMENT_MOCK_UPSTREAM  payment-mock app port (default payment-mock:4002)
-#   WEB_UPSTREAM           web app port (default web:3000)
-#   ORIGIN_VERIFY_SECRET   staging only: when set, a request without X-Origin-Verify: <secret> gets 403
+#   CADDY_BIND_HOST       interface of both ports (default 127.0.0.1; containers set 0.0.0.0)
+#   CADDY_HTTP_PORT       gateway port (default 8080)
+#   CADDY_METRICS_PORT    metrics and health port (default 9180)
+#   API_UPSTREAM          api app port (default 127.0.0.1:4000; Compose api:4000)
+#   PAYMENT_UPSTREAM      payment-mock app port (default 127.0.0.1:4002; Compose payment-mock:4002)
+#   WEB_UPSTREAM          web app port (default 127.0.0.1:3000; Compose web:3000)
+#   ORIGIN_VERIFY_SECRET  staging only: when set, a request without X-Origin-Verify: <secret> gets 403.
+#                         Read at request time ({env.*}), so the value never enters the loaded config.
 #
-# Check: caddy validate --config deploy/caddy/Caddyfile --adapter caddyfile
+# Check: caddy validate --config deploy/caddy/Caddyfile --adapter caddyfile; caddy fmt --diff
 # Requests: npm run check:gateway -- --url ... (packages/dev-tools/src/check-gateway.ts, README.md here)
 {
-	# No admin API on any port: nothing can change the config at runtime. A new file needs a restart.
+	# No admin API on any port: nothing can change the config at runtime; a new file needs a restart.
 	admin off
 	persist_config off
 	# Plain HTTP. On staging CloudFront terminates TLS (architecture.md section 9.4).
 	auto_https off
-	default_bind {$BIND_HOST:127.0.0.1}
+	default_bind {$CADDY_BIND_HOST:127.0.0.1}
 	# Same drain time as the services (architecture.md section 7.6).
 	grace_period 20s
-	# HTTP metrics for every server, exposed by the metrics site at the end of this file.
+	# HTTP metrics of every server, served by the metrics site below. No per_host: the client sets Host.
 	metrics
-	# Plain HTTP/1.1 only, which is what CloudFront speaks to an origin. Names label the metrics.
-	servers {$BIND_HOST:127.0.0.1}:{$CADDY_PORT:8080} {
+	# HTTP/1.1 only, which is what CloudFront speaks to an origin. The names label the metrics.
+	servers {$CADDY_BIND_HOST:127.0.0.1}:{$CADDY_HTTP_PORT:8080} {
 		name gateway
 		protocols h1
+		# BR-G43: idle outlives the 5 s keep-alive of CloudFront, so CloudFront always closes first.
+		timeouts {
+			read_header 10s
+			read_body 30s
+			write 60s
+			idle 2m
+		}
 	}
-	servers {$BIND_HOST:127.0.0.1}:{$CADDY_METRICS_PORT:9180} {
+	servers {$CADDY_BIND_HOST:127.0.0.1}:{$CADDY_METRICS_PORT:9180} {
 		name metrics
 		protocols h1
 	}
 }
 
-:{$CADDY_PORT:8080} {
-	# One JSON line per request on stdout. The request id is in resp_headers.X-Request-Id (and in
-	# "uuid" when the gateway made it). Cookie and Authorization are redacted by Caddy by default.
+# reverse_proxy to one upstream, args[0], logged as args[1]. No retries (a POST /api/orders is never
+# sent twice) and no health checks: one instance per service (BR-G06). The answer of the upstream,
+# Cache-Control and Set-Cookie included, passes unchanged (BR-G07).
+# X-Forwarded-For is the address Caddy sees and what the client sent is dropped (no trusted_proxies),
+# plus X-Forwarded-Proto and X-Forwarded-Host (BR-G20). On staging that address is CloudFront's, so the
+# api reads CloudFront-Viewer-Address, which passes through like Host, Authorization and Cookie.
+(upstream) {
+	log_append upstream {args[1]}
+	reverse_proxy {args[0]} {
+		transport http {
+			dial_timeout 2s
+			# Above the 10 s payment timeout of the api (GD-2), below CloudFront's 30 s (BR-G40).
+			response_header_timeout 25s
+			# Below the 5 s keepAliveTimeout of Node.js: Caddy never reuses a connection Node is
+			# closing, which would turn a POST into a 502 (BR-G41).
+			keepalive 4s
+		}
+	}
+}
+
+http://:{$CADDY_HTTP_PORT:8080} {
+	# One JSON line per request on stdout with request_id and upstream; no headers (Authorization,
+	# Cookie, X-Origin-Verify) and no IP address (BR-G80).
 	log {
 		output stdout
 		format filter {
 			wrap json
-			# The origin secret never reaches a log line.
-			request>headers>X-Origin-Verify delete
+			request>headers delete
+			request>remote_ip delete
+			request>remote_port delete
+			request>client_ip delete
+			resp_headers delete
 		}
+	}
+
+	# 64 KiB at most; the largest body the apps take is 16 KiB (BR-G42). Larger gets 413.
+	request_body {
+		max_size 64KiB
 	}
 
 	# route runs the directives in the order written, so the checks always come before the proxies.
 	route {
-		# 1. Request id (architecture.md section 7.4): keep a valid incoming X-Request-Id, otherwise
-		#    set a new UUID. Same rule as packages/telemetry/src/context.ts, so the gateway, the
-		#    response and every service log the same id.
+		# 1. Request id (BR-G10 to BR-G13): keep a valid incoming X-Request-Id (the rule of
+		#    packages/telemetry/src/context.ts), otherwise set a new UUID. Repeated headers are joined
+		#    with a comma, which fails the pattern. The response carries the same single id.
 		@needs_request_id expression `!{http.request.header.X-Request-Id}.matches("^[A-Za-z0-9._:-]{1,128}$")`
 		request_header @needs_request_id X-Request-Id {http.request.uuid}
 		header >X-Request-Id {http.request.header.X-Request-Id}
+		log_append request_id {http.request.header.X-Request-Id}
 
-		# 2. Staging: only CloudFront knows the secret (architecture.md section 9.4). The header is
-		#    removed before proxying, so no service sees or logs it.
+		# 2. Staging: only CloudFront knows the secret (BR-G30). The header is removed before
+		#    proxying, so no service sees or logs it (BR-G31).
 		@origin_unverified expression `{env.ORIGIN_VERIFY_SECRET} != "" && {http.request.header.X-Origin-Verify} != {env.ORIGIN_VERIFY_SECRET}`
-		error @origin_unverified "origin not verified" 403
+		log_append @origin_unverified upstream caddy
+		error @origin_unverified 403
 		request_header -X-Origin-Verify
 
-		# 3. Internal routes (web revalidate, chaos) are never reachable through the gateway (D15, I-06).
-		@internal path /internal /internal/*
-		error @internal "not found" 404
+		# 3. Never routed (BR-G60): internal routes (web revalidate, D15) and the health and metrics
+		#    paths, which live on the internal ports 94xx only (architecture.md section 7.5).
+		@not_routed path /internal /internal/* /metrics /healthz /readyz
+		log_append @not_routed upstream caddy
+		error @not_routed 404
 
-		# 4. Routes. handle keeps the path prefix: payment-mock receives /pay/<id>, so a request to
-		#    /pay/sessions can never become POST /sessions (I-12). Do not use handle_path here.
-		#    reverse_proxy sets X-Forwarded-For to the address it sees and drops what the client sent
-		#    (no trusted_proxies), plus X-Forwarded-Proto and X-Forwarded-Host. On staging that address
-		#    is CloudFront's, so the api reads CloudFront-Viewer-Address instead (S1-08).
+		# 4. Routes (BR-G03, BR-G04). handle keeps the path prefix: payment-mock receives /pay/<id>,
+		#    so /pay/sessions can never become POST /sessions (payments spec I-12). Never handle_path.
 		handle /api/* {
-			reverse_proxy {$API_UPSTREAM:api:4000}
+			import upstream {$API_UPSTREAM:127.0.0.1:4000} api
 		}
 		handle /pay/* {
-			reverse_proxy {$PAYMENT_MOCK_UPSTREAM:payment-mock:4002}
+			import upstream {$PAYMENT_UPSTREAM:127.0.0.1:4002} payment-mock
 		}
 		handle {
-			reverse_proxy {$WEB_UPSTREAM:web:3000}
+			import upstream {$WEB_UPSTREAM:127.0.0.1:3000} web
 		}
 	}
 
-	# Errors produced by the gateway itself (403, 404, 502, 503, 504): a JSON body with the request
-	# id like the services, never cached (architecture.md section 6).
+	# Answers made by Caddy itself (BR-G30, BR-G50, BR-G60): never cached, with the request id.
 	handle_errors {
-		map {err.status_code} {gateway_error} {
-			403 forbidden
-			404 not_found
-			502 bad_gateway
-			503 service_unavailable
-			504 gateway_timeout
-			default gateway_error
-		}
 		header Cache-Control no-store
-		header Content-Type application/json
 		header X-Request-Id {http.request.header.X-Request-Id}
-		respond `{"error":"{gateway_error}","request_id":"{http.request.header.X-Request-Id}"}` {err.status_code}
+		# The cause (refused, timeout) on the access log line, which has no request headers (BR-G81).
+		log_append error {http.error.message}
+
+		@forbidden expression `{http.error.status_code} == 403`
+		handle @forbidden {
+			header Content-Type "text/plain; charset=utf-8"
+			respond "Forbidden" 403
+		}
+		@not_found expression `{http.error.status_code} == 404`
+		handle @not_found {
+			header Content-Type "text/plain; charset=utf-8"
+			respond "Not Found" 404
+		}
+		# 413, 502, 504 and the rest: the error format of the api under /api/*, so the browser handles
+		# one kind of error; a page with the request id elsewhere (Vietnamese, D6).
+		handle /api/* {
+			map {http.error.status_code} {gateway_error} {
+				413 payload_too_large
+				502 bad_gateway
+				504 gateway_timeout
+				default gateway_error
+			}
+			header Content-Type application/json
+			respond `{"error":"{gateway_error}","request_id":"{http.request.header.X-Request-Id}"}` {http.error.status_code}
+		}
+		handle {
+			header Content-Type "text/html; charset=utf-8"
+			respond <<HTML
+				<!doctype html>
+				<html lang="vi">
+				<head><meta charset="utf-8"><title>FlashMart</title></head>
+				<body>
+				<p>Hệ thống đang bận, vui lòng thử lại sau.</p>
+				<p>Mã yêu cầu: {http.request.header.X-Request-Id}</p>
+				</body>
+				</html>
+				HTML {http.error.status_code}
+		}
 	}
 }
 
-# Prometheus scrapes this port directly; it is never routed through the gateway or CloudFront.
-:{$CADDY_METRICS_PORT:9180} {
+# Prometheus scrapes this port directly and the container healthcheck calls /healthz (BR-G70). It is
+# never routed through the gateway or CloudFront, has no access log and no origin check.
+http://:{$CADDY_METRICS_PORT:9180} {
 	handle /metrics {
 		metrics
+	}
+	handle /healthz {
+		respond "ok" 200
 	}
 	handle {
 		respond 404
