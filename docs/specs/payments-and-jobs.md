@@ -1,6 +1,6 @@
 # Đặc tả: Thanh toán và job nền (S1-05, S1-06, S1-07)
 
-> Tác giả: BA-2. Trạng thái: bản nháp chờ TL review. Cập nhật: 17/12/2026.
+> Tác giả: BA-2. Trạng thái: TL đã trả lời các câu hỏi mở ngày 21/12/2026 (quyết định D1 → D8, mục 10); các quy tắc đổi theo D3, D5 chờ TL duyệt. Cập nhật: 21/12/2026 (agent `ba`).
 > Hợp đồng máy đọc được: [payment-mock-openapi.yaml](payment-mock-openapi.yaml) (OpenAPI 3.1, có `components.schemas.PaymentCallback` và webhook `paymentCallback`).
 > Nguồn: [plan.md](../plan.md) mục 5 (S1-05, S1-06, S1-07, S1-14), 6, 7, 8; [architecture.md](../architecture.md) mục 3 → 8, 11; [ADR 0004](../adr/0004-postgresql-orders-inventory.md); code đã có của `packages/telemetry` (S1-01).
 
@@ -171,6 +171,7 @@ Ví dụ GD-2 (plan mục 8.2): `PUT /internal/chaos` body `{"payment_latency_ms
 |---|---|---|
 | `http_server_request_duration_seconds`, `http_server_active_requests` | `method`, `route`, `status_code` | Mọi request trên cổng 4002 (middleware `httpTelemetry`), `route` theo bảng mục 3.3 |
 | `flashmart_http_client_request_duration_seconds` | `target="api"`, `operation="payment_callback"`, `outcome` | Mỗi lần gửi callback thật sự đi ra mạng (`instrumentedFetch`). Lần bị chaos chặn không đo. Architecture.md mục 7.2 chưa ghi payment-mock là nguồn (I-02) |
+| `flashmart_payment_sessions_completed_total` | `status` (`succeeded`, `failed`) | Mỗi phiên hoàn tất (form hoặc `POST /pay/{id}/complete`), đúng một lần mỗi phiên, kể cả khi chaos bỏ callback (BR-P54). Là mẫu số của SLI "Xác nhận thanh toán" (mục 5.4; D3) |
 | `flashmart_chaos_fault_enabled`, `flashmart_build_info`, metrics mặc định của Node.js | | Telemetry |
 
 Phía api, lời gọi tạo phiên đo bằng `flashmart_http_client_request_duration_seconds{target="payment-mock", operation="create_session"}`. Alert `PaymentProviderDegraded` (lỗi > 20% hoặc p95 > 3 giây) dựa vào đúng hai giá trị label này, nên DEV-3 phải dùng đúng tên.
@@ -284,9 +285,9 @@ Histogram không label, nguồn api, dùng cho SLO "Xác nhận thanh toán: t�
 | BR-P42 | Không quan sát cho: callback `failed`, callback trùng, số tiền không khớp, đơn không còn `pending_payment` |
 | BR-P43 | Bucket (giây): `1, 2, 5, 10, 30, 60, 120, 300, 600, 900`. Ngưỡng SLO 120 giây trùng một bucket (plan mục 7); 900 giây là thời hạn tối đa của đơn |
 
-SLI: `sum(rate(flashmart_payment_confirmation_seconds_bucket{le="120"}[30d])) / sum(rate(flashmart_payment_confirmation_seconds_count[30d]))`.
+SLI (D3): `sum(rate(flashmart_payment_confirmation_seconds_bucket{le="120"}[30d])) / sum(rate(flashmart_payment_sessions_completed_total{status="succeeded"}[30d]))`. Tử số do api phát, mẫu số do payment-mock phát (mục 3.7); mỗi đơn có tối đa một phiên (BR-P03), nên hai bên đếm cùng một tập thanh toán.
 
-Giới hạn: thanh toán thành công mà callback không bao giờ tới (chaos drop, hết lượt retry, payment-mock khởi động lại) hoặc tới sau khi đơn hết hạn không nằm trong mẫu số, nên SLI có thể đẹp hơn thực tế. Các trường hợp này chỉ thấy qua log `payment.callback.dropped`, `payment.callback.gave_up`, `payment.callback.order_not_pending` (I-02, Q-02).
+Giới hạn: thanh toán thành công mà callback không bao giờ tới (chaos drop, hết lượt retry, payment-mock khởi động lại sau khi phiên hoàn tất), tới sau khi đơn hết hạn hoặc lệch số tiền nằm trong mẫu số mà không bao giờ vào tử số, nên làm SLI giảm, đúng với trải nghiệm của người mua. Ở rìa cửa sổ, tử số có thể tới sau mẫu số nên tỉ lệ có thể nhỉnh hơn 1 trong chốc lát; recording rule (S2-03) chặn ở 1 bằng `clamp_max`. Từng trường hợp vẫn tra được qua log `payment.callback.dropped`, `payment.callback.gave_up`, `payment.callback.order_not_pending`, `payment.callback.amount_mismatch` (I-02).
 
 ### 5.5 Metric nghiệp vụ khác ở api
 
@@ -307,7 +308,7 @@ Giới hạn: thanh toán thành công mà callback không bao giờ tới (chao
 | `order-expiry` | api khi tạo đơn (S1-04); worker khi đối soát (BR-P71) | Đúng `expires_at` (delayed) | `{order_id}` | 10 | 5 s → 1280 s, tổng chờ ~43 phút | 5 |
 | `order-paid` | api sau khi đơn `paid` (BR-P38) | Ngay | `{order_id}` | 5 | 5 s → 40 s, tổng ~75 s | 5 |
 | `email` | worker, job `order-paid` | Ngay | `order-confirmation-{order_id}` | 8 | 10 s → 640 s, tổng ~21 phút | 5 |
-| `cdn-invalidation` | api khi admin đổi giá hoặc tồn kho (S1-08) | Ngay | Tự sinh | 5 | 10 s → 80 s, tổng ~2,5 phút | 1 |
+| `cdn-invalidation` | api khi admin đổi giá hoặc tồn kho, và khi tạo flash sale (S1-08, D5) | Ngay; hai job của một flash sale chạy đúng `starts_at` và `ends_at` (delayed) | Tự sinh | 5 | 10 s → 80 s, tổng ~2,5 phút | 1 |
 | `business-metrics` | Job scheduler của worker | Mỗi 30 giây | Scheduler `business-metrics` | 1 | Không retry | 1 |
 
 | Mã | Quy tắc |
@@ -388,13 +389,13 @@ Payload:
 | Trường | Kiểu | Bắt buộc | Ghi chú |
 |---|---|---|---|
 | `product_id` | uuid | Có | |
-| `reason` | `product_updated`, `flash_sale` hoặc `manual` | Có | `product_updated` cho `PATCH /api/admin/products/:id`; `manual` khi chạy tay theo runbook; `flash_sale` dự phòng cho Q-04 |
-| `requested_at` | date-time | Có | Lúc api commit thay đổi |
+| `reason` | `product_updated`, `flash_sale` hoặc `manual` | Có | `product_updated` cho `PATCH /api/admin/products/:id`; `flash_sale` cho hai job hẹn giờ khi tạo flash sale (D5); `manual` khi chạy tay theo runbook |
+| `requested_at` | date-time | Có | Lúc api commit thay đổi. Job `flash_sale`: mốc giá đổi (`starts_at` hoặc `ends_at`), không phải lúc tạo sale, để `lag_ms` của `cdn.invalidation.succeeded` đo từ lúc giá đổi (S1-08 BR-A51) |
 | `request_id` | string | Không | Request của admin |
 
 | Mã | Quy tắc |
 |---|---|
-| BR-P83 | api tạo job sau khi commit thay đổi giá hoặc tồn kho và đã xoá Redis `product:{id}` (architecture.md mục 5.5). Không gộp job: mỗi lần đổi một job, `jobId` tự sinh. Concurrency 1 nên các job chạy lần lượt |
+| BR-P83 | api tạo job sau khi commit thay đổi giá hoặc tồn kho và đã xoá Redis `product:{id}` (architecture.md mục 5.5). Không gộp job: mỗi lần đổi một job, `jobId` tự sinh. Tạo flash sale (D5): sau commit và sau khi xoá Redis `product:{id}`, api tạo hai job `reason=flash_sale`, một job `delay = max(0, starts_at − now)`, một job `delay = max(0, ends_at − now)` (S1-08 BR-A43). Concurrency 1 nên các job chạy lần lượt |
 | BR-P84 | Bước 1, cache phía server của Next.js: `POST {WEB_REVALIDATE_URL}` (mặc định `http://127.0.0.1:9401/internal/revalidate`; Compose `http://web:9401/internal/revalidate`), header `Authorization: Bearer <REVALIDATE_TOKEN>`, body `{"tags":["product:{id}"]}`, timeout 5 s. Chỉ HTTP 200 là thành công |
 | BR-P85 | Bước 2 chỉ chạy khi bước 1 thành công. `CDN_INVALIDATION_MODE=log` (mặc định, local): chỉ ghi log danh sách path. `CDN_INVALIDATION_MODE=cloudfront` (staging): gọi `CreateInvalidation` trên `CLOUDFRONT_DISTRIBUTION_ID` với 4 path `/products/{id}`, `/api/public/products/{id}`, `/`, `/api/public/products`; `CallerReference = flashmart-cdn-{job.id}`. Credential lấy từ IAM role của máy qua IMDSv2 (I-07), không có access key |
 | BR-P86 | Lỗi ở bất kỳ bước nào làm lần chạy đó lỗi và retry cả hai bước. Bước 1 chạy lại vô hại. Bước 2 dùng cùng `CallerReference` giữa các lần retry, nên nếu CloudFront đã nhận lần trước thì trả lại đúng invalidation cũ, không tạo thêm. Mọi lỗi đều retry, kể cả `AccessDenied` (A-18) |
@@ -553,7 +554,7 @@ Test tự động được rút ngắn thời gian bằng cấu hình (`PAYMENT_
 **AC-S1-05-06** Hoàn tất cho k6 và callback có chữ ký (BR-P06, BR-P10, BR-P11, BR-P17, BR-P21)
 - Given phiên `open` tạo với `x-request-id: R`, `API_CALLBACK_URL` trỏ tới api giả, khoá K
 - When `POST /pay/{id}/complete` với `{"status":"succeeded"}`
-- Then trả ngay 200 khớp `CompletedSession`; sau `PAYMENT_CALLBACK_DELAY_MS` api giả nhận đúng một request có body khớp `PaymentCallback` (cùng `provider_txn_id`, `amount_vnd`, `completed_at` như phản hồi), `X-Timestamp` lệch giờ hệ thống không quá 5 giây, `X-Signature` bằng HMAC tính lại theo BR-P21 với K, `X-Callback-Attempt: 1`, `x-request-id: R`; log `payment.callback.delivered`
+- Then trả ngay 200 khớp `CompletedSession`; `flashmart_payment_sessions_completed_total{status="succeeded"}` +1 (D3); sau `PAYMENT_CALLBACK_DELAY_MS` api giả nhận đúng một request có body khớp `PaymentCallback` (cùng `provider_txn_id`, `amount_vnd`, `completed_at` như phản hồi), `X-Timestamp` lệch giờ hệ thống không quá 5 giây, `X-Signature` bằng HMAC tính lại theo BR-P21 với K, `X-Callback-Attempt: 1`, `x-request-id: R`; log `payment.callback.delivered`
 
 **AC-S1-05-07** Không hoàn tất hai lần, không hoàn tất khi hết hạn (BR-P06)
 - Given một phiên đã hoàn tất và một phiên đã hết hạn
@@ -603,7 +604,7 @@ Test tự động được rút ngắn thời gian bằng cấu hình (`PAYMENT_
 **AC-S1-05-16** Chaos callback trùng và bỏ callback (BR-P53, BR-P54)
 - Given `payment_duplicate_rate=1`
 - When hoàn tất phiên A; rồi đặt `{"payment_duplicate_rate": 0, "payment_drop_rate": 1}` và hoàn tất phiên B
-- Then api giả nhận đúng 2 request cho A với cùng body và `provider_txn_id`, `X-Callback-Attempt` 1 và 2, dòng log thứ hai có `chaos_duplicate=true`; không nhận request nào cho B trong `PAYMENT_CALLBACK_DELAY_MS` + 10 giây, phản hồi hoàn tất của B vẫn 200 và có log `payment.callback.dropped`
+- Then api giả nhận đúng 2 request cho A với cùng body và `provider_txn_id`, `X-Callback-Attempt` 1 và 2, dòng log thứ hai có `chaos_duplicate=true`; không nhận request nào cho B trong `PAYMENT_CALLBACK_DELAY_MS` + 10 giây, phản hồi hoàn tất của B vẫn 200 và có log `payment.callback.dropped`; `flashmart_payment_sessions_completed_total{status="succeeded"}` vẫn tăng 1 cho B (D3: phiên bị bỏ callback vẫn nằm trong mẫu số của SLI)
 
 ### 8.2 S1-06: api nhận callback
 
@@ -723,7 +724,7 @@ Mọi callback trong mục này được ký đúng, trừ khi ghi khác.
 | S1-05: "Callback sai chữ ký bị từ chối" | AC-S1-05-10 (chính), AC-S1-05-11, AC-S1-05-12; phần còn lại của việc S1-05 ("tạo phiên, trang thanh toán, callback có chữ ký HMAC, endpoint chaos"): AC-S1-05-01 → 09, 13 → 16 |
 | S1-06: "Gửi cùng callback 2 lần chỉ xử lý 1 lần, metric duplicate tăng" | AC-S1-06-02 (chính), AC-S1-06-03; quy tắc chuyển trạng thái: AC-S1-06-01, 04 → 10 |
 | S1-07: "Đơn không thanh toán tự huỷ sau 15 phút và trả lại tồn kho" | AC-S1-07-01 (chính), AC-S1-07-02 → 04; phần còn lại của việc S1-07 ("email xác nhận, xoá cache CDN, ở local chỉ ghi log, job tính metric nghiệp vụ"): AC-S1-07-05 → 11 |
-| Plan mục 7, SLO "Xác nhận thanh toán" | AC-S1-06-09 |
+| Plan mục 7, SLO "Xác nhận thanh toán" | AC-S1-06-09 (tử số); AC-S1-05-06, AC-S1-05-16 (mẫu số, D3) |
 | Plan mục 8.2, GD-2 và GD-4 | AC-S1-05-14, AC-S1-07-08 |
 
 ## 9. Giả định
@@ -756,22 +757,26 @@ Mọi callback trong mục này được ký đúng, trừ khi ghi khác.
 
 ## 10. Câu hỏi mở
 
-| Mã | Hỏi | Cho | Đề xuất của BA-2 |
-|---|---|---|---|
-| Q-01 | Người mua đã trả tiền nhưng callback tới sau khi đơn hết hạn: chỉ ghi log, hay mở lại đơn nếu còn hàng, hay đánh dấu chờ hoàn tiền? | PO | Bản 1 chỉ ghi log (A-08); thêm một panel đếm `payment.callback.order_not_pending` trên dashboard Business |
-| Q-02 | Có thêm giá trị `result="rejected"` hoặc `"late"` cho `flashmart_payment_callbacks_total`, hoặc một counter phía payment-mock đếm thanh toán thành công, để SLI "Xác nhận thanh toán" đếm được callback bị mất và tới muộn không? | TL | Thêm counter `flashmart_payment_sessions_completed_total{status}` ở payment-mock, làm mẫu số của SLI |
-| Q-03 | Chấp nhận payment-mock là nguồn của `flashmart_http_client_request_duration_seconds{target="api", operation="payment_callback"}` và cập nhật architecture.md mục 7.2? | TL | Có; không cần code mới vì telemetry đã có `instrumentedFetch` |
-| Q-04 | Khi tạo flash sale, api có tạo job `cdn-invalidation` hẹn giờ lúc `starts_at` và `ends_at` không? Nếu không, trang sản phẩm có thể hiện giá cũ tới khoảng 10 phút sau khi sale bắt đầu hoặc kết thúc | TL, BA-1 | Có, dùng `reason=flash_sale` và delay tới đúng mốc |
-| Q-05 | Ngôn ngữ của trang thanh toán và email (tiếng Việt hay tiếng Anh cho portfolio)? | PO | Tiếng Việt, giống tiền VND; chữ có thể đổi mà không đổi hợp đồng |
-| Q-06 | Giữ đối soát job hết hạn lúc khởi động (A-16), hay chỉ dựa vào alert và runbook? | TL | Giữ |
-| Q-07 | Các con số retry (callback 8 lần trong khoảng 4–5 phút; job ở mục 6.1) có ổn không? | TL | Giữ cho bản 1, chỉnh sau GD-2 |
+TL đã trả lời mọi câu hỏi ngày 21/12/2026 (cột cuối). Quy tắc chỉ đổi ở chỗ quyết định đòi hỏi; các chỗ đã đổi ghi trong cột đó.
+
+| Mã | Hỏi | Cho | Đề xuất của BA-2 | Quyết định của TL |
+|---|---|---|---|---|
+| Q-01 | Người mua đã trả tiền nhưng callback tới sau khi đơn hết hạn: chỉ ghi log, hay mở lại đơn nếu còn hàng, hay đánh dấu chờ hoàn tiền? | PO | Bản 1 chỉ ghi log (A-08); thêm một panel đếm `payment.callback.order_not_pending` trên dashboard Business | D2: chỉ ghi nhận vào `payments` và ghi log (A-08), như đề xuất. Không đổi quy tắc (BR-P35) |
+| Q-02 | Có thêm giá trị `result="rejected"` hoặc `"late"` cho `flashmart_payment_callbacks_total`, hoặc một counter phía payment-mock đếm thanh toán thành công, để SLI "Xác nhận thanh toán" đếm được callback bị mất và tới muộn không? | TL | Thêm counter `flashmart_payment_sessions_completed_total{status}` ở payment-mock, làm mẫu số của SLI | D3: thêm `flashmart_payment_sessions_completed_total{status}` ở payment-mock, làm mẫu số của SLI. Đã sửa mục 3.7 (metric mới), mục 5.4 (công thức SLI, đoạn "Giới hạn"), AC-S1-05-06 và AC-S1-05-16 |
+| Q-03 | Chấp nhận payment-mock là nguồn của `flashmart_http_client_request_duration_seconds{target="api", operation="payment_callback"}` và cập nhật architecture.md mục 7.2? | TL | Có; không cần code mới vì telemetry đã có `instrumentedFetch` | D4: đồng ý, đã đúng nhờ `instrumentedFetch`. Không đổi quy tắc; architecture.md mục 7.2 do TL sửa (I-02) |
+| Q-04 | Khi tạo flash sale, api có tạo job `cdn-invalidation` hẹn giờ lúc `starts_at` và `ends_at` không? Nếu không, trang sản phẩm có thể hiện giá cũ tới khoảng 10 phút sau khi sale bắt đầu hoặc kết thúc | TL, BA-1 | Có, dùng `reason=flash_sale` và delay tới đúng mốc | D5: tạo flash sale thì tạo hai job `cdn-invalidation` `reason=flash_sale`, hẹn tới `starts_at` và `ends_at`. Đã sửa mục 6.1 (dòng `cdn-invalidation`), mục 6.5 (`reason`, `requested_at`), BR-P83, I-15 |
+| Q-05 | Ngôn ngữ của trang thanh toán và email (tiếng Việt hay tiếng Anh cho portfolio)? | PO | Tiếng Việt, giống tiền VND; chữ có thể đổi mà không đổi hợp đồng | D6: tiếng Việt. Không đổi quy tắc (mục 3.4, BR-P78 đã dùng tiếng Việt) |
+| Q-06 | Giữ đối soát job hết hạn lúc khởi động (A-16), hay chỉ dựa vào alert và runbook? | TL | Giữ | D7: giữ (A-16, BR-P71). Không đổi quy tắc |
+| Q-07 | Các con số retry (callback 8 lần trong khoảng 4–5 phút; job ở mục 6.1) có ổn không? | TL | Giữ cho bản 1, chỉnh sau GD-2 | D8: giữ các con số của đặc tả cho bản 1. Không đổi quy tắc |
+
+D1 (không ứng với câu hỏi nào ở trên): code theo cách ký của đặc tả: chuỗi được ký là byte ASCII của `X-Timestamp` + `.` + byte nguyên văn của body, `X-Signature: sha256=<hex thường của HMAC-SHA256>`, api từ chối khi `|now − X-Timestamp| > 300` giây (BR-P20 → BR-P23). Không đổi quy tắc. Code hiện có của S1-05, S1-06 vẫn ký riêng body, không gửi `X-Timestamp`, và đặt tên trường thời gian là `occurred_at` thay cho `completed_at` (`apps/payment-mock/src/callbacks.ts`, `apps/api/src/payments.ts`); dev sửa payment-mock, api, test và ví dụ HMAC ở mục 4.2 cùng một lần. Câu chữ ở architecture.md mục 5.3 do TL sửa sau (I-01).
 
 ## 11. Vấn đề phát hiện
 
 | Mã | Ở đâu | Vấn đề | Đề xuất |
 |---|---|---|---|
-| I-01 | architecture.md mục 5.3 | Ghi "`X-Signature` là HMAC-SHA256 của body". Đặc tả này ký `X-Timestamp + "." + body` để chống replay (BR-P20, BR-P21) | Sửa câu chữ khi TL duyệt BR-P20 |
-| I-02 | architecture.md mục 7.2 | (a) `flashmart_http_client_request_duration_seconds` chỉ ghi nguồn web, api; payment-mock cũng cần cho callback (Q-03). (b) `flashmart_payment_callbacks_total` không có giá trị cho callback hợp lệ chữ ký nhưng bị từ chối hoặc tới muộn. (c) SLI "Xác nhận thanh toán" không thấy callback không bao giờ tới (mục 5.4, Q-02) | TL quyết định Q-02, Q-03 rồi cập nhật bảng |
+| I-01 | architecture.md mục 5.3 | Ghi "`X-Signature` là HMAC-SHA256 của body". Đặc tả này ký `X-Timestamp + "." + body` để chống replay (BR-P20, BR-P21) | TL đã chọn cách ký của đặc tả (D1, mục 10); TL sửa câu chữ ở architecture.md |
+| I-02 | architecture.md mục 7.2 | (a) `flashmart_http_client_request_duration_seconds` chỉ ghi nguồn web, api; payment-mock cũng cần cho callback (Q-03). (b) `flashmart_payment_callbacks_total` không có giá trị cho callback hợp lệ chữ ký nhưng bị từ chối hoặc tới muộn. (c) SLI "Xác nhận thanh toán" không thấy callback không bao giờ tới (mục 5.4, Q-02) | Đã quyết: D4 cho (a); D3 cho (b), (c): không thêm giá trị `result`, mẫu số của SLI là metric mới ở mục 3.7, nên callback mất hay tới muộn làm SLI giảm. TL thêm payment-mock là nguồn và `flashmart_payment_sessions_completed_total` vào bảng |
 | I-03 | architecture.md mục 4, 5.3 | Không nói đơn `payment_failed` có trả tồn kho không | Đặc tả chọn trả (BR-P34, A-11); ghi vào architecture.md mục 5.3 |
 | I-04 | architecture.md mục 4 | Không có email khách hàng, nên email xác nhận không có người nhận thật | Địa chỉ cố định `EMAIL_TO` (BR-P79, Q-05) |
 | I-05 | S1-08 (BA-1), alert `InventoryOversold` | Nếu admin đổi tồn kho mà chỉ sửa `available`, công thức "đã bán − `initial`" sẽ báo bán vượt sai hoặc bỏ sót | Đặc tả admin cần ghi: đổi tồn kho thì cộng hoặc trừ cùng một lượng cho cả `initial` và `available` |
@@ -784,4 +789,4 @@ Mọi callback trong mục này được ký đúng, trừ khi ghi khác.
 | I-12 | S1-10 (DEV-5) | Caddy phải dùng `handle /pay/*`, không dùng `handle_path`; nếu cắt tiền tố thì `/pay/sessions` từ Internet sẽ thành `POST /sessions` | Thêm test `curl` trong S1-10 |
 | I-13 | S1-04 (BA-1), GD-2 | Đơn đã commit trước khi gọi tạo phiên. Tạo phiên lỗi hoặc timeout thì đơn giữ tồn kho tới khi hết hạn | BA-1 đặc tả phản hồi của `POST /api/orders` cho trường hợp này |
 | I-14 | S1-04 (BA-1) | Hợp đồng tạo job `order-expiry` (`jobId = order_id`, delay, payload ở mục 6.2) và job `cdn-invalidation` (mục 6.5) thuộc luồng của BA-1 | BA-1 tham chiếu mục 6.2 và 6.5 |
-| I-15 | architecture.md mục 5.5, S1-08 | Chỉ đổi giá mới xoá cache; lúc flash sale bắt đầu hay kết thúc thì giá đổi mà không có invalidation | Xem Q-04 |
+| I-15 | architecture.md mục 5.5, S1-08 | Chỉ đổi giá mới xoá cache; lúc flash sale bắt đầu hay kết thúc thì giá đổi mà không có invalidation | Đã quyết (D5): hai job `cdn-invalidation` hẹn giờ (BR-P83, S1-08 BR-A43) |
