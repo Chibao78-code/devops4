@@ -179,6 +179,44 @@ async function expireOrder(pool: Pool, orderId: string): Promise<boolean> {
   }
 }
 
+/**
+ * Holds FOR UPDATE on an order row until release(). The payment INSERT needs KEY SHARE on that row
+ * for its foreign key, so concurrent copies of a callback all get inside their transaction and wait
+ * there: they really overlap instead of running one after the other (spec section 5.3).
+ */
+async function holdOrderRow(orderId: string) {
+  const pool = createPool(testDatabaseConfig(), silentLogger, 'flashmart-test-gate');
+  const holder = await pool.connect();
+  await holder.query('BEGIN');
+  await holder.query('SELECT 1 FROM orders WHERE id = $1 FOR UPDATE', [orderId]);
+  let released = false;
+  return {
+    /** Waits until `count` connections of the api under test wait for a lock. */
+    async waitForBlockedApiConnections(count: number): Promise<void> {
+      const deadline = Date.now() + 10_000;
+      for (;;) {
+        // A separate connection: pg_stat_activity is frozen inside a transaction.
+        const { rows } = await pool.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM pg_stat_activity
+            WHERE application_name = 'flashmart-api-test' AND wait_event_type = 'Lock'`,
+        );
+        const blocked = rows[0]?.n ?? 0;
+        if (blocked >= count) return;
+        if (Date.now() > deadline)
+          throw new Error(`only ${blocked} of ${count} copies are waiting`);
+        await sleep(10);
+      }
+    },
+    async release(): Promise<void> {
+      if (released) return;
+      released = true;
+      await holder.query('ROLLBACK');
+      holder.release();
+      await pool.end();
+    },
+  };
+}
+
 describe('POST /api/payments/callback signature (AC-S1-05-10, AC-S1-05-11)', () => {
   it('refuses another key, a changed byte, a missing signature and a body-only HMAC with one 401', async () => {
     const order = await placeOrder();
@@ -346,7 +384,15 @@ describe('POST /api/payments/callback decision table (spec section 5.2)', () => 
     const order = await placeOrder();
     const body = callbackBody(order, 'succeeded');
     const before = await counters();
-    const results = await Promise.all(Array.from({ length: 10 }, () => deliver(body)));
+    const gate = await holdOrderRow(order.order_id);
+    const copies = Promise.all(Array.from({ length: 10 }, () => deliver(body)));
+    try {
+      // Every copy is inside its transaction, past any check it makes before the INSERT.
+      await gate.waitForBlockedApiConnections(10);
+    } finally {
+      await gate.release();
+    }
+    const results = await copies;
     assert.equal(results.filter((r) => r === 'processed').length, 1, results.join(','));
     assert.equal(results.filter((r) => r === 'duplicate').length, 9);
     assert.equal(await paymentRows({ providerTxnId: txnOf(body) }), 1);
