@@ -1,0 +1,110 @@
+# FlashMart gateway (plan S1-10, ADR 0005, architecture.md sections 2.1, 3.4, 7.4, 9.4).
+# One file for Docker Compose, staging and a plain caddy binary on a developer machine: the listen
+# addresses and the upstreams come from environment variables, with the Compose values as defaults.
+#
+#   BIND_HOST              interface to listen on (default 127.0.0.1; containers set 0.0.0.0)
+#   CADDY_PORT             gateway port (default 8080)
+#   CADDY_METRICS_PORT     Prometheus metrics port (default 9180)
+#   API_UPSTREAM           api app port (default api:4000)
+#   PAYMENT_MOCK_UPSTREAM  payment-mock app port (default payment-mock:4002)
+#   WEB_UPSTREAM           web app port (default web:3000)
+#   ORIGIN_VERIFY_SECRET   staging only: when set, a request without X-Origin-Verify: <secret> gets 403
+#
+# Check: caddy validate --config deploy/caddy/Caddyfile --adapter caddyfile
+# Requests: npm run check:gateway -- --url ... (packages/dev-tools/src/check-gateway.ts, README.md here)
+{
+	# No admin API on any port: nothing can change the config at runtime. A new file needs a restart.
+	admin off
+	persist_config off
+	# Plain HTTP. On staging CloudFront terminates TLS (architecture.md section 9.4).
+	auto_https off
+	default_bind {$BIND_HOST:127.0.0.1}
+	# Same drain time as the services (architecture.md section 7.6).
+	grace_period 20s
+	# HTTP metrics for every server, exposed by the metrics site at the end of this file.
+	metrics
+	# Plain HTTP/1.1 only, which is what CloudFront speaks to an origin. Names label the metrics.
+	servers {$BIND_HOST:127.0.0.1}:{$CADDY_PORT:8080} {
+		name gateway
+		protocols h1
+	}
+	servers {$BIND_HOST:127.0.0.1}:{$CADDY_METRICS_PORT:9180} {
+		name metrics
+		protocols h1
+	}
+}
+
+:{$CADDY_PORT:8080} {
+	# One JSON line per request on stdout. The request id is in resp_headers.X-Request-Id (and in
+	# "uuid" when the gateway made it). Cookie and Authorization are redacted by Caddy by default.
+	log {
+		output stdout
+		format filter {
+			wrap json
+			# The origin secret never reaches a log line.
+			request>headers>X-Origin-Verify delete
+		}
+	}
+
+	# route runs the directives in the order written, so the checks always come before the proxies.
+	route {
+		# 1. Request id (architecture.md section 7.4): keep a valid incoming X-Request-Id, otherwise
+		#    set a new UUID. Same rule as packages/telemetry/src/context.ts, so the gateway, the
+		#    response and every service log the same id.
+		@needs_request_id expression `!{http.request.header.X-Request-Id}.matches("^[A-Za-z0-9._:-]{1,128}$")`
+		request_header @needs_request_id X-Request-Id {http.request.uuid}
+		header >X-Request-Id {http.request.header.X-Request-Id}
+
+		# 2. Staging: only CloudFront knows the secret (architecture.md section 9.4). The header is
+		#    removed before proxying, so no service sees or logs it.
+		@origin_unverified expression `{env.ORIGIN_VERIFY_SECRET} != "" && {http.request.header.X-Origin-Verify} != {env.ORIGIN_VERIFY_SECRET}`
+		error @origin_unverified "origin not verified" 403
+		request_header -X-Origin-Verify
+
+		# 3. Internal routes (web revalidate, chaos) are never reachable through the gateway (D15, I-06).
+		@internal path /internal /internal/*
+		error @internal "not found" 404
+
+		# 4. Routes. handle keeps the path prefix: payment-mock receives /pay/<id>, so a request to
+		#    /pay/sessions can never become POST /sessions (I-12). Do not use handle_path here.
+		#    reverse_proxy sets X-Forwarded-For to the address it sees and drops what the client sent
+		#    (no trusted_proxies), plus X-Forwarded-Proto and X-Forwarded-Host. On staging that address
+		#    is CloudFront's, so the api reads CloudFront-Viewer-Address instead (S1-08).
+		handle /api/* {
+			reverse_proxy {$API_UPSTREAM:api:4000}
+		}
+		handle /pay/* {
+			reverse_proxy {$PAYMENT_MOCK_UPSTREAM:payment-mock:4002}
+		}
+		handle {
+			reverse_proxy {$WEB_UPSTREAM:web:3000}
+		}
+	}
+
+	# Errors produced by the gateway itself (403, 404, 502, 503, 504): a JSON body with the request
+	# id like the services, never cached (architecture.md section 6).
+	handle_errors {
+		map {err.status_code} {gateway_error} {
+			403 forbidden
+			404 not_found
+			502 bad_gateway
+			503 service_unavailable
+			504 gateway_timeout
+			default gateway_error
+		}
+		header Cache-Control no-store
+		header Content-Type application/json
+		header X-Request-Id {http.request.header.X-Request-Id}
+		respond `{"error":"{gateway_error}","request_id":"{http.request.header.X-Request-Id}"}` {err.status_code}
+	}
+}
+
+# Prometheus scrapes this port directly; it is never routed through the gateway or CloudFront.
+:{$CADDY_METRICS_PORT:9180} {
+	handle /metrics {
+		metrics
+	}
+	handle {
+		respond 404
+	}
+}

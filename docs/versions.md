@@ -47,6 +47,7 @@
 | `actions/checkout` | `v7.0.1` | SHA `3d3c42e5aac5ba805825da76410c181273ba90b1` | |
 | `actions/setup-node` | `v7.2.0` | SHA `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` | |
 | Runner GitHub Actions | `ubuntu-24.04` | `.github/workflows/ci.yml` | |
+| Caddy (binary Windows, chạy và kiểm Caddyfile trên máy không có Docker) | `2.11.9` | Release `v2.11.9` của `caddyserver/caddy`, file `caddy_2.11.9_windows_amd64.zip` | Cùng bản với image. Release chỉ công bố SHA-512 (`caddy_2.11.9_checksums.txt`), đã đối chiếu ngày 21/12/2026 |
 | Docker Engine, Compose | `29.10.2`, `v5.8.1` | Máy local | |
 | GitHub CLI `gh` | `2.106.1` | Máy local | |
 | WSL, Ubuntu | WSL `3.0.5`, Ubuntu `24.04.5 LTS` | Máy local (S0-09) | Cùng bản Ubuntu với EC2 (architecture.md mục 9.2) |
