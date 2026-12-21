@@ -29,6 +29,11 @@
   - Nginx phổ biến hơn trong doanh nghiệp, nên kinh nghiệm Caddy ít gặp trong yêu cầu tuyển dụng hơn. Các khái niệm reverse proxy, header, timeout vẫn dùng lại được.
 - **Việc tiếp theo:** S1-10 viết Caddyfile; S2-02 scrape metrics của Caddy; S5-07 kiểm tra header `X-Origin-Verify`.
 
+## Ghi chú khi triển khai (S1-10, 21/12/2026)
+
+- Quyết định trên chỉ cấm mở API quản trị ra ngoài container. Caddyfile của S1-10 đi xa hơn: tắt hẳn API quản trị (`admin off`, cùng `persist_config off`), nên không có cổng 2019 nào, kể cả trong container, và nhiều Caddy chạy trên một máy không tranh cổng ([S1-10-gateway.md](../specs/S1-10-gateway.md) BR-G01, I-06).
+- Hệ quả: không đổi được cấu hình lúc đang chạy, `caddy reload` không dùng được. Muốn áp dụng Caddyfile mới thì khởi động lại Caddy (trong Compose: khởi động lại container `caddy`). Caddy chờ request đang chạy tối đa 20 giây (`grace_period 20s`) trước khi dừng. Runbook đổi cấu hình gateway phải ghi bước này.
+
 ## Phương án đã cân nhắc
 
 | Phương án | Ưu điểm | Nhược điểm | Lý do không chọn |
