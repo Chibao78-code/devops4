@@ -32,10 +32,12 @@ storage:
 rule_files:
   - rules/*.yml
 
-# Limits (S2-08): sample_limit is about 2 to 3 times the samples per scrape measured during a k6
-# baseline run (docs/reports/cardinality-sprint-2.md); node and cadvisor are estimates until they are
-# measured on Docker. label_limit counts every label of a sample, __name__ and the 4 target labels
-# (env, service, instance, job) included.
+# Limits (S2-08): sample_limit is 2 to 3 times the most a target can expose in normal use: what it
+# exposed during a k6 baseline run plus the label values its code can still produce (more routes and
+# status codes, admin queries), see docs/reports/cardinality-sprint-2.md. node and cadvisor are
+# estimates until they are measured on Docker. A release that labels metrics with user ids (game day
+# GD-5) goes far above. label_limit counts every label of a sample, __name__ and the 4 target labels
+# (env, service, instance, job) included: at most 9 for the services, 15 for redis_exporter today.
 scrape_configs:
   - job_name: prometheus
     file_sd_configs:
@@ -54,6 +56,13 @@ scrape_configs:
     file_sd_configs:
       - files: [targets/grafana.json]
     relabel_configs: *target-labels
+    metric_relabel_configs:
+      # Cardinality review S2-06: Grafana 13 exposes about 4,900 series, half of them from these
+      # internal families (its embedded API server and storage, one series per feature toggle).
+      # No dashboard or rule uses them. Dropped before sample_limit counts.
+      - source_labels: [__name__]
+        regex: 'grafana_apiserver_.+|grafana_storage_server_.+|grafana_feature_toggles_info'
+        action: drop
     sample_limit: 6000
     label_limit: 25
 
@@ -63,7 +72,7 @@ scrape_configs:
     file_sd_configs:
       - files: [targets/node.json]
     relabel_configs: *target-labels
-    sample_limit: 4000
+    sample_limit: 5000
     label_limit: 30
 
   - job_name: cadvisor
@@ -82,7 +91,7 @@ scrape_configs:
         target_label: compose_service
       - regex: container_label_com_docker_compose_(project|service)
         action: labeldrop
-    sample_limit: 8000
+    sample_limit: 5000
     label_limit: 25
 
   - job_name: postgres
