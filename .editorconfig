@@ -11,6 +11,10 @@ trim_trailing_whitespace = true
 [*.md]
 trim_trailing_whitespace = false
 
+# caddy fmt indents with tabs; keep the Caddyfile in the format `caddy fmt --diff` accepts.
+[Caddyfile]
+indent_style = tab
+
 [Makefile]
 indent_style = tab
 

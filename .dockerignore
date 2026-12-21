@@ -1,0 +1,33 @@
+# Build context of the app images: apps/*/Dockerfile build from the repository root (plan S1-11).
+# The Dockerfiles copy only the paths they name; this file keeps secrets, history and bulk out of the
+# context that is sent to the builder.
+
+# Secrets: never in a context, at any depth (.env.example is not needed in an image either).
+**/.env
+**/.env.*
+
+# History, the agent worktrees (other branches, each with its own .env) and local tooling.
+.git
+.worktrees
+.kiro
+.vscode
+.idea
+agent-kit
+docs/agent-kit
+
+# Dependencies and build output: images install their own with npm ci.
+**/node_modules
+**/.next
+**/dist
+**/build
+**/coverage
+**/*.tsbuildinfo
+**/*.log
+
+# Not used by any image.
+.github
+docs
+loadtest
+deploy
+apps/*/test
+packages/*/test
