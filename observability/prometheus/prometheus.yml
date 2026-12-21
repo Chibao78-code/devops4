@@ -1,0 +1,137 @@
+# FlashMart Prometheus (plan S2-01, S2-02, S2-08; architecture.md sections 3.3, 3.4, 7.1, 9.6, 13).
+#
+# One file for every local mode. The jobs, the target labels env and service, and the limits are
+# defined here only; the target addresses come from file_sd files in targets/, one per job:
+#   Compose, dev mode (apps on the host)          file_sd/dev   mounted at /etc/prometheus/targets
+#   Compose, full mode (--profile app)            file_sd/full  mounted at /etc/prometheus/targets
+#   prometheus binary on a developer machine      targets/      written by npm run prometheus:targets
+# Commands: observability/README.md. Prometheus rereads the target files when they change; this file
+# and rules/ need a reload (SIGHUP, or a restart).
+
+global:
+  scrape_interval: 15s
+  scrape_timeout: 10s
+  # Recording rules use 5 minute windows; a 30 s step is enough for them and for the dashboards.
+  evaluation_interval: 30s
+  # Adds scrape_sample_limit, scrape_timeout_seconds and scrape_body_size_bytes per target, so the
+  # meta-monitoring dashboard shows how close each target is to its sample_limit (S2-08).
+  extra_scrape_metrics: true
+  # Fallback for a job added without its own limits. Every job below sets both (S2-08,
+  # architecture.md section 9.6): a target above its limit fails alone (up == 0, nothing stored from
+  # that scrape) and every other target is still scraped.
+  sample_limit: 1000
+  label_limit: 20
+
+storage:
+  tsdb:
+    # A laptop keeps a week; the monitoring host keeps 15 days (architecture.md section 9.7).
+    retention:
+      time: 7d
+      size: 2GB
+
+rule_files:
+  - rules/*.yml
+
+# Limits (S2-08): sample_limit is about 2 to 3 times the samples per scrape measured during a k6
+# baseline run (docs/reports/cardinality-sprint-2.md); node and cadvisor are estimates until they are
+# measured on Docker. label_limit counts every label of a sample, __name__ and the 4 target labels
+# (env, service, instance, job) included.
+scrape_configs:
+  - job_name: prometheus
+    file_sd_configs:
+      - files: [targets/prometheus.json]
+    relabel_configs: &target-labels
+      # Prometheus sets env and service at scrape time; the apps never do (architecture.md 7.1).
+      # service is the scrape job: web, api, worker, payment-mock, caddy, postgres, redis...
+      - target_label: env
+        replacement: local
+      - source_labels: [job]
+        target_label: service
+    sample_limit: 3000
+    label_limit: 25
+
+  - job_name: grafana
+    file_sd_configs:
+      - files: [targets/grafana.json]
+    relabel_configs: *target-labels
+    sample_limit: 6000
+    label_limit: 25
+
+  # Host metrics. On Docker Desktop this is the Linux VM of Docker Desktop, not Windows
+  # (architecture.md section 13).
+  - job_name: node
+    file_sd_configs:
+      - files: [targets/node.json]
+    relabel_configs: *target-labels
+    sample_limit: 4000
+    label_limit: 30
+
+  - job_name: cadvisor
+    file_sd_configs:
+      - files: [targets/cadvisor.json]
+    relabel_configs: *target-labels
+    metric_relabel_configs:
+      # The Docker engine may run other projects: keep the containers of the Compose project
+      # flashmart and the machine-wide series (no container name). Runs before sample_limit counts.
+      - source_labels: [container_label_com_docker_compose_project, name]
+        regex: 'flashmart;.+|;'
+        action: keep
+      # cAdvisor exports only these two Docker labels (--whitelisted_container_labels); keep the
+      # Compose service under a short name.
+      - source_labels: [container_label_com_docker_compose_service]
+        target_label: compose_service
+      - regex: container_label_com_docker_compose_(project|service)
+        action: labeldrop
+    sample_limit: 8000
+    label_limit: 25
+
+  - job_name: postgres
+    file_sd_configs:
+      - files: [targets/postgres.json]
+    relabel_configs: *target-labels
+    sample_limit: 2500
+    label_limit: 25
+
+  - job_name: redis
+    file_sd_configs:
+      - files: [targets/redis.json]
+    relabel_configs: *target-labels
+    sample_limit: 3000
+    label_limit: 25
+
+  # The gateway's own metrics port (9180), never through the gateway (S1-10 BR-G70).
+  - job_name: caddy
+    file_sd_configs:
+      - files: [targets/caddy.json]
+    relabel_configs: *target-labels
+    sample_limit: 2000
+    label_limit: 20
+
+  # The services' internal ports 94xx (architecture.md sections 3.4, 7.1).
+  - job_name: web
+    file_sd_configs:
+      - files: [targets/web.json]
+    relabel_configs: *target-labels
+    sample_limit: 3000
+    label_limit: 20
+
+  - job_name: api
+    file_sd_configs:
+      - files: [targets/api.json]
+    relabel_configs: *target-labels
+    sample_limit: 3000
+    label_limit: 20
+
+  - job_name: worker
+    file_sd_configs:
+      - files: [targets/worker.json]
+    relabel_configs: *target-labels
+    sample_limit: 1500
+    label_limit: 20
+
+  - job_name: payment-mock
+    file_sd_configs:
+      - files: [targets/payment-mock.json]
+    relabel_configs: *target-labels
+    sample_limit: 1000
+    label_limit: 20

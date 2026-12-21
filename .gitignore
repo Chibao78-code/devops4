@@ -33,6 +33,10 @@ crash.*.log
 # k6 results
 loadtest/results/
 
+# Prometheus targets of a native (non-Docker) run, written by npm run prometheus:targets from
+# observability/prometheus/file_sd/<mode> (observability/README.md).
+observability/prometheus/targets/
+
 # Editors and OS
 .vscode/*
 !.vscode/extensions.json
