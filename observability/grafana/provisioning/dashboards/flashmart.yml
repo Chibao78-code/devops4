@@ -1,0 +1,20 @@
+# Dashboards as code (plan S2-04, S2-05): every JSON file in the dashboards folder is loaded into the
+# folder FlashMart. They live in Git, so deleting the Grafana volume loses no dashboard. Grafana
+# rereads the folder every 30 s. Changes made in the UI cannot be saved: export the JSON and commit
+# it (observability/README.md).
+# GRAFANA_DASHBOARDS_PATH comes from the environment: /etc/grafana/dashboards in Compose, the
+# repository folder observability/grafana/dashboards for a native run.
+apiVersion: 1
+
+providers:
+  - name: flashmart
+    orgId: 1
+    folder: FlashMart
+    folderUid: flashmart
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: ${GRAFANA_DASHBOARDS_PATH}
+      foldersFromFilesStructure: false
