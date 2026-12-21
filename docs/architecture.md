@@ -264,8 +264,8 @@ Cache của Next.js ở Sprint 1:
 | `flashmart_revenue_vnd_total` | counter | | api |
 | `flashmart_checkout_rejected_total` | counter | reason (out_of_stock, rate_limited, invalid) | api |
 | `flashmart_payment_callbacks_total` | counter | result (processed, duplicate, invalid_signature) | api |
-| `flashmart_payment_confirmation_seconds` | histogram | | api (từ lúc cổng thanh toán báo thành công tới lúc đơn chuyển sang `paid`; tử số của SLO "Xác nhận thanh toán") |
-| `flashmart_payment_sessions_completed_total` | counter | status (succeeded, failed) | payment-mock (mỗi phiên hoàn tất đúng một lần, kể cả khi chaos bỏ callback; mẫu số của SLO "Xác nhận thanh toán") |
+| `flashmart_payment_confirmation_seconds` | histogram | | api (từ lúc cổng thanh toán báo thành công tới lúc đơn chuyển sang `paid`; tử số của SLI cho SLO "Xác nhận thanh toán") |
+| `flashmart_payment_sessions_completed_total` | counter | status (succeeded, failed) | payment-mock (mỗi phiên hoàn tất đúng một lần, kể cả khi chaos bỏ callback; mẫu số của SLI cho SLO "Xác nhận thanh toán") |
 | `flashmart_admin_login_attempts_total` | counter | result (success, failure, rate_limited, invalid) | api (mỗi `POST /api/admin/login` đúng một lần; alert `AdminLoginFailuresHigh` đếm `failure` và `rate_limited`) |
 | `flashmart_admin_actions_total` | counter | action (product_update, flash_sale_create) | api (sau commit, khi có thay đổi) |
 | `flashmart_ratelimit_errors_total` | counter | limiter (orders, admin_login) | api (Redis lỗi hoặc chậm, request được cho qua) |
