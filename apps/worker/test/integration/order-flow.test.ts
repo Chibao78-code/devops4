@@ -283,10 +283,13 @@ describe('expiry racing a payment callback (spec section 5.3)', () => {
       const [result] = completions(running, 'order-expiry', order.id).map((l) => l['result']);
       const { rows } = await pool.query('SELECT 1 FROM payments WHERE order_id = $1', [order.id]);
       assert.equal(rows.length, 1, 'the payment is recorded either way (D2)');
+      // The api queues order-paid only when its callback moved the order to paid, so the queue
+      // tells who won, independently of the final status.
+      const callbackWon = (await running.app.queues['order-paid'].getJob(order.id)) !== undefined;
       // Exactly one of the two transactions changed the order, never both.
-      if (status === 'paid') {
+      if (callbackWon) {
         paid += 1;
-        assert.equal(result, 'not_pending', `callback won: ${order.id}`);
+        assert.deepEqual([status, result], ['paid', 'not_pending'], `callback won: ${order.id}`);
       } else {
         assert.deepEqual([status, result], ['expired', 'expired'], `expiry won: ${order.id}`);
       }
