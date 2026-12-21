@@ -49,7 +49,7 @@
 # plus X-Forwarded-Proto and X-Forwarded-Host (BR-G20). On staging that address is CloudFront's, so the
 # api reads CloudFront-Viewer-Address, which passes through like Host, Authorization and Cookie.
 (upstream) {
-	log_append upstream {args[1]}
+	vars upstream {args[1]}
 	reverse_proxy {args[0]} {
 		transport http {
 			dial_timeout 2s
@@ -77,13 +77,14 @@ http://:{$CADDY_HTTP_PORT:8080} {
 		}
 	}
 
-	# 64 KiB at most; the largest body the apps take is 16 KiB (BR-G42). Larger gets 413.
-	request_body {
-		max_size 64KiB
-	}
-
 	# route runs the directives in the order written, so the checks always come before the proxies.
 	route {
+		# The upstream field of the access log (BR-G80): caddy for every answer Caddy makes itself,
+		# the service once the request is proxied (the upstream snippet sets it). log_append reads the
+		# value when the request is done, so it sees the last one.
+		vars upstream caddy
+		log_append upstream {vars.upstream}
+
 		# 1. Request id (BR-G10 to BR-G13): keep a valid incoming X-Request-Id (the rule of
 		#    packages/telemetry/src/context.ts), otherwise set a new UUID. Repeated headers are joined
 		#    with a comma, which fails the pattern. The response carries the same single id.
@@ -95,17 +96,22 @@ http://:{$CADDY_HTTP_PORT:8080} {
 		# 2. Staging: only CloudFront knows the secret (BR-G30). The header is removed before
 		#    proxying, so no service sees or logs it (BR-G31).
 		@origin_unverified expression `{env.ORIGIN_VERIFY_SECRET} != "" && {http.request.header.X-Origin-Verify} != {env.ORIGIN_VERIFY_SECRET}`
-		log_append @origin_unverified upstream caddy
 		error @origin_unverified 403
 		request_header -X-Origin-Verify
 
-		# 3. Never routed (BR-G60): internal routes (web revalidate, D15) and the health and metrics
+		# 3. 64 KiB of body at most; the largest body the apps take is 16 KiB (BR-G42). Caddy answers
+		#    a larger Content-Length with 413 at once, so this comes after step 1 and the 413 carries
+		#    the checked request id (BUG-001). A larger chunked body is cut when the proxy reads it.
+		request_body {
+			max_size 64KiB
+		}
+
+		# 4. Never routed (BR-G60): internal routes (web revalidate, D15) and the health and metrics
 		#    paths, which live on the internal ports 94xx only (architecture.md section 7.5).
 		@not_routed path /internal /internal/* /metrics /healthz /readyz
-		log_append @not_routed upstream caddy
 		error @not_routed 404
 
-		# 4. Routes (BR-G03, BR-G04). handle keeps the path prefix: payment-mock receives /pay/<id>,
+		# 5. Routes (BR-G03, BR-G04). handle keeps the path prefix: payment-mock receives /pay/<id>,
 		#    so /pay/sessions can never become POST /sessions (payments spec I-12). Never handle_path.
 		handle /api/* {
 			import upstream {$API_UPSTREAM:127.0.0.1:4000} api

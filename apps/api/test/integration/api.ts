@@ -1,5 +1,5 @@
 // Starts the api in-process on a free port, wired like src/main.ts but against the test database.
-import { JobProducer } from '@flashmart/jobs';
+import { JobProducer, type QueueClient, type QueueName } from '@flashmart/jobs';
 import {
   closeServer,
   createLogger,
@@ -8,6 +8,7 @@ import {
   type Logger,
   type Metrics,
 } from '@flashmart/telemetry';
+import { Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
 import { createServer } from 'node:http';
 import type { Pool } from 'pg';
@@ -117,6 +118,11 @@ export interface StartOptions {
   trustedProxyCidrs?: string;
   clientIpHeader?: ClientIpHeader;
   jwtSecret?: string;
+  /**
+   * Wraps each BullMQ queue the api adds jobs to, e.g. to refuse some adds while the others still
+   * reach Redis database 15 (D12).
+   */
+  wrapQueue?: (queue: QueueClient, name: QueueName) => QueueClient;
 }
 
 export async function startApi(options: StartOptions = {}): Promise<TestApi> {
@@ -129,7 +135,17 @@ export async function startApi(options: StartOptions = {}): Promise<TestApi> {
   }
   const apiMetrics = createApiMetrics(metrics.registry, pool);
   // Real BullMQ queues on the test Redis, like src/main.ts: jobs land in Redis database 15.
-  const jobs = new JobProducer({ connection: redis, logger, registry: metrics.registry });
+  const { wrapQueue } = options;
+  const jobs = new JobProducer({
+    connection: redis,
+    logger,
+    registry: metrics.registry,
+    ...(wrapQueue === undefined
+      ? {}
+      : {
+          createQueue: (name: QueueName) => wrapQueue(new Queue(name, { connection: redis }), name),
+        }),
+  });
   const db = createDatabase(pool);
   const limits = new RateLimits({
     redis,

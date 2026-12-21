@@ -67,6 +67,7 @@ describe('ciJobNames', () => {
       'test',
       'integration',
       'images',
+      'stack',
       'gitleaks',
     ]);
   });

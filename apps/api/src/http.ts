@@ -56,7 +56,7 @@ export function notFound(_req: Request, res: Response): void {
 }
 
 /** Errors thrown by express.json(): they carry `type` and a 4xx `status`. */
-function bodyParserError(err: unknown): { status: number; code: string } | undefined {
+export function bodyParserError(err: unknown): { status: number; code: string } | undefined {
   if (typeof err !== 'object' || err === null) return undefined;
   const { status, type } = err as { status?: unknown; type?: unknown };
   if (typeof status !== 'number' || status < 400 || status >= 500 || typeof type !== 'string') {
