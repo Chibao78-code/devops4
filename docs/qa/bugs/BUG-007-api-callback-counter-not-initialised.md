@@ -2,7 +2,7 @@
 
 | Trường | Giá trị |
 |---|---|
-| Trạng thái | Mới |
+| Trạng thái | Đã kiểm (22/12/2026, đợt 4, stack Docker: api vừa khởi động có `flashmart_payment_callbacks_total{result="invalid_signature"} 0`; đợt đầu 8 callback chữ ký sai làm `PaymentSignatureInvalidSpike` firing sau 28 giây; `wave-4-docker.md` mục 5) |
 | Severity | S2: alert bảo mật (S4-13) bỏ sót đúng đợt tấn công đầu tiên sau mỗi lần deploy hoặc khởi động lại api |
 | Priority đề xuất | P2 |
 | Task, AC | S4-13 ("chữ ký callback sai tăng đột biến"), S1-06; architecture.md mục 7.2 (counter có label cố định được khởi tạo) |
