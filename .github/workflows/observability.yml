@@ -1,7 +1,8 @@
 # Observability configuration checks for every pull request (architecture.md section 10.1, the Sprint 2
 # parts; plan S2-01 to S2-05). No path filter: architecture.md 10.1 wants this workflow required, and a
 # required check skipped by a path filter leaves the pull request waiting.
-# Sprint 3 adds Loki and Alloy, Sprint 4 amtool check-config.
+# Sprint 3 adds Loki (-verify-config from the pinned image) and Alloy (fmt, validate and the redaction
+# test with the pinned release binary), Sprint 4 amtool check-config.
 # promtool runs from the prometheus service of deploy/compose/compose.yaml: the pinned image and the
 # same mounts Prometheus has at run time (prometheus.yml, rules/, the mode's targets at targets/).
 name: Observability
@@ -95,3 +96,63 @@ jobs:
             PROMETHEUS_MODE="$mode" docker compose -f deploy/compose/compose.yaml \
               --profile app --profile observability config --quiet
           done
+
+  loki:
+    name: loki-config
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Pull the Loki image
+        run: docker compose -f deploy/compose/compose.yaml --profile observability pull --quiet loki
+      # The image, mounts and flags of the loki service, plus -verify-config: parse and validate only.
+      - name: loki -verify-config
+        run: |
+          docker compose -f deploy/compose/compose.yaml --profile observability \
+            run --rm --no-deps loki \
+            -config.file=/etc/loki/loki.yaml -config.expand-env=true -verify-config
+
+  alloy:
+    name: alloy-config
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      # Same version as the image grafana/alloy of compose.yaml (docs/versions.md). SHA256 of
+      # alloy-linux-amd64.zip in the SHA256SUMS file of the release.
+      ALLOY_VERSION: v1.23.0
+      ALLOY_SHA256: 4f29754be839b01d336fc5cc1432a78f8e8c1dc6b827cc92d9f5adfcea5a7863
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Download Alloy (pinned, checksum checked)
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/alloy.zip" \
+            "https://github.com/grafana/alloy/releases/download/${ALLOY_VERSION}/alloy-linux-amd64.zip"
+          echo "${ALLOY_SHA256}  $RUNNER_TEMP/alloy.zip" | sha256sum --check --strict
+          unzip -q "$RUNNER_TEMP/alloy.zip" -d "$RUNNER_TEMP/alloy"
+          chmod +x "$RUNNER_TEMP/alloy/alloy-linux-amd64"
+          "$RUNNER_TEMP/alloy/alloy-linux-amd64" --version
+          echo "ALLOY_BIN=$RUNNER_TEMP/alloy/alloy-linux-amd64" >> "$GITHUB_ENV"
+      # validate does not follow import.file, so every file is checked on its own, modules included.
+      - name: alloy fmt --test and validate (every .alloy file)
+        run: |
+          set -euo pipefail
+          find observability/alloy -name '*.alloy' -print0 | sort -z |
+            while IFS= read -r -d '' file; do
+              echo "$file"
+              "$ALLOY_BIN" fmt --test "$file"
+              "$ALLOY_BIN" validate "$file"
+            done
+      # A fake buyer's e-mail and phone through the real logger (pino redact) and the real Alloy
+      # processing (modules/flashmart.alloy): neither may come out (plan S3-04).
+      - name: Redaction through pino and Alloy
+        run: node packages/dev-tools/src/alloy-redaction.ts

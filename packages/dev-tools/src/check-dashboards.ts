@@ -11,9 +11,11 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   checkDashboard,
+  dashboardLinkProblems,
   duplicateProblems,
   framesHaveData,
   promqlMetricNames,
+  provisionedDatasources,
   provisionedDatasourceUids,
   ruleFile,
   sourceMetricNames,
@@ -83,6 +85,15 @@ const datasourceUids = new Set(
   ),
 );
 
+const lokiUids = new Set(
+  filesUnder(at('observability', 'grafana', 'provisioning', 'datasources'), '.yml').flatMap(
+    (file) =>
+      provisionedDatasources(readFileSync(file, 'utf8'))
+        .filter((datasource) => datasource.type === 'loki')
+        .map((datasource) => datasource.uid),
+  ),
+);
+
 const problems: Problem[] = [];
 
 // The recording rules may use only known metrics too (a typo there leaves a dashboard empty).
@@ -104,11 +115,13 @@ const dashboards = filesUnder(at('observability', 'grafana', 'dashboards'), '.js
   const result = checkDashboard(repoPath(file), readFileSync(file, 'utf8'), {
     datasourceUids,
     knownMetrics: known,
+    lokiUids,
   });
   problems.push(...result.problems);
   return { file: repoPath(file), text: readFileSync(file, 'utf8'), ...result };
 });
 problems.push(...duplicateProblems(dashboards));
+problems.push(...dashboardLinkProblems(dashboards));
 
 for (const dashboard of dashboards) {
   const count = dashboard.problems.length;
@@ -147,7 +160,7 @@ async function live(url: string): Promise<number> {
   let failures = 0;
   let withData = 0;
   let total = 0;
-  const datasource = [...datasourceUids][0] ?? 'prometheus';
+  const datasource = [...datasourceUids].find((uid) => !lokiUids.has(uid)) ?? 'prometheus';
   for (const dashboard of dashboards) {
     const res = await fetch(`${url}/api/dashboards/uid/${dashboard.uid ?? ''}`, { headers });
     const body = (await res.json()) as { meta?: { provisioned?: boolean; folderTitle?: string } };
@@ -175,11 +188,16 @@ async function live(url: string): Promise<number> {
 
 function defaultValues(text: string): Map<string, string> {
   const dashboard = JSON.parse(text) as {
-    templating?: { list?: { name?: string; current?: { value?: unknown } }[] };
+    templating?: {
+      list?: { name?: string; allValue?: string; current?: { value?: unknown } }[];
+    };
   };
   const values = new Map<string, string>();
   for (const variable of dashboard.templating?.list ?? []) {
-    const value = variable.current?.value;
+    const raw = variable.current?.value;
+    // A multi-value variable on "All" holds ['$__all']: Grafana sends its allValue (Logs dashboard).
+    const value =
+      Array.isArray(raw) && raw.length === 1 && raw[0] === '$__all' ? variable.allValue : raw;
     if (variable.name !== undefined && typeof value === 'string') values.set(variable.name, value);
   }
   return values;
@@ -201,8 +219,12 @@ async function runQuery(
       queries: [
         {
           refId: 'A',
-          datasource: { type: 'prometheus', uid },
+          datasource:
+            query.language === 'logql'
+              ? { type: 'loki', uid: query.datasourceUid }
+              : { type: 'prometheus', uid },
           expr,
+          ...(query.language === 'logql' ? { queryType: 'range' } : {}),
           range: true,
           instant: false,
           intervalMs: 15000,

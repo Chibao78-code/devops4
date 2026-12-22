@@ -11,9 +11,11 @@ import { paymentMockEnv } from '../../../apps/payment-mock/src/config.ts';
 import { webEnv } from '../../../apps/web/src/server/config.ts';
 import { workerEnv } from '../../../apps/worker/src/config.ts';
 import {
+  alloyEnv,
   caddyfileEnv,
   combinedEnv,
   composeEnvProblems,
+  configFileEnv,
   dockerfileEnv,
   documentedEnv,
   envFileKeys,
@@ -29,6 +31,13 @@ export const COMPOSE_FILE = 'deploy/compose/compose.yaml';
 export const ENV_EXAMPLE = '.env.example';
 export const CADDYFILE = 'deploy/caddy/Caddyfile';
 export const GRAFANA_PROVISIONING = 'observability/grafana/provisioning/';
+/** Mounted into the loki service, which loads it with -config.expand-env=true. */
+export const LOKI_CONFIG = 'observability/loki/loki.yaml';
+/** The folder mounted into the alloy service, which runs docker.alloy and the modules it imports. */
+export const ALLOY_DIR = 'observability/alloy/';
+export const ALLOY_DOCKER_CONFIG = `${ALLOY_DIR}docker.alloy`;
+export const ALLOY_FILES_CONFIG = `${ALLOY_DIR}files.alloy`;
+export const ALLOY_MODULES = `${ALLOY_DIR}modules/`;
 
 /** What reads the environment of each service built from this repository. */
 export const APP_READERS: Readonly<Record<string, EnvReader>> = {
@@ -111,11 +120,24 @@ export function grafanaReader(root: URL): EnvReader {
   ]);
 }
 
+/** Alloy in Compose: docker.alloy and every module, in path order (files.alloy runs on a host). */
+export function alloyReader(root: URL): EnvReader {
+  const modules = new URL(ALLOY_MODULES, root);
+  const texts = [
+    readFileSync(new URL(ALLOY_DOCKER_CONFIG, root), 'utf8'),
+    ...readdirSync(modules)
+      .filter((path) => path.endsWith('.alloy'))
+      .sort()
+      .map((path) => readFileSync(new URL(path, modules), 'utf8')),
+  ];
+  return alloyEnv(`${ALLOY_DOCKER_CONFIG} and ${ALLOY_MODULES}`, texts);
+}
+
 /** Interpolated from the shell or CI, never from .env (compose.yaml header, README). */
 export const SHELL_ONLY_VARIABLES = ['VERSION', 'GIT_SHA'];
 
-/** The service whose image is the official Caddy image, configured by the Caddyfile. */
-const CADDY_SERVICE = 'caddy';
+/** The services whose image is the official Caddy image, configured by the Caddyfile. */
+const CADDY_SERVICES = ['caddy', 'caddy-dev'];
 
 /** The check's input for this repository. `composeText` replaces compose.yaml in tests. */
 export function repoComposeEnvInput(root: URL, composeText?: string): ComposeEnvInput {
@@ -136,8 +158,11 @@ export function repoComposeEnvInput(root: URL, composeText?: string): ComposeEnv
     const dockerfile = readFileSync(new URL(build['dockerfile'], context), 'utf8');
     return { service, reader, imageEnv: dockerfileEnv(dockerfile) };
   });
-  rules.push({ service: CADDY_SERVICE, reader: caddyfileEnv(CADDYFILE, read(CADDYFILE)) });
+  const caddyReader = caddyfileEnv(CADDYFILE, read(CADDYFILE));
+  for (const service of CADDY_SERVICES) rules.push({ service, reader: caddyReader });
   rules.push({ service: 'grafana', reader: grafanaReader(root) });
+  rules.push({ service: 'loki', reader: configFileEnv(LOKI_CONFIG, read(LOKI_CONFIG)) });
+  rules.push({ service: 'alloy', reader: alloyReader(root) });
   for (const [service, reader] of Object.entries(IMAGE_READERS)) {
     rules.push({ service, reader });
   }

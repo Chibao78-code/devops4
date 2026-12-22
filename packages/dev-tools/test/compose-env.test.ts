@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import {
+  alloyEnv,
   caddyfileEnv,
   combinedEnv,
   composeEnvProblems,
+  configFileEnv,
   dockerfileEnv,
   documentedEnv,
   envFileKeys,
@@ -19,6 +21,7 @@ import {
   COMPOSE_FILE,
   GRAFANA_PROVISIONING,
   IMAGE_READERS,
+  alloyReader,
   grafanaReader,
   repoComposeEnvProblems,
 } from '../src/repo-compose-env.ts';
@@ -97,8 +100,13 @@ describe('compose.yaml of this repository', () => {
       ),
     );
     assert.deepEqual(required, {
-      // The provisioning files read GRAFANA_DASHBOARDS_PATH and PROMETHEUS_URL.
-      grafana: ['GF_SECURITY_ADMIN_PASSWORD', 'GRAFANA_DASHBOARDS_PATH', 'PROMETHEUS_URL'],
+      // The provisioning files read GRAFANA_DASHBOARDS_PATH, LOKI_URL and PROMETHEUS_URL.
+      grafana: [
+        'GF_SECURITY_ADMIN_PASSWORD',
+        'GRAFANA_DASHBOARDS_PATH',
+        'LOKI_URL',
+        'PROMETHEUS_URL',
+      ],
       prometheus: [],
       'node-exporter': [],
       cadvisor: [],
@@ -243,6 +251,35 @@ describe('envFileKeys, caddyfileEnv, dockerfileEnv, schemaEnv', () => {
     const reader = provisioningEnv('provisioning', files);
     assert.deepEqual(reader.reads, ['PROMETHEUS_URL', 'DASHBOARDS', 'HOST', 'PORT']);
     assert.deepEqual(reader.required, reader.reads);
+  });
+
+  it('reads the placeholders of an expanded configuration file; one without a default is required', () => {
+    const text = [
+      '# ${IN_A_COMMENT} is not read',
+      'path_prefix: ${DATA_DIR:-/loki}',
+      'chunks: ${DATA_DIR:-/loki}/chunks',
+      'url: ${URL}',
+      'token: ${TOKEN:?set it}',
+    ].join('\n');
+    const reader = configFileEnv('loki.yaml', text);
+    assert.deepEqual(reader.reads, ['DATA_DIR', 'URL', 'TOKEN']);
+    assert.deepEqual(reader.required, ['URL', 'TOKEN']);
+  });
+
+  it('reads sys.env of Alloy files; one with a coalesce default is optional', () => {
+    const texts = [
+      ['// sys.env("IN_A_COMMENT") is not read', 'url = coalesce(sys.env("URL"), "x")'].join('\n'),
+      'path = file.path_join(sys.env( "DIR" ), "*.log")\nenv = coalesce( sys.env("URL"), "y")',
+    ];
+    const reader = alloyEnv('alloy', texts);
+    assert.deepEqual(reader.reads, ['URL', 'DIR']);
+    assert.deepEqual(reader.required, ['DIR']);
+  });
+
+  it('knows the variables of the alloy service from docker.alloy and its modules', () => {
+    const reader = alloyReader(root);
+    assert.deepEqual([...reader.reads].sort(), ['APP_ENV', 'LOKI_URL']);
+    assert.deepEqual(reader.required, []);
   });
 
   it('combines documented variables with the ones of configuration files', () => {

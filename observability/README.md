@@ -1,18 +1,22 @@
-# Observability configuration (Sprint 2)
+# Observability configuration (Sprint 2, Sprint 3)
 
 Prometheus, its recording rules and the Grafana dashboards of FlashMart, all in Git (plan S2-01 to
-S2-08, architecture.md sections 3.3, 3.4, 7, 9.6, 13). Loki and Alloy come in Sprint 3, Alertmanager
-and the alerts in Sprint 4.
+S2-08, architecture.md sections 3.3, 3.4, 7, 9.6, 13), and from Sprint 3 Loki and Grafana Alloy for the logs.
+Alertmanager and the alerts come in Sprint 4.
 
 | Path | What |
 |---|---|
 | `prometheus/prometheus.yml` | The only Prometheus configuration: scrape jobs, target labels `env` and `service`, `sample_limit` and `label_limit` per job, retention, rule files |
+| `loki/loki.yaml` | Loki, monolithic: filesystem storage, 7 days of retention (S3-01) |
+| `alloy/modules/flashmart.alloy` | The processing of every log line: masking of e-mail and phone, JSON fields, timestamp, structured metadata, labels `env`, `service`, `container` only (S3-02 to S3-04) |
+| `alloy/docker.alloy`, `alloy/files.alloy` | The two collectors in front of that module: containers of the Compose project (Docker socket), or log files on a host without Docker (S3-02) |
+| `alloy/test/redaction.alloy` | The module with `loki.echo` as output, for the redaction test (S3-04) |
 | `prometheus/file_sd/dev/`, `prometheus/file_sd/full/` | Target addresses per mode, one file per job. dev: the apps on the host (`host.docker.internal`); full: Compose service names |
 | `prometheus/targets/` | Ignored by git: the targets of a native run, written by `npm run prometheus:targets` |
 | `prometheus/rules/` | Recording rules: RED, SLI (plan section 7), business, dependencies, infrastructure, meta-monitoring |
 | `prometheus/tests/` | `promtool test rules` unit tests of every rule file |
-| `grafana/provisioning/` | Datasource (uid `prometheus`) and the dashboard provider |
-| `grafana/dashboards/` | Service overview, Business, Dependencies, Infrastructure, Meta-monitoring |
+| `grafana/provisioning/` | Datasources (uid `prometheus`, and `loki` from S3-06) and the dashboard provider |
+| `grafana/dashboards/` | Service overview, Business, Dependencies, Infrastructure, Meta-monitoring, Logs (S3-06), Telemetry usage (S3-08) |
 | `external-metrics.json` | Metric names of exporters, Prometheus, Grafana, Caddy and the Node.js runtime that the dashboards may use, with where each was seen |
 
 ## One configuration, three ways to run it
@@ -65,7 +69,8 @@ prometheus --config.file=observability/prometheus/prometheus.yml --storage.tsdb.
   `REDIS_ADDR`. node_exporter and cAdvisor exist for Linux only.
 - Grafana: `grafana server --homepath <install dir>` with `GF_PATHS_PROVISIONING` set to the full path
   of `observability/grafana/provisioning`, `GRAFANA_DASHBOARDS_PATH` to that of
-  `observability/grafana/dashboards`, `PROMETHEUS_URL=http://127.0.0.1:19090`, `GF_PATHS_DATA` to an
+  `observability/grafana/dashboards`, `PROMETHEUS_URL=http://127.0.0.1:19090`, `LOKI_URL` (Loki,
+  `http://127.0.0.1:13100` for dev-obs), `GF_PATHS_DATA` to an
   empty folder, `GF_SERVER_HTTP_ADDR=127.0.0.1`, `GF_SERVER_HTTP_PORT` and
   `GF_SECURITY_ADMIN_PASSWORD`.
 - Without `--set` and `--skip`, `prometheus:targets` copies the mode as it is, which is how
@@ -133,3 +138,122 @@ npm.cmd run prometheus:targets -- --mode dev ... --set api=127.0.0.1:9902,127.0.
 
 Then `up{job="api"}` is 1 for the real api and 0 for both fakes, and the targets page shows the
 reason. Render the targets again without them to finish.
+
+## Loki (S3-01)
+
+`loki/loki.yaml` runs every Loki component in one process (monolithic mode): chunks and the TSDB
+index (schema v13, which carries structured metadata) on the local filesystem, retention 7 days
+applied by the compactor (`retention_enabled`, `limits_config.retention_period: 168h`; deleted
+chunks go 2 hours after they are marked). Loki 3 would add a label `service_name` copied from
+`service`; `discover_service_name: []` keeps the labels to `env`, `service` and `container`.
+
+The same file serves Compose and the Windows binary. Load it with `-config.expand-env=true`:
+`LOKI_DATA_DIR` (default `/loki`, the `loki-data` volume) is the data folder, and flags win over the
+file, so a native run only moves the ports. With the dev-obs ports (HTTP 13100, gRPC 19095):
+
+```powershell
+loki -config.file=observability/loki/loki.yaml -config.expand-env=true -verify-config   # check only
+$env:LOKI_DATA_DIR = '<data dir>'
+loki '-config.file=observability/loki/loki.yaml' '-config.expand-env=true' `
+  '-server.http-listen-address=127.0.0.1' '-server.http-listen-port=13100' `
+  '-server.grpc-listen-address=127.0.0.1' '-server.grpc-listen-port=19095'
+```
+
+PowerShell splits an unquoted argument like `-config.file=...` at the dot: quote each flag. Loki
+answers `ready` on `/ready` about 15 to 30 seconds after the start (the ingester joins its ring
+first); `/config` shows the configuration it really runs with.
+
+## Grafana Alloy (S3-02)
+
+Alloy collects the logs and sends them to Loki. Both collectors import `modules/flashmart.alloy`,
+so a line gets the same processing whatever reads it:
+
+1. e-mail addresses and phone numbers anywhere in the line become `[EMAIL]` and `[PHONE]` (second
+   redaction layer after pino, architecture.md section 7.3);
+2. JSON lines (pino, Caddy) are parsed; the entry takes the time the service wrote (`time` of pino,
+   `ts` of Caddy);
+3. `request_id` and `order_id` become structured metadata, never labels, so the number of streams
+   does not grow with traffic: `{service="api"} | request_id="<id>"`;
+4. the labels are `env` (from `APP_ENV`), `service` and `container`, and nothing else.
+
+`docker.alloy` (Compose service `alloy`, profile `observability`) lists the containers of the
+Compose project `flashmart` through the read-only Docker socket; `service` is the Compose service,
+or the Docker label `flashmart.service` (`caddy-dev` is `caddy`). `files.alloy` is for a machine
+without Docker: it tails `LOG_DIR/<service>.log` and `LOG_DIR/<service>.<anything>.log`
+(`api.log`, `api.stderr.log`), and `container` is the service name. With the dev-obs ports (Loki
+13100, Alloy UI 19145):
+
+```powershell
+alloy fmt --test observability/alloy/files.alloy      # every .alloy file, exit 0 when formatted
+alloy validate observability/alloy/files.alloy
+$env:LOG_DIR = '<log dir>'; $env:LOKI_URL = 'http://127.0.0.1:13100'
+alloy run observability/alloy/files.alloy --server.http.listen-addr=127.0.0.1:19145 `
+  '--storage.path=<data dir>'
+```
+
+`http://127.0.0.1:19145/-/ready` answers `Alloy is ready`; the UI on the same address shows each
+component and its health. The storage path keeps the read position of each file, so a restart does
+not send lines twice.
+
+## Streams stay flat (S3-03)
+
+A Loki stream is one set of labels. With `env`, `service` and `container` only, the number of
+streams follows the number of containers, not the traffic; one label per request would open a
+stream per request and blow up the index. `packages/dev-tools/src/loki-streams.ts` counts the
+streams of a window per service and exits 1 when a stream carries another label:
+
+```powershell
+node packages/dev-tools/src/loki-streams.ts --loki http://127.0.0.1:13100 --since 15
+```
+
+Run it after a baseline load and again after doubling it: the count must not move. A request is
+found by its metadata instead, `{env="local"} | request_id="<id>"`.
+
+## Two layers of redaction (S3-04)
+
+Layer 1 is pino in every service (`REDACT_PATHS` of `packages/telemetry/src/logger.ts`, the fields
+of architecture.md section 7.3): they become `[REDACTED]` before the line is written. Layer 2 is the
+first stage of `modules/flashmart.alloy`: any e-mail address or Vietnamese phone number left in the
+line, such as one inside an error message, becomes `[EMAIL]` or `[PHONE]` before Loki sees it.
+
+`packages/dev-tools/src/alloy-redaction.ts` tests both with a fake buyer: the real logger writes
+the lines, the real Alloy binary runs them through the module (`test/redaction.alloy`, output to
+`loki.echo` instead of Loki), and the check fails when the e-mail or the phone reaches the output in
+any form, when a field pino knows is not `[REDACTED]`, or when a label other than `env`,
+`service`, `container` appears. The unit test (`npm test`) applies the same `stage.replace`
+expressions in JavaScript; the script needs the binary (CI: `.github/workflows/observability.yml`):
+
+```powershell
+node packages/dev-tools/src/alloy-redaction.ts --alloy <path to alloy>   # or $env:ALLOY_BIN
+```
+
+## Logs dashboard and links from metrics (S3-06)
+
+`FlashMart / Logs` (`grafana/dashboards/logs.json`, datasource uid `loki`) shows log lines per
+second and errors per second by service, the lines themselves, and a table of lines by service and
+level. Filters: `env`, `service` (stream labels), `level` (`detected_level`, which Loki takes from
+the `level` field), `request_id` (structured metadata, prefix match) and a text. Following one
+order: paste its `request_id` (from an error page or an api answer) and the lines of api,
+payment-mock and worker for that request appear together.
+
+The metric panels of `FlashMart / Service overview` (rates, 5xx, latency, routes, jobs) have data
+links: click a point and choose "Logs of <service> in this time range" or "Errors and warnings of
+<service> ...", which opens the Logs dashboard with the same env, service and time range.
+`check:dashboards` checks LogQL queries (stream selectors on `env`, `service`, `container` only)
+and every link between dashboards (the uid and the `var-` names must exist).
+
+## Ingest limits and telemetry usage (S3-08)
+
+`limits_config` of `loki/loki.yaml` refuses what would hurt Loki: 4 MB/s per tenant (bursts of
+8 MB), 1 MB/s per stream (bursts of 4 MB), at most 500 streams, 5 label names per stream, label
+values up to 256 characters, 16 structured metadata entries, lines older than the retention; a
+line over 256 KB is cut to 256 KB. A refused push gets HTTP 400 (labels, age) or 429 (rate,
+streams), and Alloy logs the reason. Checked on the native binary (22/12/2026): a stream with 6
+labels gets 400 "has 6 label names; limit 5", a line 8 days old 400 "timestamp too old", a
+`request_id` label 429 "maximum active stream limit exceeded" at the 500th stream, and a 300 KB
+line is stored as 262144 bytes.
+
+`FlashMart / Telemetry usage` (`grafana/dashboards/telemetry-usage.json`) shows what each service
+costs: series in Prometheus, samples per second and series per scrape job (from the recording rules
+of `meta.rules.yml`), then log bytes and lines in the last 24 hours, bytes per second and streams
+per service (LogQL on Loki). The budgets are in `docs/telemetry-policy.md`.

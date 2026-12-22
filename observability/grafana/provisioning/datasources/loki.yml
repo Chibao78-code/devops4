@@ -1,0 +1,19 @@
+# Grafana datasource for the logs (plan S3-06), next to prometheus.yml. The Logs dashboard and the
+# data links of the metric panels refer to it by its uid, `loki` (checked by npm run
+# check:dashboards: its queries are LogQL).
+# LOKI_URL comes from the environment: http://loki:3100 in Compose, the address of the loki binary
+# for a native run (observability/README.md).
+apiVersion: 1
+
+datasources:
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: ${LOKI_URL}
+    isDefault: false
+    editable: false
+    jsonData:
+      # Lines a log query returns at most; the Logs dashboard asks for less.
+      maxLines: 1000
+      timeout: 60
