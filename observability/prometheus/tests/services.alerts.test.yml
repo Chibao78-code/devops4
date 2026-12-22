@@ -340,3 +340,42 @@ tests:
       - eval_time: 16m
         alertname: SyntheticCheckoutFailing
         exp_alerts: []
+
+  # D51: the synthetic runner pushes one sample per run (every 5 minutes). No sample for 15 minutes
+  # means the runner, k6 or the remote write stopped: the journey is no longer watched.
+  - name: SyntheticCheckoutStale after 15 minutes without a run
+    interval: 1m
+    input_series:
+      - series: 'up{env="local",service="prometheus",job="prometheus",instance="localhost:9090"}'
+        values: '1x40'
+      # Runs at minutes 0, 5 and 10, then none.
+      - series: 'k6_flashmart_synthetic_checkout_consecutive_failures{env="local",service="synthetic-checkout"}'
+        values: '0 _x4 0 _x4 0'
+    alert_rule_test:
+      - eval_time: 24m
+        alertname: SyntheticCheckoutStale
+        exp_alerts: []
+      - eval_time: 26m
+        alertname: SyntheticCheckoutStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: synthetic-checkout
+              env: local
+            exp_annotations:
+              summary: 'The synthetic checkout has sent no result for 15 minutes'
+              description: 'Prometheus has received no sample of the synthetic checkout for 15 minutes (one run every 5 minutes): the runner, k6 or its remote write stopped, so nothing watches the purchase journey.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/SyntheticCheckoutStale.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-slo?var-env=local'
+
+  - name: SyntheticCheckoutStale stays silent while the runs arrive
+    interval: 1m
+    input_series:
+      - series: 'up{env="local",service="prometheus",job="prometheus",instance="localhost:9090"}'
+        values: '1x60'
+      - series: 'k6_flashmart_synthetic_checkout_consecutive_failures{env="local",service="synthetic-checkout"}'
+        values: '0 _x4 0 _x4 1 _x4 2 _x4 0 _x4 0 _x4 0 _x4 0 _x4 0 _x4 0 _x4 0 _x4 0'
+    alert_rule_test:
+      - eval_time: 58m
+        alertname: SyntheticCheckoutStale
+        exp_alerts: []

@@ -193,6 +193,24 @@ groups:
           runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/SyntheticCheckoutFailing.md
           dashboard_url: 'http://localhost:3001/d/flashmart-slo?var-env={{ $labels.env }}'
 
+      # D51: the runner pushes one sample per run (every 5 minutes); none for 15 minutes means the
+      # runner, k6 or the remote write stopped. absent_over_time drops every label, so env is taken
+      # from Prometheus' own up series (one env per Prometheus: local, or staging on the monitoring
+      # host). Not layer="app": a dead runner is not explained by a database outage.
+      - alert: SyntheticCheckoutStale
+        expr: |
+          absent_over_time(k6_flashmart_synthetic_checkout_consecutive_failures[15m])
+          * on () group_left (env)
+          group by (env) (up{job="prometheus"})
+        labels:
+          severity: warning
+          service: synthetic-checkout
+        annotations:
+          summary: 'The synthetic checkout has sent no result for 15 minutes'
+          description: 'Prometheus has received no sample of the synthetic checkout for 15 minutes (one run every 5 minutes): the runner, k6 or its remote write stopped, so nothing watches the purchase journey.'
+          runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/SyntheticCheckoutStale.md
+          dashboard_url: 'http://localhost:3001/d/flashmart-slo?var-env={{ $labels.env }}'
+
   - name: cdn-alerts
     rules:
       # flashmart_cdn_stale_seconds comes from the freshness-exporter (S5-11, not built yet): the
