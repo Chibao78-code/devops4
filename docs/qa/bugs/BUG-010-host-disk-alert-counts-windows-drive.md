@@ -2,7 +2,7 @@
 
 | Trường | Giá trị |
 |---|---|
-| Trạng thái | Đã sửa (D67, branch `docs/sprint-7`: lọc `fstype` 9p, drvfs, rootfs và mountpoint `/mnt/host`, `/run/desktop` ở cờ node-exporter, `HostDiskWillFillSoon` và recording rule; case promtool mới trong `infrastructure.alerts.test.yml`); chờ tester chạy lại trên Docker Desktop |
+| Trạng thái | Đã kiểm (22/12/2026, nghiệm thu cuối trên Docker Desktop, `feat/sprint-7` @ `25aaa31`: 0 series `9p`/`drvfs`, 0 `HostDiskWillFillSoon` sau 11 phút; `final-acceptance.md` mục 4). Sửa ở D67, commit `62b4867` |
 | Severity | S4: chỉ ở local (Docker Desktop); staging và monitoring host là EC2, không có mount 9p. Alert nhân 5 và đo một ổ đĩa mà README nói không đo |
 | Priority đề xuất | P3 (TL chốt) |
 | Task, AC | S2-02 (node_exporter), S4 (alert hạ tầng), `deploy/compose/README.md` bảng observability: node-exporter "Measures Docker Desktop's Linux VM, not Windows" |
@@ -62,3 +62,14 @@ HostDiskWillFillSoon: 5 alert firing, activeAt 2026-12-22T12:17:54Z
 ## Nguyên nhân nghi ngờ và cách sửa đề xuất
 
 `observability/prometheus/rules/infrastructure.alerts.yml:21` và recording rule `instance_mountpoint:node_filesystem_avail_bytes:ratio`: bộ lọc `fstype` không loại `9p` (mount ổ Windows của WSL 2). Hướng sửa (dev quyết định): thêm `9p` vào bộ lọc của cả alert và recording rule (hoặc `--collector.filesystem.fs-types-exclude` của node-exporter trong `compose.yaml`), kèm một case promtool; hoặc nếu muốn giữ cảnh báo ổ C: vì file VHDX của Docker Desktop nằm ở đó, gộp theo `device` để chỉ còn một alert và sửa câu trong README.
+
+## Kiểm lại (22/12/2026, nghiệm thu cuối)
+
+Bản clone mới của `feat/sprint-7` @ `25aaa31`, stack `--profile app --profile observability`, `PROMETHEUS_MODE=full`, Prometheus up lúc 13:33:14Z, đọc lúc 13:44:14Z (11 phút):
+
+- `count by (fstype) (node_filesystem_avail_bytes)`: `ext4=10` (đợt 4: `ext4=14 9p=5 tmpfs=27 rootfs=1`).
+- `node_filesystem_avail_bytes{fstype=~"9p|drvfs"}`: 0 series. `count_over_time(...[1h])` còn 5 series cũ của đợt 4 trong cùng volume Prometheus, trước khi node-exporter mới chạy; bộ lọc của rule loại chúng.
+- Selector của `HostDiskWillFillSoon`: 10 series ext4 của VM, không series nào dưới `/mnt/host` hay `/run/desktop`; `predict_linear(...) < 0`: 0 series. Recording rule `instance_mountpoint:node_filesystem_avail_bytes:ratio`: 10 series (đợt 4: 20).
+- `ALERTS`: `Watchdog`, `AlertmanagerNotificationsFailing` (token Telegram giả), `ContainerMemoryNearLimit` (cAdvisor); 0 `HostDiskWillFillSoon` (không pending, không firing); rule `health=ok`, `state=inactive`.
+
+Kết luận: đạt cho ổ Windows. Còn lại, không ghi bug vì chưa thấy bắn: rule vẫn tính theo mountpoint, mà một đĩa ext4 của VM có nhiều mountpoint (`/dev/sdd` ở 3: `/mnt/docker-desktop-disk`, `/parent-distro/mnt/docker-desktop-disk`, `/var/lib`; `/dev/sde` ở 6). Nếu đĩa dữ liệu Docker đầy dần thì vẫn có 3 alert cho một đĩa; TL quyết có gộp theo `device` không.
