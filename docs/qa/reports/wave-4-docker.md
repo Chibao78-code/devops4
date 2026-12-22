@@ -37,3 +37,23 @@ Non-root và healthcheck (`docker inspect`, `docker exec id -u`, `docker top`, c
 Ghi chú: mailpit (image bên thứ ba, chỉ có ở local, không có trên staging) chạy bằng root. S1-11 nói về Dockerfile của các service FlashMart (plan.md dòng 215), nên không tính là lỗi; nếu muốn chặt hơn có thể thêm `user:` cho mailpit trong `compose.yaml` (đề xuất, TL quyết).
 
 S1-11 VERDICT: PASS
+
+## 3. Profile observability ở chế độ full (bước 2) và S3-05
+
+Lệnh: thêm `--profile observability` vào lệnh trên (`PROMETHEUS_MODE=full`, `OTEL_EXPORTER_OTLP_ENDPOINT=http://tempo:4318` cho bước 5, `SYNTHETIC_BASE_URL=http://caddy:8080`). `--wait` thoát 0; 21 container, `migrate` `Exited (0)`, các service có healthcheck đều `healthy`; alloy, loki, tempo, redis-exporter, synthetic-checkout `Up` (không có healthcheck, đúng README). Bộ nhớ thật của project `flashmart`: khoảng 1,4 GB (`sum(container_memory_working_set_bytes{name=~"flashmart-.*"})`).
+
+| Kiểm tra | Kết quả thật |
+|---|---|
+| `/api/v1/targets` | 20/20 `up`, 16 job: alertmanager, alloy, api, blackbox-gateway (2), blackbox-healthz (4), caddy, cadvisor, grafana, loki, node, payment-mock, postgres, prometheus, redis, web, worker. node_exporter và cAdvisor lần đầu được kiểm thật |
+| 12 recording rule cần node_exporter và cAdvisor (đợt 3 không có dữ liệu) | Cả 12 có dữ liệu: `instance:node_cpu_utilisation:rate5m` 1 series, `instance:node_load1_per_cpu:ratio` 1, `instance:node_memory_utilisation:ratio` 1, `instance_mountpoint:node_filesystem_avail_bytes:ratio` 20, `instance:node_network_receive_bytes_excluding_lo:rate5m` 1, `instance:node_network_transmit_bytes_excluding_lo:rate5m` 1, `instance_device:node_disk_io_time_seconds:rate5m` 5, `name:container_cpu_usage_seconds:rate5m` 20, `name:container_memory_working_set_per_limit:ratio` 20, `name:container_network_receive_bytes:rate5m` 20, `name:container_network_transmit_bytes:rate5m` 20, `name:container_start_time_seconds:changes10m` 20 |
+| cAdvisor chỉ giữ container của project | `count by (name) (container_cpu_usage_seconds_total)`: 20 tên `flashmart-*` và cgroup gốc `id="/"` (mức máy, `name` rỗng). 0 series có `name` của `splitly-*`, `k6-soak`, `a4-*` |
+| Loki qua `docker.alloy` | Label: chỉ `container`, `env`, `service` (`env=local`); `service` 20 giá trị, `container` 20 giá trị đều `flashmart-*`, không có log của project khác. `node packages/dev-tools/src/loki-streams.ts --loki http://127.0.0.1:3100 --since 15`: `20 stream(s)`, exit 0. `request_id` là structured metadata: `count_over_time({env="local"} \| request_id != "" [15m])` có dữ liệu cho api, caddy, web |
+| Grafana | 9/9 dashboard của `observability/grafana/dashboards` được provision (folder FlashMart); datasource Loki, Prometheus, Tempo đều health `OK`. `npm run check:dashboards -- --grafana-url http://127.0.0.1:3001 --var env=local` (sau một lượt k6 smoke): `164 queries: 143 with data, 21 without; 0 failure(s).`, exit 0; dashboard Infrastructure có dữ liệu ở mọi panel. Không có dữ liệu: các panel DORA về deploy (local không có deploy, đúng README), annotation chaos, 5xx theo route, panel job của worker khi biến service mặc định |
+
+Ghi chú: dashboard DORA mặc định `env=staging`, nên ở local panel "Versions seen" chỉ có dữ liệu khi chọn `env=local` (README nói panel này có dữ liệu ở local). Không phải lỗi.
+
+S3-05 (`docker inspect` `HostConfig.LogConfig` của 21 container `flashmart-*`): 21/21 `json-file`, `max-size=10m`, `max-file=3`; 21/21 có giới hạn bộ nhớ và CPU, restart `unless-stopped` (riêng `migrate`: `no`).
+
+S2 trên Docker (node_exporter, cAdvisor, Loki qua Docker, Grafana): PASS, ghi trong bảng trên.
+
+S3-05 VERDICT: PASS
