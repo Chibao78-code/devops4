@@ -92,6 +92,8 @@ fi
 log "3/5 .env from Terraform settings and Parameter Store $SSM_PATH"
 umask 077
 mkdir -p "$APP_DIR"
+# node_exporter's textfile collector on staging reads it (DORA metrics of deploy-staging.sh, plan 13.1).
+install -d -m 0755 /var/lib/flashmart/textfile
 params_json=$(retry aws ssm get-parameters-by-path --region "$REGION" --path "$SSM_PATH" --recursive \
   --with-decryption --query 'Parameters[].{n:Name,v:Value}' --output json)
 {

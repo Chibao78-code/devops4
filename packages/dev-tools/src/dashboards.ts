@@ -86,6 +86,7 @@ export function variableReferences(expr: string): string[] {
 
 /** Variables Grafana defines itself. */
 const GLOBAL_VARIABLES = /^__/;
+const PANELS_WITHOUT_QUERY = new Set(['text', 'annolist']);
 
 /**
  * The PromQL of a Prometheus query variable: `label_values(selector, label)` checks the selector,
@@ -472,7 +473,10 @@ export function checkDashboard(
     const targets = Array.isArray(panel.targets)
       ? (panel.targets as Record<string, unknown>[])
       : [];
-    if (targets.length === 0 && panel.type !== 'text') problem(name, 'no query');
+    // text and annolist (Grafana's own annotation store) have no query by design.
+    if (targets.length === 0 && !PANELS_WITHOUT_QUERY.has(String(panel.type))) {
+      problem(name, 'no query');
+    }
     if (targets.length > 0) checkDatasource(name, panel.datasource, true);
     const refIds = new Set<string>();
     for (const target of targets) {

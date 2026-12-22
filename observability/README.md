@@ -21,7 +21,7 @@ and from Sprint 4 the alerts, Alertmanager, blackbox_exporter and the SLO dashbo
 | `blackbox/blackbox.yml` | blackbox_exporter module `http_2xx` (S4-08) |
 | `prometheus/tests/` | `promtool test rules` unit tests of every rule file |
 | `grafana/provisioning/` | Datasources (uid `prometheus`, and `loki` from S3-06) and the dashboard provider |
-| `grafana/dashboards/` | Service overview, Business, Dependencies, Infrastructure, Meta-monitoring, Logs (S3-06), Telemetry usage (S3-08) |
+| `grafana/dashboards/` | Service overview, Business, Dependencies, Infrastructure, Meta-monitoring, Logs (S3-06), Telemetry usage (S3-08), SLO, DORA (plan 13.1) |
 | `external-metrics.json` | Metric names of exporters, Prometheus, Grafana, Caddy and the Node.js runtime that the dashboards may use, with where each was seen |
 
 ## One configuration, three ways to run it
@@ -328,3 +328,23 @@ tests and local runs behave as before.
 - `http_server_request_duration_seconds` carries `trace_id` exemplars while tracing is on; /metrics
   then answers in the OpenMetrics format, and Prometheus stores them with
   `--enable-feature=exemplar-storage`. Grafana links an exemplar to Tempo (`exemplarTraceIdDestinations`).
+
+## DORA dashboard (plan 13.1)
+
+`grafana/dashboards/dora.json` (uid `flashmart-dora`) shows the four DORA keys of staging:
+
+| Key | Source |
+|---|---|
+| Deployment frequency | `flashmart_deploys_total{kind="deploy"}`; cross-check: distinct `flashmart_build_info` versions per service |
+| Lead time for changes | `flashmart_deploy_lead_time_seconds_sum / _count` (commit time from the owner's git clone or `COMMIT_TIMESTAMP`) |
+| Change failure rate | rollbacks / deploys (`kind="rollback"` from `rollback-staging.sh`); a fix forward is only in the postmortem |
+| Time to restore | region annotations with the tag `incident`, added by hand from the postmortem (`docs/postmortems/TEMPLATE.md`, section DORA) |
+
+The deploy metrics come from `deploy/scripts/lib/deploy-metrics.sh`: `deploy-staging.sh` runs it on
+the staging host after every service is ready and writes `/var/lib/flashmart/textfile/flashmart_deploy.prom`,
+which node_exporter reads with `--collector.textfile.directory` (hosts/staging.yaml), so job `node`
+scrapes it. Why a textfile: Pushgateway is not in the stack; remote write would need a path from the
+owner's machine to Prometheus on the monitoring host (port forward) and a client, and a failed push
+would lose the deploy; the textfile is written by the command that already runs on the host, and the
+counters survive restarts of Prometheus and of the host (EBS). Locally there are no deploys: only the
+`flashmart_build_info` panel has data.

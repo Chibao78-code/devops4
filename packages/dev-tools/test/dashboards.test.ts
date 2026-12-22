@@ -350,6 +350,8 @@ function goodDashboard(): Record<string, unknown> {
         ],
       },
       { id: 5, type: 'text', title: 'notes' },
+      // Grafana's annotation list reads the annotation store, not a datasource (DORA, plan 13.1).
+      { id: 6, type: 'annolist', title: 'incidents' },
     ],
   };
 }
@@ -454,7 +456,7 @@ describe('checkDashboard', () => {
   it('finds the panels inside rows', () => {
     assert.deepEqual(
       allPanels(goodDashboard()).map((p) => p.id),
-      [1, 2, 3, 4, 5],
+      [1, 2, 3, 4, 5, 6],
     );
   });
 });
@@ -546,10 +548,11 @@ describe('the dashboards of this repository', () => {
     f.endsWith('.json'),
   );
 
-  it('are the five dashboards of plan S2-05, Logs (S3-06), Telemetry usage (S3-08) and SLO (S4-09)', () => {
+  it('are the five dashboards of plan S2-05, Logs (S3-06), Telemetry usage (S3-08), SLO (S4-09) and DORA (13.1)', () => {
     assert.deepEqual(files.sort(), [
       'business.json',
       'dependencies.json',
+      'dora.json',
       'infrastructure.json',
       'logs.json',
       'meta-monitoring.json',

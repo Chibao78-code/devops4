@@ -10,12 +10,18 @@
 #      migrations, docker compose up, wait until /readyz of every service answers;
 #   3. CloudFront invalidation /* (cached HTML points to /_next/static files of the old build);
 #   4. store deployed_tag and previous_tag in Parameter Store.
+# On the host, after step 2, the DORA metrics of the deploy are written for node_exporter's textfile
+# collector (deploy/scripts/lib/deploy-metrics.sh, dashboard flashmart-dora, plan 13.1).
 # Environment: AWS_REGION (default ap-southeast-1), STAGING_INSTANCE_ID (default: the running instance
-# tagged Role=app, Env=staging), DEPLOY_TIMEOUT_SECONDS (default 900).
-# Needs: AWS CLI v2, jq.
+# tagged Role=app, Env=staging), DEPLOY_TIMEOUT_SECONDS (default 900), DEPLOY_KIND (deploy, or rollback
+# from rollback-staging.sh), COMMIT_TIMESTAMP (Unix seconds of the tag's commit; default: from the local
+# git clone, which also gives the full commit SHA; without either the lead time of this deploy is unknown).
+# Needs: AWS CLI v2, jq; git for the lead time.
 set -euo pipefail
 
 REGION="${AWS_REGION:-ap-southeast-1}"
+KIND="${DEPLOY_KIND:-deploy}"
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 TIMEOUT="${DEPLOY_TIMEOUT_SECONDS:-900}"
 PREFIX=/flashmart/staging
 
@@ -28,6 +34,21 @@ log() { printf 'deploy-staging: %s\n' "$*" >&2; }
 [ "$#" -eq 1 ] || die "usage: $0 <image tag, for example sha-1a2b3c4>"
 TAG="$1"
 [[ "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || die "invalid image tag: $TAG"
+case "$KIND" in deploy | rollback) ;; *) die "DEPLOY_KIND must be deploy or rollback" ;; esac
+
+# DORA lead time (plan 13.1): the commit of a sha-<commit>[-variant] tag and its commit time.
+COMMIT=unknown
+COMMIT_TS="${COMMIT_TIMESTAMP:-}"
+if [[ "$TAG" =~ ^sha-([0-9a-f]{7,40}) ]]; then
+  COMMIT="${BASH_REMATCH[1]}"
+  if command -v git >/dev/null 2>&1 &&
+    full=$(git -C "$SCRIPT_DIR" rev-parse --verify --quiet "$COMMIT^{commit}" 2>/dev/null); then
+    COMMIT="$full"
+    [ -n "$COMMIT_TS" ] || COMMIT_TS=$(git -C "$SCRIPT_DIR" show -s --format=%ct "$full")
+  fi
+fi
+[[ -z "$COMMIT_TS" || "$COMMIT_TS" =~ ^[0-9]{9,11}$ ]] || die "COMMIT_TIMESTAMP must be Unix seconds"
+[ -n "$COMMIT_TS" ] || log "commit time of $TAG unknown: this deploy gets no lead time (set COMMIT_TIMESTAMP)"
 
 for tool in aws jq; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool is not installed"
@@ -66,7 +87,7 @@ if [ -z "$INSTANCE_ID" ]; then
 fi
 [[ "$INSTANCE_ID" =~ ^i-[0-9a-f]+$ ]] || die "no single running staging instance found (got: '${INSTANCE_ID}'); start it or set STAGING_INSTANCE_ID"
 
-log "deploying $TAG to $INSTANCE_ID (running now: ${CURRENT_TAG:-none}, chaos_enabled=$CHAOS_ENABLED)"
+log "$KIND of $TAG to $INSTANCE_ID (running now: ${CURRENT_TAG:-none}, chaos_enabled=$CHAOS_ENABLED, commit $COMMIT)"
 
 # 2. Commands run as root on the host; flashmart-compose is the wrapper written at first boot
 # (deploy/terraform/modules/host/bootstrap.sh.tftpl). The tag is validated above.
@@ -96,6 +117,10 @@ for port in 9401 9402 9403 9404; do
   done
   [ -n "\$ok" ] || { echo "readyz on port \$port did not answer" >&2; exit 1; }
 done
+# DORA metrics (plan 13.1): a failure here is reported but does not fail the deploy.
+$(cat "$SCRIPT_DIR/lib/deploy-metrics.sh")
+write_deploy_metrics /var/lib/flashmart/textfile "$KIND" "$TAG" "$COMMIT" "$COMMIT_TS" "\$(date +%s)" ||
+  echo "deploy metrics not written" >&2
 echo "ready: \$TAG"
 EOF
 

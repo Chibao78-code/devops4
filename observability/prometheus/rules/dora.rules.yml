@@ -1,0 +1,24 @@
+# DORA recording rules (plan 13.1) for the DORA dashboard (flashmart-dora), from the deploy metrics of
+# deploy/scripts/lib/deploy-metrics.sh: node_exporter's textfile collector on the staging host, job
+# node. Fixed windows: 1d for the per-day chart, 30d like the SLO window (plan section 7). The
+# counters change a few times a week, so a 30 day increase over these few series is cheap.
+# Tests: observability/prometheus/tests/dora.rules.test.yml.
+groups:
+  - name: dora
+    rules:
+      # Deploys and rollbacks (kind) per day and per 30 days: deployment frequency.
+      - record: env_kind:flashmart_deploys:increase1d
+        expr: sum by (env, kind) (increase(flashmart_deploys_total[1d]))
+      - record: env_kind:flashmart_deploys:increase30d
+        expr: sum by (env, kind) (increase(flashmart_deploys_total[30d]))
+      # Change failure rate: rollbacks per deploy. A failure fixed forward is not seen here (the
+      # postmortem records it). clamp_min keeps 0 rollbacks of 0 deploys at 0 instead of NaN.
+      - record: env:flashmart_change_failure:ratio30d
+        expr: |
+          sum by (env) (increase(flashmart_deploys_total{kind="rollback"}[30d]))
+          / clamp_min(sum by (env) (increase(flashmart_deploys_total{kind="deploy"}[30d])), 1)
+      # Lead time for changes: mean commit -> deploy of the deploys of 30 days; no series without one.
+      - record: env:flashmart_deploy_lead_time_seconds:mean30d
+        expr: |
+          sum by (env) (increase(flashmart_deploy_lead_time_seconds_sum[30d]))
+          / (sum by (env) (increase(flashmart_deploy_lead_time_seconds_count[30d])) > 0)

@@ -53,6 +53,14 @@ services:
   # Exporters and Alloy run here with the app.
   node-exporter:
     profiles: !override [app]
+    # Plus the textfile collector: the DORA metrics deploy-staging.sh writes to
+    # /var/lib/flashmart/textfile on the host (deploy/scripts/lib/deploy-metrics.sh, plan 13.1).
+    command: !override
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --path.rootfs=/rootfs
+      - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)
+      - --collector.textfile.directory=/rootfs/var/lib/flashmart/textfile
     ports: !override
       - '9100:9100'
 

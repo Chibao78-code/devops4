@@ -190,10 +190,17 @@
       ]
     },
     {
-      "name": "freshness-exporter (contract only)",
-      "version": "S5-11",
-      "seen": "NOT SEEN YET: names and labels from architecture.md section 7.2, the contract of the freshness-exporter that S5-11 builds. Only alert CdnContentStale uses them. Replace this entry with the real scrape when S5-11 is done.",
-      "metrics": ["flashmart_cdn_probe_success", "flashmart_cdn_stale_seconds"]
+      "name": "deploy textfile (node_exporter textfile collector)",
+      "version": "deploy/scripts/lib/deploy-metrics.sh",
+      "seen": "written by write_deploy_metrics (deploy-staging.sh, rollback-staging.sh) and read by node_exporter --collector.textfile.directory on the staging host, job node (plan 13.1, DORA dashboard). Output of three deploys and a rollback run with busybox sh, checked with promtool 3.17.0 check metrics, 2026-12-22 (dev-ext); not yet scraped on staging",
+      "metrics": [
+        "flashmart_deploys_total",
+        "flashmart_deploy_info",
+        "flashmart_deploy_timestamp_seconds",
+        "flashmart_deploy_commit_timestamp_seconds",
+        "flashmart_deploy_lead_time_seconds_sum",
+        "flashmart_deploy_lead_time_seconds_count"
+      ]
     },
     {
       "name": "k6 remote write",
