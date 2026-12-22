@@ -1,0 +1,91 @@
+// What happens to every FlashMart log line on its way to Loki (plan S3-02 to S3-04), whatever
+// collects it: docker.alloy (Compose) and files.alloy (a machine without Docker) both import this
+// module, so Loki gets the same labels, metadata and redaction from either.
+//
+// Labels: env (set here), service and container (set by the source). Nothing else becomes a
+// label; request_id and order_id are structured metadata (S3-03).
+// Check: alloy validate observability/alloy/modules/flashmart.alloy, alloy fmt --test <file>
+declare "logs" {
+	argument "loki_url" {
+		comment = "Base URL of Loki, without /loki/api/v1/push, for example http://loki:3100."
+	}
+
+	argument "env" {
+		comment  = "Value of the label env."
+		optional = true
+		default  = "local"
+	}
+
+	loki.process "flashmart" {
+		forward_to = [loki.write.loki.receiver]
+
+		// Second layer of redaction (architecture.md section 7.3, S3-04). pino already replaced the
+		// known fields with [REDACTED]; this masks every e-mail address and phone number left anywhere
+		// in the line, error messages included. It runs first, so no later stage sees the clear text.
+		stage.replace {
+			expression = `([A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})`
+			replace    = "[EMAIL]"
+		}
+
+		// Vietnamese numbers: +84 or 0, then 9 digits, with optional spaces, dots or dashes between
+		// them. Ids, timestamps, prices and durations do not match.
+		stage.replace {
+			expression = `((?:\+84[ .-]?|\b0)[1-9](?:[ .-]?[0-9]){8})\b`
+			replace    = "[PHONE]"
+		}
+
+		// JSON lines (architecture.md section 7.3, Caddy's access log). Other lines pass unchanged.
+		stage.json {
+			expressions = {
+				order_id   = "order_id",
+				request_id = "request_id",
+				time       = "time",
+				ts         = "ts",
+			}
+		}
+
+		// The time the service wrote the line: `time` (RFC 3339) from pino, `ts` (Unix seconds) from
+		// Caddy. Without either, the entry keeps the time the collector read it.
+		stage.timestamp {
+			source            = "time"
+			format            = "RFC3339Nano"
+			action_on_failure = "skip"
+		}
+
+		stage.timestamp {
+			source            = "ts"
+			format            = "Unix"
+			action_on_failure = "skip"
+		}
+
+		// One value per request or order: metadata of the entry, never a label, so the number of
+		// streams does not grow with traffic (S3-03). LogQL: {service="api"} | request_id="<id>".
+		stage.structured_metadata {
+			values = {
+				order_id   = "",
+				request_id = "",
+			}
+		}
+
+		stage.static_labels {
+			values = {
+				env = argument.env.value,
+			}
+		}
+
+		// The only labels (plan S3-02). Drops the ones a source adds by itself, such as filename.
+		stage.label_keep {
+			values = ["env", "service", "container"]
+		}
+	}
+
+	loki.write "loki" {
+		endpoint {
+			url = argument.loki_url.value + "/loki/api/v1/push"
+		}
+	}
+
+	export "receiver" {
+		value = loki.process.flashmart.receiver
+	}
+}

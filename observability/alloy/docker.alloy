@@ -1,0 +1,57 @@
+// Grafana Alloy in Docker Compose (plan S3-02): the logs of every container of the Compose project
+// flashmart, read through the Docker socket and sent to Loki by modules/flashmart.alloy.
+//   LOKI_URL  base URL of Loki (default http://loki:3100)
+//   APP_ENV   value of the label env (default local)
+// Check: alloy validate observability/alloy/docker.alloy, alloy fmt --test observability/alloy/docker.alloy
+import.file "flashmart" {
+	filename = file.path_join(module_path, "modules", "flashmart.alloy")
+}
+
+flashmart.logs "default" {
+	loki_url = coalesce(sys.env("LOKI_URL"), "http://loki:3100")
+	env      = coalesce(sys.env("APP_ENV"), "local")
+}
+
+// Only the containers of this project: other projects on the same Docker engine are never read
+// (the rule of TL decision D38 for cAdvisor, applied to logs). A short refresh also catches the
+// one-shot migrate container.
+discovery.docker "flashmart" {
+	host             = "unix:///var/run/docker.sock"
+	refresh_interval = "5s"
+
+	filter {
+		name   = "label"
+		values = ["com.docker.compose.project=flashmart"]
+	}
+}
+
+discovery.relabel "flashmart" {
+	targets = []
+
+	// service: the Compose service, or the Docker label flashmart.service of a container that stands
+	// in for another service (caddy-dev is caddy, as for its metrics).
+	rule {
+		source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+		target_label  = "service"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_container_label_flashmart_service"]
+		regex         = "(.+)"
+		target_label  = "service"
+	}
+
+	// container: the container name without its leading slash, for example flashmart-api-1.
+	rule {
+		source_labels = ["__meta_docker_container_name"]
+		regex         = "/(.*)"
+		target_label  = "container"
+	}
+}
+
+loki.source.docker "flashmart" {
+	host          = "unix:///var/run/docker.sock"
+	targets       = discovery.docker.flashmart.targets
+	relabel_rules = discovery.relabel.flashmart.rules
+	forward_to    = [flashmart.logs.default.receiver]
+}

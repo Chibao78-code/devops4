@@ -1,0 +1,43 @@
+// Grafana Alloy on a machine without Docker (plan S3-02): tails the log files of the services that
+// run on the host and sends them to Loki through modules/flashmart.alloy, the same processing as
+// docker.alloy.
+//   LOG_DIR   folder of the log files (required). <service>.log and <service>.<anything>.log, for
+//             example api.log and api.stderr.log, are the logs of <service>
+//   LOKI_URL  base URL of Loki (default http://127.0.0.1:3100)
+//   APP_ENV   value of the label env (default local)
+// Check: alloy validate observability/alloy/files.alloy, alloy fmt --test observability/alloy/files.alloy
+import.file "flashmart" {
+	filename = file.path_join(module_path, "modules", "flashmart.alloy")
+}
+
+flashmart.logs "default" {
+	loki_url = coalesce(sys.env("LOKI_URL"), "http://127.0.0.1:3100")
+	env      = coalesce(sys.env("APP_ENV"), "local")
+}
+
+local.file_match "flashmart" {
+	path_targets = [{"__path__" = file.path_join(sys.env("LOG_DIR"), "*.log")}]
+	sync_period  = "5s"
+}
+
+discovery.relabel "flashmart" {
+	targets = local.file_match.flashmart.targets
+
+	// service: the file name up to its first dot. There is no container: the service name stands
+	// in for it, so both variants have the same labels.
+	rule {
+		source_labels = ["__path__"]
+		regex         = `.*[\\/]([^\\/.]+)[^\\/]*\.log`
+		target_label  = "service"
+	}
+
+	rule {
+		source_labels = ["service"]
+		target_label  = "container"
+	}
+}
+
+loki.source.file "flashmart" {
+	targets    = discovery.relabel.flashmart.output
+	forward_to = [flashmart.logs.default.receiver]
+}
