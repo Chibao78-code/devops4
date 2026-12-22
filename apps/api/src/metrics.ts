@@ -14,6 +14,14 @@ export type LoginResult = (typeof LOGIN_RESULTS)[number];
 /** `limiter` of flashmart_ratelimit_errors_total. */
 export const LIMITERS = ['orders', 'admin_login'] as const;
 export type Limiter = (typeof LIMITERS)[number];
+/** `result` of flashmart_payment_callbacks_total. */
+export const PAYMENT_CALLBACK_RESULTS = ['processed', 'duplicate', 'invalid_signature'] as const;
+export type PaymentCallbackResult = (typeof PAYMENT_CALLBACK_RESULTS)[number];
+/** `reason` of flashmart_checkout_rejected_total. */
+export const CHECKOUT_REJECT_REASONS = ['out_of_stock', 'rate_limited', 'invalid'] as const;
+export type CheckoutRejectReason = (typeof CHECKOUT_REJECT_REASONS)[number];
+/** `reason` of flashmart_orders_closed_total in the api (the worker owns `expired`). */
+export const API_CLOSE_REASONS = ['payment_failed'] as const;
 /** `action` of flashmart_admin_actions_total. */
 export const ADMIN_ACTIONS = ['product_update', 'flash_sale_create'] as const;
 export type AdminAction = (typeof ADMIN_ACTIONS)[number];
@@ -58,6 +66,9 @@ export function createApiMetrics(registry: Registry, pool: Pool) {
     labelNames: ['result'],
     registers,
   });
+  // BUG-007 (D58): the first burst of invalid signatures after a start must count in increase().
+  for (const reason of CHECKOUT_REJECT_REASONS) checkoutRejected.inc({ reason }, 0);
+  for (const result of PAYMENT_CALLBACK_RESULTS) paymentCallbacks.inc({ result }, 0);
   const ordersPaid = new Counter({
     name: 'flashmart_orders_paid_total',
     help: 'Orders moved from pending_payment to paid.',
@@ -69,6 +80,7 @@ export function createApiMetrics(registry: Registry, pool: Pool) {
     labelNames: ['reason'],
     registers,
   });
+  for (const reason of API_CLOSE_REASONS) ordersClosed.inc({ reason }, 0);
   const revenueVnd = new Counter({
     name: 'flashmart_revenue_vnd_total',
     help: 'Total of paid orders in VND.',

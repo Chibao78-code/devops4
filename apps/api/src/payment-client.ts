@@ -1,6 +1,11 @@
 // Client for the payment gateway (payment-mock). Version 1 waits up to PAYMENT_TIMEOUT_MS = 10 s on
 // purpose: game day GD-2 shows why a timeout that long hurts checkout (architecture.md section 5.2).
-import { instrumentedFetch, isTimeout, type Metrics } from '@flashmart/telemetry';
+import {
+  instrumentedFetch,
+  isTimeout,
+  type ClientOutcome,
+  type Metrics,
+} from '@flashmart/telemetry';
 import { z } from 'zod';
 
 export const paymentSessionSchema = z.object({
@@ -27,11 +32,19 @@ export interface PaymentClientOptions {
   metrics: Metrics;
 }
 
+/** The one outgoing call of the api, as labelled on flashmart_http_client_request_duration_seconds. */
+export const CREATE_SESSION_CALL = { target: 'payment-mock', operation: 'create_session' } as const;
+const CLIENT_OUTCOMES: readonly ClientOutcome[] = ['success', 'error', 'timeout'];
+
 export class PaymentClient {
   readonly #options: PaymentClientOptions;
 
   constructor(options: PaymentClientOptions) {
     this.#options = options;
+    // Series exist from the start, so PaymentProviderDegraded sees the first failed calls (D58).
+    for (const outcome of CLIENT_OUTCOMES) {
+      options.metrics.httpClientDuration.zero({ ...CREATE_SESSION_CALL, outcome });
+    }
   }
 
   async createSession(input: {
@@ -46,7 +59,7 @@ export class PaymentClient {
     try {
       response = await instrumentedFetch(
         metrics,
-        { target: 'payment-mock', operation: 'create_session', timeoutMs },
+        { ...CREATE_SESSION_CALL, timeoutMs },
         new URL('/sessions', baseUrl),
         {
           method: 'POST',
