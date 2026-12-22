@@ -5,8 +5,9 @@
 # Steps:
 #   1. stop unless /flashmart/staging/origin_verify_secret holds at least 32 characters (an empty value
 #      silently turns off the X-Origin-Verify check of Caddy, S1-10 BR-G33);
-#   2. SSM send-command on the staging host: set IMAGE_TAG, docker compose pull, run the migrations,
-#      docker compose up, wait until /readyz of every service answers;
+#   2. SSM send-command on the staging host: set IMAGE_TAG and CHAOS_ENABLED (from
+#      /flashmart/staging/chaos_enabled, D63; missing means false), docker compose pull, run the
+#      migrations, docker compose up, wait until /readyz of every service answers;
 #   3. CloudFront invalidation /* (cached HTML points to /_next/static files of the old build);
 #   4. store deployed_tag and previous_tag in Parameter Store.
 # Environment: AWS_REGION (default ap-southeast-1), STAGING_INSTANCE_ID (default: the running instance
@@ -48,6 +49,15 @@ DISTRIBUTION_ID=$(get_param cloudfront_distribution_id)
 [ -n "$DISTRIBUTION_ID" ] || die "$PREFIX/cloudfront_distribution_id is missing; run terraform apply first"
 CURRENT_TAG=$(get_param deployed_tag)
 
+# D63: the game day chaos switch is read at every deploy, so flipping it needs a redeploy and no
+# Terraform change (docs/gamedays). Only true or false: anything else would stop every service at start.
+CHAOS_ENABLED=$(get_param chaos_enabled)
+case "$CHAOS_ENABLED" in
+  '' | None) CHAOS_ENABLED=false ;;
+  true | false) ;;
+  *) die "$PREFIX/chaos_enabled must be true or false" ;;
+esac
+
 INSTANCE_ID="${STAGING_INSTANCE_ID:-}"
 if [ -z "$INSTANCE_ID" ]; then
   INSTANCE_ID=$(aws ec2 describe-instances --region "$REGION" \
@@ -56,7 +66,7 @@ if [ -z "$INSTANCE_ID" ]; then
 fi
 [[ "$INSTANCE_ID" =~ ^i-[0-9a-f]+$ ]] || die "no single running staging instance found (got: '${INSTANCE_ID}'); start it or set STAGING_INSTANCE_ID"
 
-log "deploying $TAG to $INSTANCE_ID (running now: ${CURRENT_TAG:-none})"
+log "deploying $TAG to $INSTANCE_ID (running now: ${CURRENT_TAG:-none}, chaos_enabled=$CHAOS_ENABLED)"
 
 # 2. Commands run as root on the host; flashmart-compose is the wrapper written at first boot
 # (deploy/terraform/modules/host/bootstrap.sh.tftpl). The tag is validated above.
@@ -64,12 +74,17 @@ read -r -d '' REMOTE <<EOF || true
 set -euo pipefail
 ENV_FILE=/opt/flashmart/.env
 TAG=$(printf '%q' "$TAG")
+CHAOS=$CHAOS_ENABLED
 grep -Eq "^ORIGIN_VERIFY_SECRET='.{32,}'\$" "\$ENV_FILE" || { echo "ORIGIN_VERIFY_SECRET missing in \$ENV_FILE" >&2; exit 1; }
-if grep -q '^IMAGE_TAG=' "\$ENV_FILE"; then
-  sed -i "s/^IMAGE_TAG=.*/IMAGE_TAG='\$TAG'/" "\$ENV_FILE"
-else
-  printf "IMAGE_TAG='%s'\n" "\$TAG" >>"\$ENV_FILE"
-fi
+set_env() { # KEY VALUE; both validated above (no quote, no slash)
+  if grep -q "^\$1=" "\$ENV_FILE"; then
+    sed -i "s/^\$1=.*/\$1='\$2'/" "\$ENV_FILE"
+  else
+    printf "%s='%s'\n" "\$1" "\$2" >>"\$ENV_FILE"
+  fi
+}
+set_env IMAGE_TAG "\$TAG"
+set_env CHAOS_ENABLED "\$CHAOS"
 flashmart-compose pull --quiet
 flashmart-compose run --rm migrate
 flashmart-compose up -d --wait --remove-orphans

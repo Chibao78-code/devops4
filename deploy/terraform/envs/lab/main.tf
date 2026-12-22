@@ -41,6 +41,10 @@ module "staging" {
     "backup_bucket", "loki_push_url",
   ]
 
+  # D63: the chaos switch of the game days. Owner flips it with aws ssm put-parameter and a redeploy
+  # (docs/gamedays/GD-2.md, staging chaos section); missing means off.
+  parameter_defaults = { chaos_enabled = "false" }
+
   # S5-16: 22:00 Vietnam time, before the 23:00 stop; Persistent=true runs a missed backup at next boot.
   timers = [{
     name        = "backup-postgres"

@@ -18,6 +18,8 @@ COMPOSE_PLUGIN_VERSION="${compose_plugin_version}"
 AWS_CLI_VERSION="${aws_cli_version}"
 TIMERS="${timers}"
 REQUIRED_PARAMETERS="${required_parameters}"
+# name=value pairs written when Parameter Store has no such parameter (D63: chaos_enabled=false).
+PARAMETER_DEFAULTS="${parameter_defaults}"
 
 APP_DIR=/opt/flashmart
 ENV_FILE="$APP_DIR/.env"
@@ -107,6 +109,14 @@ unset params_json
 if ! grep -q '^IMAGE_TAG=' "$ENV_FILE.tmp"; then
   printf "IMAGE_TAG='%s'\n" "$DEFAULT_IMAGE_TAG" >>"$ENV_FILE.tmp"
 fi
+# Same name to variable rule as above; Terraform validated names and values (no quote, no space).
+for pair in $PARAMETER_DEFAULTS; do
+  key=$(printf '%s' "$${pair%%=*}" | tr 'a-z/.-' 'A-Z___')
+  if ! grep -q "^$key=" "$ENV_FILE.tmp"; then
+    printf "%s='%s'\n" "$key" "$${pair#*=}" >>"$ENV_FILE.tmp"
+    log "$key: default value (no parameter $SSM_PATH/$${pair%%=*})"
+  fi
+done
 chmod 0600 "$ENV_FILE.tmp"
 mv "$ENV_FILE.tmp" "$ENV_FILE"
 log "wrote $(grep -c '=' "$ENV_FILE") variables to $ENV_FILE (values not logged)"

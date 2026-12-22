@@ -445,6 +445,7 @@ Tham số không bí mật (String), Terraform hoặc script deploy ghi (TL quy�
 | `/flashmart/staging/backup_bucket` | Bucket S3 của `pg_dump` | Terraform |
 | `/flashmart/staging/loki_push_url` | Alloy của staging đẩy log tới Loki trên monitoring host | Terraform |
 | `/flashmart/staging/deployed_tag`, `/flashmart/staging/previous_tag` | Tag image đang chạy và bản trước để rollback | `deploy-staging.sh` |
+| `/flashmart/staging/chaos_enabled` | `CHAOS_ENABLED` của staging, `true` hoặc `false` (TL quyết định D63). Thiếu thì cloud-init ghi `false`; `deploy-staging.sh` đọc lại ở mỗi lần deploy | Owner (`put-secrets.sh chaos_enabled` hoặc `aws ssm put-parameter`, xem `docs/gamedays/GD-2.md`) |
 | `/flashmart/monitoring/cloudfront_domain` | Target probe blackbox qua CloudFront | Terraform |
 | `/flashmart/monitoring/synthetic_base_url` | Synthetic checkout chạy qua CloudFront | Terraform |
 | `/flashmart/monitoring/loki_s3_bucket` | Loki lưu log trên S3 | Terraform |
@@ -494,7 +495,7 @@ Lưu ý: workflow có bộ lọc path mà bị bỏ qua thì GitHub coi check đ
 
 1. Merge vào `main`, `images.yml` đẩy image với tag `sha-xxxxxxx`.
 2. Chạy `deploy/scripts/deploy-staging.sh <tag>` từ Ubuntu WSL. Trước khi đổi gì, script đọc `/flashmart/staging/origin_verify_secret` và dừng nếu giá trị rỗng hoặc ngắn hơn 32 ký tự: Caddy chỉ kiểm `X-Origin-Verify` khi `ORIGIN_VERIFY_SECRET` khác rỗng, nên thiếu biến sẽ tắt việc kiểm mà không báo lỗi ([S1-10-gateway.md](specs/S1-10-gateway.md) BR-G33).
-3. Script dùng `aws ssm send-command` để máy staging chạy migration, đổi `IMAGE_TAG`, chạy `docker compose pull` và `docker compose up -d`, rồi chờ `/readyz` của mọi service.
+3. Script dùng `aws ssm send-command` để máy staging chạy migration, đổi `IMAGE_TAG` và `CHAOS_ENABLED` (đọc lại từ `/flashmart/staging/chaos_enabled`, D63), chạy `docker compose pull` và `docker compose up -d`, rồi chờ `/readyz` của mọi service.
 4. Khi mọi service đã sẵn sàng, script tạo invalidation `/*` trên CloudFront. HTML đang cache (trang sản phẩm tới 600 giây, trang chủ tới 30 giây, cộng thời gian `stale-while-revalidate`) trỏ tới `/_next/static/<hash>` của bản build cũ, mà origin mới không còn các file đó ([S1-09-web.md](specs/S1-09-web.md) I-05). Một path có `*` chỉ tính là một path trong 1.000 path miễn phí mỗi tháng ([AWS](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/PayingForInvalidation.html)).
 5. Script lưu tag đang chạy và tag trước đó vào Parameter Store (`/flashmart/staging/deployed_tag`, `/flashmart/staging/previous_tag`).
 6. Rollback: `deploy/scripts/rollback-staging.sh` deploy lại `previous_tag` qua cùng các bước, kể cả invalidation `/*`.

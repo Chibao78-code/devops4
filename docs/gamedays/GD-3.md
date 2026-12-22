@@ -14,7 +14,9 @@ Business cho thấy `flashmart_inventory_oversold_units` > 0 trùng thời đi�
       `gh workflow run chaos-image.yml --ref chaos/gd3-oversell -f variant=oversell` (đợi job xanh, ghi tag
       `sha-xxxxxxx-oversell`).
 - [ ] Ghi tag đang chạy (`/flashmart/staging/deployed_tag`): đây là tag rollback.
-- [ ] Staging chạy với `CHAOS_ENABLED=true` (biến thể chỉ có tác dụng khi chaos bật và không phải production).
+- [ ] Staging chạy với `CHAOS_ENABLED=true` (biến thể chỉ có tác dụng khi chaos bật và không phải production):
+      `/flashmart/staging/chaos_enabled` = `true`, xem [GD-2 mục "Bật chaos trên staging"](GD-2.md#bật-chaos-trên-staging-tl-quyết-định-d63).
+      Lần deploy image game day ở mục 3 đọc giá trị này, nên đặt tham số trước khi deploy.
 - [ ] Tồn kho flash sale về 100; k6 `baseline` đang chạy; không alert nào đang bắn.
 - [ ] Mở sẵn: `flashmart-business`, `flashmart-service-overview` (annotation deploy và chaos).
 

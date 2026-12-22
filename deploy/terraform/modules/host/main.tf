@@ -39,6 +39,7 @@ locals {
     aws_cli_version        = var.aws_cli_version
     timers                 = join(" ", [for t in var.timers : t.name])
     required_parameters    = join(" ", var.required_parameters)
+    parameter_defaults     = join(" ", [for k in sort(keys(var.parameter_defaults)) : "${k}=${var.parameter_defaults[k]}"])
   })
 
   # Each timer runs its command once a day; Persistent=true catches up after the nightly stop.

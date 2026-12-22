@@ -11,9 +11,27 @@ Quy trình chung: plan mục 8.1. Postmortem: `docs/postmortems/TEMPLATE.md`. M�
 ## 2. Chuẩn bị
 
 - [ ] Phân vai IC và người ghi timeline; k6 `baseline` chạy ổn định ít nhất 10 phút, không alert nào đang bắn.
-- [ ] payment-mock chạy với `CHAOS_ENABLED=true` và `CHAOS_TOKEN` (local: `.env`; staging: xem câu hỏi về
-      `CHAOS_ENABLED` trong báo cáo Sprint 6). Kiểm tra: `chaos.ps1 -Service payment-mock list` trả danh sách công tắc.
+- [ ] payment-mock chạy với `CHAOS_ENABLED=true` và `CHAOS_TOKEN` (local: `.env`; staging: bật công tắc chaos ở mục
+      "Bật chaos trên staging" bên dưới). Kiểm tra: `chaos.ps1 -Service payment-mock list` trả danh sách công tắc.
 - [ ] Token chỉ nằm trong biến môi trường của cửa sổ dòng lệnh, không dán vào chat hay ghi chú.
+
+### Bật chaos trên staging (TL quyết định D63)
+
+`CHAOS_ENABLED` của staging lấy từ tham số SSM `/flashmart/staging/chaos_enabled` (String, `true` hoặc `false`;
+không có tham số nghĩa là `false`). `deploy-staging.sh` đọc tham số này ở mỗi lần deploy, nên bật hay tắt chỉ cần
+một lệnh và một lần deploy lại đúng tag đang chạy, không sửa Terraform (chạy trong Ubuntu WSL sau `aws login`):
+
+```bash
+TAG=$(aws ssm get-parameter --region ap-southeast-1 --name /flashmart/staging/deployed_tag \
+  --query Parameter.Value --output text)
+aws ssm put-parameter --region ap-southeast-1 --name /flashmart/staging/chaos_enabled \
+  --type String --value true --overwrite
+deploy/scripts/deploy-staging.sh "$TAG"     # log ghi chaos_enabled=true
+```
+
+Sau game day: chạy lại hai lệnh cuối với `--value false`, rồi kiểm tra `flashmart_chaos_fault_enabled` bằng 0 và
+`chaos.sh list` trả 404. Lần đầu (máy mới) cloud-init ghi `CHAOS_ENABLED='false'` khi tham số chưa có;
+`deploy/scripts/put-secrets.sh chaos_enabled` tạo tham số với giá trị mặc định `false`.
 - [ ] Mở sẵn: `flashmart-service-overview`, `flashmart-slo`, `flashmart-business`, `flashmart-logs`.
 
 ## 3. Gây sự cố (T0 = lúc lệnh enable trả về)
