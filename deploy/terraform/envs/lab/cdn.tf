@@ -47,3 +47,16 @@ resource "aws_iam_role_policy" "staging_cdn_invalidation" {
   role   = module.staging.role_name
   policy = data.aws_iam_policy_document.staging_cdn_invalidation.json
 }
+
+# The monitoring host probes and runs the synthetic check through CloudFront (S5-10, D51).
+resource "aws_ssm_parameter" "cloudfront_domain" {
+  name  = "/flashmart/monitoring/cloudfront_domain"
+  type  = "String"
+  value = module.cdn.domain_name
+}
+
+resource "aws_ssm_parameter" "synthetic_base_url" {
+  name  = "/flashmart/monitoring/synthetic_base_url"
+  type  = "String"
+  value = "https://${module.cdn.domain_name}"
+}

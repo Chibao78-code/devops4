@@ -38,6 +38,7 @@ locals {
     compose_plugin_version = var.compose_plugin_version
     aws_cli_version        = var.aws_cli_version
     timers                 = join(" ", [for t in var.timers : t.name])
+    required_parameters    = join(" ", var.required_parameters)
   })
 
   # Each timer runs its command once a day; Persistent=true catches up after the nightly stop.

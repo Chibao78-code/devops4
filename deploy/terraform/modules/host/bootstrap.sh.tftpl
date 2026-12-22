@@ -17,6 +17,7 @@ DOCKER_VERSION="${docker_version}"
 COMPOSE_PLUGIN_VERSION="${compose_plugin_version}"
 AWS_CLI_VERSION="${aws_cli_version}"
 TIMERS="${timers}"
+REQUIRED_PARAMETERS="${required_parameters}"
 
 APP_DIR=/opt/flashmart
 ENV_FILE="$APP_DIR/.env"
@@ -66,6 +67,26 @@ unzip -q "$tmp/awscli.zip" -d "$tmp"
 "$tmp/aws/install" --update
 rm -rf "$tmp"
 
+# Some parameters are written by the same terraform apply that creates this host (CloudFront id, the
+# other host's address), so wait for them instead of starting with an incomplete .env.
+if [ -n "$REQUIRED_PARAMETERS" ]; then
+  missing=""
+  for _ in $(seq 1 120); do
+    present=" $(aws ssm get-parameters-by-path --region "$REGION" --path "$SSM_PATH" --recursive \
+      --query 'Parameters[].Name' --output text 2>/dev/null | tr '\t' ' ') "
+    missing=""
+    for name in $REQUIRED_PARAMETERS; do
+      case "$present" in *" $SSM_PATH/$name "*) ;; *) missing="$missing $name" ;; esac
+    done
+    [ -z "$missing" ] && break
+    log "waiting for parameters:$missing"
+    sleep 15
+  done
+  if [ -n "$missing" ]; then
+    log "parameters still missing after 30 minutes:$missing (deploy/scripts/put-secrets.sh, terraform apply)"
+    exit 1
+  fi
+fi
 log "3/5 .env from Terraform settings and Parameter Store $SSM_PATH"
 umask 077
 mkdir -p "$APP_DIR"

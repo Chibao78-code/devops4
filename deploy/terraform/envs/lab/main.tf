@@ -24,7 +24,7 @@ module "staging" {
   repo_url         = var.repo_url
   repo_ref         = var.repo_ref
   image_tag        = var.image_tag
-  compose_files    = ["deploy/compose/compose.yaml", "deploy/compose/compose.staging.yaml"]
+  compose_files    = ["deploy/compose/compose.yaml", "deploy/compose/hosts/staging.yaml"]
   compose_profiles = ["app"]
 
   env_vars = {
@@ -34,6 +34,12 @@ module "staging" {
     CLIENT_IP_HEADER      = "cloudfront-viewer-address"
     CDN_INVALIDATION_MODE = "cloudfront"
   }
+
+  required_parameters = [
+    "postgres_password", "jwt_secret", "payment_hmac_secret", "admin_password_hash", "chaos_token",
+    "revalidate_token", "backup_healthchecks_ping_url", "origin_verify_secret", "cloudfront_distribution_id",
+    "backup_bucket", "loki_push_url",
+  ]
 
   # S5-16: 22:00 Vietnam time, before the 23:00 stop; Persistent=true runs a missed backup at next boot.
   timers = [{
@@ -53,14 +59,24 @@ module "monitoring" {
   subnet_id          = module.network.public_subnet_id
   security_group_ids = [module.network.monitoring_security_group_id]
 
-  repo_url      = var.repo_url
-  repo_ref      = var.repo_ref
-  image_tag     = var.image_tag
-  compose_files = ["deploy/compose/compose.monitoring.yaml"]
+  repo_url         = var.repo_url
+  repo_ref         = var.repo_ref
+  image_tag        = var.image_tag
+  compose_files    = ["deploy/compose/compose.yaml", "deploy/compose/hosts/monitoring.yaml"]
+  compose_profiles = ["observability"]
 
   env_vars = {
+    # The env label of the synthetic check and of every series is the measured environment.
+    APP_ENV    = "staging"
     AWS_REGION = var.region
+    # compose.yaml requires it while parsing; no database runs on this host.
+    POSTGRES_PASSWORD = "not-used-on-the-monitoring-host"
   }
+
+  required_parameters = [
+    "telegram_bot_token", "telegram_chat_id", "grafana_admin_password", "healthchecks_ping_url",
+    "cloudfront_domain", "synthetic_base_url", "loki_s3_bucket",
+  ]
 
   # S5-16: the DLM policy in storage.tf snapshots volumes with this tag (Prometheus data, D50).
   tags = { Snapshot = "daily" }
@@ -80,4 +96,11 @@ resource "aws_iam_role_policy" "monitoring_discovery" {
   name   = "prometheus-ec2-discovery"
   role   = module.monitoring.role_name
   policy = data.aws_iam_policy_document.monitoring_discovery.json
+}
+
+# Alloy on staging pushes logs to Loki on the monitoring host over the VPC (security group monitoring).
+resource "aws_ssm_parameter" "loki_push_url" {
+  name  = "/flashmart/staging/loki_push_url"
+  type  = "String"
+  value = "http://${module.monitoring.private_ip}:3100"
 }

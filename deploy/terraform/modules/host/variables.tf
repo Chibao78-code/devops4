@@ -138,3 +138,8 @@ variable "timers" {
     error_message = "Timer names are lowercase letters, digits and hyphens."
   }
 }
+variable "required_parameters" {
+  description = "Names under /flashmart/<ssm_scope>/ that must exist before the first boot writes the .env; the bootstrap waits up to 30 minutes for them."
+  type        = list(string)
+  default     = []
+}
