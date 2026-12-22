@@ -24,14 +24,23 @@ groups:
       # Sessions completed at the gateway: succeeded, failed.
       - record: env_status:flashmart_payment_sessions_completed:rate5m
         expr: sum by (env, status) (rate(flashmart_payment_sessions_completed_total[5m]))
-      # Paid orders per created order over 30 minutes, the window of alert CheckoutSuccessRateLow
-      # (plan.md section 6). A paid order may have been created before the window, so this is a
-      # trend, not an exact conversion rate.
+      # Paid orders per created order over 30 minutes, a conversion trend for the Business dashboard.
+      # A paid order may have been created before the window, so this is not an exact rate. Not an
+      # alert input: abandoned orders lower it (the k6 baseline pays 1 order in 3 on purpose, BUG-008).
       - record: env:flashmart_orders_paid_per_created:ratio_rate30m
         expr: |
           sum by (env) (rate(flashmart_orders_paid_total[30m]))
           /
           (sum by (env) (rate(flashmart_orders_created_total[30m])) > 0)
+      # Paid orders per payment completed at the gateway (succeeded or failed) over 30 minutes, the
+      # input of alert CheckoutSuccessRateLow (TL decision D59). Only buyers who went through the
+      # payment page count, so abandoned orders do not lower it; a declined payment or a payment the
+      # api never confirms does.
+      - record: env:flashmart_orders_paid_per_payment_completed:ratio_rate30m
+        expr: |
+          sum by (env) (rate(flashmart_orders_paid_total[30m]))
+          /
+          (sum by (env) (rate(flashmart_payment_sessions_completed_total[30m])) > 0)
       # Admin activity (S1-08): logins by result (success, failure, rate_limited, invalid) and
       # committed changes by action, for alert AdminLoginFailuresHigh later (S4-13).
       - record: env_result:flashmart_admin_login_attempts:rate5m

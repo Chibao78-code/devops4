@@ -150,18 +150,43 @@ tests:
               runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/OrdersStuckPendingPayment.md
               dashboard_url: 'http://localhost:3001/d/flashmart-business?var-env=local'
 
-  - name: CheckoutSuccessRateLow needs 20 orders
+  # BUG-008 (D59): the k6 baseline pays every third order on purpose; the others are abandoned and
+  # never reach the gateway. Healthy: every payment completed at the gateway becomes a paid order.
+  - name: CheckoutSuccessRateLow stays silent on the k6 baseline mix
     interval: 1m
     input_series:
-      # local: 2 orders a minute, 1 paid. staging: same ratio, 0.5 orders a minute (15 in 30 min).
+      # 15 orders a minute, 5 paid at the gateway (succeeded), 5 confirmed paid by the api.
       - series: 'flashmart_orders_created_total{env="local",service="api",job="api",instance="api:9402"}'
-        values: '0+2x60'
+        values: '0+15x60'
       - series: 'flashmart_orders_paid_total{env="local",service="api",job="api",instance="api:9402"}'
+        values: '0+5x60'
+      - series: 'flashmart_payment_sessions_completed_total{env="local",service="payment-mock",job="payment-mock",instance="payment-mock:9404",status="succeeded"}'
+        values: '0+5x60'
+      - series: 'flashmart_payment_sessions_completed_total{env="local",service="payment-mock",job="payment-mock",instance="payment-mock:9404",status="failed"}'
+        values: '0+0x60'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: CheckoutSuccessRateLow
+        exp_alerts: []
+
+  - name: CheckoutSuccessRateLow on a real drop, with at least 20 payments
+    interval: 1m
+    input_series:
+      # local: the gateway records 5 payments a minute (4 succeeded, 1 failed) but only 2 orders a
+      # minute become paid (callbacks lost or rejected).
+      - series: 'flashmart_orders_created_total{env="local",service="api",job="api",instance="api:9402"}'
+        values: '0+15x60'
+      - series: 'flashmart_orders_paid_total{env="local",service="api",job="api",instance="api:9402"}'
+        values: '0+2x60'
+      - series: 'flashmart_payment_sessions_completed_total{env="local",service="payment-mock",job="payment-mock",instance="payment-mock:9404",status="succeeded"}'
+        values: '0+4x60'
+      - series: 'flashmart_payment_sessions_completed_total{env="local",service="payment-mock",job="payment-mock",instance="payment-mock:9404",status="failed"}'
         values: '0+1x60'
-      - series: 'flashmart_orders_created_total{env="staging",service="api",job="api",instance="api:9402"}'
-        values: '0+0.5x60'
+      # staging: same ratio, but only 0.5 payments a minute (15 in 30 minutes): too few to page.
       - series: 'flashmart_orders_paid_total{env="staging",service="api",job="api",instance="api:9402"}'
-        values: '0+0.25x60'
+        values: '0+0.2x60'
+      - series: 'flashmart_payment_sessions_completed_total{env="staging",service="payment-mock",job="payment-mock",instance="payment-mock:9404",status="succeeded"}'
+        values: '0+0.5x60'
     alert_rule_test:
       - eval_time: 45m
         alertname: CheckoutSuccessRateLow
@@ -172,11 +197,10 @@ tests:
               layer: app
               env: local
             exp_annotations:
-              summary: 'Only 50% of the orders are paid (30 minutes)'
-              description: 'Paid orders per created order over 30 minutes is below 80% with at least 20 orders: buyers cannot pay, or payments are not confirmed.'
+              summary: 'Only 40% of the payments completed at the gateway became paid orders (30 minutes)'
+              description: 'Paid orders per payment completed at the gateway over 30 minutes is below 80% with at least 20 payments: payments are declined, or the api does not confirm them.'
               runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/CheckoutSuccessRateLow.md
               dashboard_url: 'http://localhost:3001/d/flashmart-business?var-env=local'
-
   - name: PaymentProviderDegraded on errors, and PaymentCallbackDuplicates
     interval: 1m
     input_series:

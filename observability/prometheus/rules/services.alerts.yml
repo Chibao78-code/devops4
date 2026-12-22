@@ -81,20 +81,22 @@ groups:
           runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/OrdersStuckPendingPayment.md
           dashboard_url: 'http://localhost:3001/d/flashmart-business?var-env={{ $labels.env }}'
 
-      # Paid per created over 30 minutes below 80%, with at least 20 orders in the window.
+      # Paid orders per payment completed at the gateway over 30 minutes below 80%, with at least 20
+      # payments in the window (D59, BUG-008): abandoned orders, like 2 in 3 of the k6 baseline, never
+      # reach the gateway and do not count.
       - alert: CheckoutSuccessRateLow
         expr: |
-          env:flashmart_orders_paid_per_created:ratio_rate30m < 0.8
+          env:flashmart_orders_paid_per_payment_completed:ratio_rate30m < 0.8
           and on (env)
-          sum by (env) (increase(flashmart_orders_created_total[30m])) >= 20
+          sum by (env) (increase(flashmart_payment_sessions_completed_total[30m])) >= 20
         for: 10m
         labels:
           severity: warning
           service: api
           layer: app
         annotations:
-          summary: 'Only {{ $value | humanizePercentage }} of the orders are paid (30 minutes)'
-          description: 'Paid orders per created order over 30 minutes is below 80% with at least 20 orders: buyers cannot pay, or payments are not confirmed.'
+          summary: 'Only {{ $value | humanizePercentage }} of the payments completed at the gateway became paid orders (30 minutes)'
+          description: 'Paid orders per payment completed at the gateway over 30 minutes is below 80% with at least 20 payments: payments are declined, or the api does not confirm them.'
           runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/CheckoutSuccessRateLow.md
           dashboard_url: 'http://localhost:3001/d/flashmart-business?var-env={{ $labels.env }}'
 

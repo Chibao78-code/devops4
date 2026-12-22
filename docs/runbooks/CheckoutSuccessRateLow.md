@@ -4,9 +4,9 @@ Alert rule: `observability/prometheus/rules/` (search `alert: CheckoutSuccessRat
 
 ## Meaning
 
-Over 30 minutes, fewer than 80% of the created orders were paid, with at least 20 orders.
+Over 30 minutes, fewer than 80% of the payments completed at the gateway (succeeded or failed, counted by payment-mock) became paid orders, with at least 20 payments. Orders that buyers abandon never reach the gateway and do not count (TL decision D59, BUG-008), so the k6 `baseline` scenario, which pays only every third order on purpose, does not fire it.
 
-**Impact on buyers:** Buyers create orders but do not pay: the payment page fails, payments are not confirmed, or buyers give up. Note: the k6 `baseline` scenario pays only every third order on purpose, so this alert fires during a baseline run.
+**Impact on buyers:** Buyers try to pay but their order does not become paid: the gateway declines the payments, or the api never confirms them (callbacks lost, rejected or failing).
 
 ## Severity and response time
 
@@ -18,9 +18,10 @@ warning: look at it within 4 hours during working time; Telegram repeats it ever
 
 ## Diagnosis
 
-1. Paid per created over 30 minutes:
+1. Paid orders per payment completed at the gateway over 30 minutes (the alert's value), and paid per created for comparison:
 
    ```promql
+   env:flashmart_orders_paid_per_payment_completed:ratio_rate30m
    env:flashmart_orders_paid_per_created:ratio_rate30m
    ```
 
@@ -48,7 +49,8 @@ Queries use `env="local"`; use `env="staging"` on staging. PromQL in Grafana Exp
 
 | Cause | What to do |
 |---|---|
-| A k6 baseline is running | Expected (2 of 3 orders expire on purpose). Silence the alert for the run in Alertmanager. |
+| Many `failed` sessions in step 2 | The gateway declines payments: chaos fault of payment-mock or a real provider problem. See `PaymentProviderDegraded.md`. |
+| `succeeded` sessions but few `processed` callbacks in step 3 | Callbacks do not reach the api or fail there: check the callback logs and `OrdersStuckPendingPayment.md`. |
 | Callbacks rejected (signature) | See `PaymentSignatureInvalidSpike.md`. |
 | Provider failing | See `PaymentProviderDegraded.md`. |
 
