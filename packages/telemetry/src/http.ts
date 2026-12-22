@@ -5,6 +5,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { currentRequestId, requestIdFrom, runWithRequestContext } from './context.ts';
 import type { Logger } from './logger.ts';
 import type { Metrics } from './metrics.ts';
+import { currentTraceId } from './tracing.ts';
 
 /** The fields of an Express request this module reads. */
 export interface RoutedRequest extends IncomingMessage {
@@ -69,6 +70,8 @@ export function httpTelemetry({ metrics, logger, extraLabels }: HttpTelemetryOpt
   return (req: RoutedRequest, res: ServerResponse, next: Next): void => {
     const started = process.hrtime.bigint();
     const requestId = currentRequestId();
+    // Read now: when the response ends the request span may already be closed (tracing on only).
+    const traceId = metrics.exemplars ? currentTraceId() : undefined;
     metrics.httpServerActive.inc();
 
     let recorded = false;
@@ -81,10 +84,14 @@ export function httpTelemetry({ metrics, logger, extraLabels }: HttpTelemetryOpt
       const status = res.writableFinished ? res.statusCode : CLIENT_CLOSED_STATUS;
       const method = methodLabel(req.method);
       const route = routeLabel(req);
-      metrics.httpServerDuration.observe(
-        { method, route, status_code: String(status), ...extraLabels?.(req) },
-        seconds,
-      );
+      const labels = { method, route, status_code: String(status), ...extraLabels?.(req) };
+      if (traceId === undefined) {
+        metrics.httpServerDuration.observe(labels, seconds);
+      } else {
+        // The client types exemplar labels like series labels; trace_id is the exemplar's own label.
+        const exemplarLabels = { trace_id: traceId } as Record<string, string>;
+        metrics.httpServerDuration.observe({ labels, value: seconds, exemplarLabels });
+      }
 
       const cfId = req.headers['x-amz-cf-id'];
       const fields = {

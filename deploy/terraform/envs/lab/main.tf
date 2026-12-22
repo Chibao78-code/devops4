@@ -109,6 +109,14 @@ resource "aws_ssm_parameter" "loki_push_url" {
   value = "http://${module.monitoring.private_ip}:3100"
 }
 
+# Plan 13.1: the staging services send spans to Tempo on the monitoring host (security group monitoring,
+# TCP 4318). Not required: without it tracing stays off (OTEL_EXPORTER_OTLP_ENDPOINT unset).
+resource "aws_ssm_parameter" "otel_exporter_otlp_endpoint" {
+  name  = "/flashmart/staging/otel_exporter_otlp_endpoint"
+  type  = "String"
+  value = "http://${module.monitoring.private_ip}:4318"
+}
+
 # S5-11: the freshness-exporter on the monitoring host reads origin prices from the api of the staging host
 # (security group staging-internal, TCP 4000; architecture.md 9.1). FRESHNESS_ORIGIN_BASE_URL in its .env.
 resource "aws_ssm_parameter" "freshness_origin_base_url" {

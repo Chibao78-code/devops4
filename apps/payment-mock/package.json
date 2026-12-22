@@ -9,8 +9,8 @@
     ".": "./src/app.ts"
   },
   "scripts": {
-    "dev": "node --env-file-if-exists=../../.env --watch src/main.ts",
-    "start": "node src/main.ts",
+    "dev": "node --env-file-if-exists=../../.env --import @flashmart/telemetry/register-tracing --watch src/main.ts",
+    "start": "node --import @flashmart/telemetry/register-tracing src/main.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node --test \"test/**/*.test.ts\""
   },

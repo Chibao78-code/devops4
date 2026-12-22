@@ -1,5 +1,5 @@
 // payment-mock configuration (docs/specs/payments-and-jobs.md section 3.1).
-import { baseEnv } from '@flashmart/telemetry';
+import { baseEnv, tracingEnv } from '@flashmart/telemetry';
 import { z } from 'zod';
 
 const port = z.coerce.number().int().min(1).max(65535);
@@ -7,6 +7,7 @@ const milliseconds = (min: number, max: number) => z.coerce.number().int().min(m
 
 export const paymentMockEnv = baseEnv
   .extend({
+    ...tracingEnv,
     PORT: port.default(4002),
     /** /metrics, /healthz, /readyz, /internal/chaos (architecture.md section 3.4). */
     INTERNAL_PORT: port.default(9404),

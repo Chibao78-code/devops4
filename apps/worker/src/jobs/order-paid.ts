@@ -1,7 +1,8 @@
 // order-paid (spec section 6.3): compose the confirmation e-mail of a paid order and queue it as an
 // `email` job. The e-mail job id is fixed per order (`order-confirmation-{order_id}`), so running
 // order-paid again does not queue a second e-mail while the first job is kept (BR-P77).
-import { confirmationEmailJob, type OrderJob } from '@flashmart/jobs';
+import { confirmationEmailJob, withTraceContext, type OrderJob } from '@flashmart/jobs';
+import { withProducerSpan } from '@flashmart/telemetry';
 import type { Queue } from 'bullmq';
 import type { Pool } from 'pg';
 import type { WorkerMetrics } from '../metrics.ts';
@@ -101,6 +102,9 @@ export async function queueConfirmation(
     text,
     requestId: payload.request_id,
   });
-  await emailQueue.add(job.name, job.data, job.opts);
+  // The e-mail job continues the trace of this one (tracing on only, plan 13.1).
+  await withProducerSpan('email', {}, (carrier) =>
+    emailQueue.add(job.name, withTraceContext(job.data, carrier), job.opts),
+  );
   return { result: 'email_queued' };
 }

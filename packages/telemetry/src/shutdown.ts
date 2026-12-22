@@ -5,6 +5,7 @@
 import type { Server } from 'node:http';
 import type { Health } from './health.ts';
 import type { Logger } from './logger.ts';
+import { shutdownTracing } from './tracing.ts';
 
 export const DRAIN_TIMEOUT_MS = 20_000;
 
@@ -86,6 +87,8 @@ export class GracefulShutdown {
       { event: 'shutdown.completed', duration_ms: Date.now() - started, exit_code: exitCode },
       'shutdown completed',
     );
+    // Spans still batched (tracing on only, plan 13.1); a no-op otherwise.
+    await shutdownTracing();
     this.#exit(exitCode);
   }
 

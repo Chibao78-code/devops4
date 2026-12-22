@@ -18,3 +18,9 @@ datasources:
       httpMethod: POST
       # The scrape interval: the shortest step Grafana asks for, and the base of $__rate_interval.
       timeInterval: 15s
+      # Latency panel -> trace (plan 13.2): the trace_id exemplars of
+      # http_server_request_duration_seconds, recorded while tracing is on (Prometheus runs with
+      # --enable-feature=exemplar-storage).
+      exemplarTraceIdDestinations:
+        - name: trace_id
+          datasourceUid: tempo

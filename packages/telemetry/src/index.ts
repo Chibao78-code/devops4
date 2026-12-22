@@ -1,5 +1,12 @@
 // @flashmart/telemetry: the operational conventions of architecture.md section 7, shared by every service.
-export { baseEnv, ConfigError, loadConfig, loadConfigOrExit, type BaseConfig } from './config.ts';
+export {
+  baseEnv,
+  ConfigError,
+  loadConfig,
+  loadConfigOrExit,
+  tracingEnv,
+  type BaseConfig,
+} from './config.ts';
 export {
   currentRequestId,
   requestIdFrom,
@@ -47,4 +54,14 @@ export {
   type ClientResponse,
 } from './http-client.ts';
 export { exitOnFatalErrors } from './process.ts';
+export {
+  currentTraceCarrier,
+  currentTraceId,
+  shutdownTracing,
+  traceCarrierFrom,
+  tracingEnabled,
+  withConsumerSpan,
+  withProducerSpan,
+  type TraceCarrier,
+} from './tracing.ts';
 export { Counter, Gauge, Histogram, Registry } from '@prometheus-io/client';

@@ -1,8 +1,9 @@
 // One attempt of a job (spec BR-P61, BR-P64, BR-P65): validate the payload, run the handler inside the
-// request context of the payload, then write exactly one finishing log line (`job.completed` or
+// request context of the payload and, with tracing on, in a CONSUMER span that continues the trace of
+// the producer (trace_context in the job data, plan 13.1), then write exactly one finishing log line (`job.completed` or
 // `job.failed`) and one observation of flashmart_queue_job_duration_seconds{queue, status}.
-import { JOB_SCHEMAS, type JobPayload, type QueueName } from '@flashmart/jobs';
-import { runWithRequestContext, type Logger } from '@flashmart/telemetry';
+import { JOB_SCHEMAS, traceContextOf, type JobPayload, type QueueName } from '@flashmart/jobs';
+import { runWithRequestContext, withConsumerSpan, type Logger } from '@flashmart/telemetry';
 import { UnrecoverableError, type Job } from 'bullmq';
 import type { JobStatus, WorkerMetrics } from './metrics.ts';
 
@@ -107,6 +108,12 @@ export function jobProcessor<Q extends QueueName>(
         throw err;
       }
     };
-    return requestId === undefined ? run() : runWithRequestContext({ requestId }, run);
+    const attributes = {
+      'messaging.message.id': job.id ?? '',
+      'flashmart.job.attempt': attempt.number,
+    };
+    return withConsumerSpan(queue, traceContextOf(job.data), attributes, () =>
+      requestId === undefined ? run() : runWithRequestContext({ requestId }, run),
+    );
   };
 }

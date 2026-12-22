@@ -7,7 +7,8 @@
 #   - Prometheus reads observability/prometheus/prometheus.aws.yml (ec2_sd_configs for staging,
 #     30 days of retention, D50) and writes the CloudFront probe targets from CLOUDFRONT_DOMAIN;
 #   - Loki stores in S3 (observability/loki/loki.s3.yaml) and accepts pushes from the staging Alloy on
-#     port 3100 (security group monitoring admits staging-internal only);
+#     port 3100 (security group monitoring admits staging-internal only); Tempo takes spans of the
+#     staging services on 4318 the same way (plan 13.1);
 #   - the synthetic check runs here against CloudFront (D51, SYNTHETIC_BASE_URL);
 #   - the freshness-exporter runs here (S5-11): CloudFront against the api of the staging host;
 #   - the data services, exporters and Alloy run on the staging host instead (hosts/staging.yaml),
@@ -40,6 +41,7 @@ services:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
       - --web.enable-remote-write-receiver
+      - --enable-feature=exemplar-storage
     environment:
       CLOUDFRONT_DOMAIN: ${CLOUDFRONT_DOMAIN:-}
       PROBE_PRODUCT_PATH: ${PROBE_PRODUCT_PATH:-}
@@ -72,6 +74,14 @@ services:
         limits:
           cpus: '1.0'
           memory: 768M
+
+  # Plan 13.1: the staging services send spans here (OTEL_EXPORTER_OTLP_ENDPOINT from Parameter Store
+  # /flashmart/staging/otel_exporter_otlp_endpoint, written by Terraform). 4318 is open to
+  # staging-internal only (security group monitoring); the query port 3200 stays on 127.0.0.1.
+  tempo:
+    ports: !override
+      - '127.0.0.1:3200:3200'
+      - '4318:4318'
 
   # S5-14: sign-in with GitHub (env driven). Enabled when GRAFANA_GITHUB_CLIENT_ID is set; the GitHub
   # OAuth app has the callback http://localhost:3001/login/github (SSM port forwarding, docs/setup/aws.md).

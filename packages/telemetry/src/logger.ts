@@ -1,6 +1,7 @@
 // Structured JSON logs on stdout, one object per line (architecture.md section 7.3).
 import pino, { type DestinationStream, type Logger } from 'pino';
 import { currentRequestId } from './context.ts';
+import { currentTraceId } from './tracing.ts';
 
 export type { Logger } from 'pino';
 
@@ -44,9 +45,14 @@ export function createLogger(options: LoggerOptions): Logger {
       redact: { paths: REDACT_PATHS, censor: '[REDACTED]' },
       serializers: { err: pino.stdSerializers.err },
       // Fields passed to the log call win over the mixin (pino's default merge strategy).
+      // trace_id only while a span is active (tracing on, plan 13.1): a field, never a Loki label.
       mixin: () => {
         const requestId = currentRequestId();
-        return requestId === undefined ? {} : { request_id: requestId };
+        const traceId = currentTraceId();
+        return {
+          ...(requestId === undefined ? {} : { request_id: requestId }),
+          ...(traceId === undefined ? {} : { trace_id: traceId }),
+        };
       },
     },
     options.destination,

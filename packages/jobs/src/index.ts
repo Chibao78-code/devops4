@@ -46,3 +46,4 @@ export {
   type JobProducerOptions,
   type QueueClient,
 } from './producer.ts';
+export { TRACE_CONTEXT_FIELD, traceContextOf, withTraceContext } from './trace.ts';

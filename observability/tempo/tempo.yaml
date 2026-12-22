@@ -1,0 +1,39 @@
+# Grafana Tempo, monolithic, local storage (plan 13.1 "Sprint 3b", TL decision D43; architecture.md 3.3).
+# The services send spans over OTLP/HTTP when OTEL_EXPORTER_OTLP_ENDPOINT is set (http://tempo:4318 in
+# Compose); Grafana reads them through the datasource uid `tempo` (port 3200).
+# Loaded with -config.expand-env=true. A native run (observability/README.md) sets TEMPO_DATA_DIR,
+# TEMPO_LISTEN_ADDRESS=127.0.0.1 and TEMPO_OTLP_HTTP_PORT; in Compose the defaults apply.
+#   tempo -config.file=observability/tempo/tempo.yaml -config.expand-env=true
+stream_over_http_enabled: true
+
+server:
+  http_listen_address: ${TEMPO_LISTEN_ADDRESS:-0.0.0.0}
+  http_listen_port: 3200
+  grpc_listen_address: ${TEMPO_LISTEN_ADDRESS:-0.0.0.0}
+  grpc_listen_port: 9095
+  log_level: info
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        # OTLP/HTTP only: every service uses @opentelemetry/exporter-trace-otlp-http.
+        http:
+          endpoint: ${TEMPO_LISTEN_ADDRESS:-0.0.0.0}:${TEMPO_OTLP_HTTP_PORT:-4318}
+
+storage:
+  trace:
+    backend: local
+    wal:
+      path: ${TEMPO_DATA_DIR:-/var/tempo}/wal
+    local:
+      path: ${TEMPO_DATA_DIR:-/var/tempo}/blocks
+
+# Same as the local Loki (S3-01): 7 days. Traces are for debugging recent requests, not history.
+# Tempo 3 runs retention in the backend worker (the compactor of Tempo 2 is gone).
+backend_worker:
+  compaction:
+    block_retention: 168h
+
+usage_report:
+  reporting_enabled: false

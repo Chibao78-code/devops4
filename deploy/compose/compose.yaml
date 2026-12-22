@@ -177,6 +177,8 @@ services:
       <<: [*app-env, *database-env]
       PORT: '4000'
       INTERNAL_PORT: '9402'
+      # Tracing (plan 13.1): off while empty; http://tempo:4318 sends spans to the tempo service.
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       REDIS_URL: redis://redis:6379
       # Straight to payment-mock on the Compose network, not through Caddy.
       PAYMENT_BASE_URL: http://payment-mock:4002
@@ -216,6 +218,8 @@ services:
     environment:
       <<: [*app-env, *database-env]
       INTERNAL_PORT: '9403'
+      # Tracing (plan 13.1): off while empty; http://tempo:4318 sends spans to the tempo service.
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       REDIS_URL: redis://redis:6379
       SMTP_HOST: mailpit
       SMTP_PORT: '1025'
@@ -253,6 +257,8 @@ services:
       <<: *app-env
       PORT: '4002'
       INTERNAL_PORT: '9404'
+      # Tracing (plan 13.1): off while empty; http://tempo:4318 sends spans to the tempo service.
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       PAYMENT_HMAC_SECRET: ${PAYMENT_HMAC_SECRET:-}
       # Straight to the api on the Compose network, not through Caddy (payments spec section 2).
       API_CALLBACK_URL: http://api:4000/api/payments/callback
@@ -428,6 +434,8 @@ services:
       - --storage.tsdb.path=/prometheus
       # The synthetic checkout pushes its results here (architecture.md section 9.6, plan S4-11).
       - --web.enable-remote-write-receiver
+      # trace_id exemplars of the HTTP histogram, scraped while tracing is on (plan 13.2).
+      - --enable-feature=exemplar-storage
     volumes:
       - ../../observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ../../observability/prometheus/rules:/etc/prometheus/rules:ro
@@ -482,6 +490,7 @@ services:
       # Read by the provisioning files.
       PROMETHEUS_URL: http://prometheus:9090
       LOKI_URL: http://loki:3100
+      TEMPO_URL: http://tempo:3200
       GRAFANA_DASHBOARDS_PATH: /etc/grafana/dashboards
     volumes:
       - ../../observability/grafana/provisioning:/etc/grafana/provisioning:ro
@@ -499,6 +508,29 @@ services:
     depends_on:
       prometheus:
         condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+
+  # Tempo, monolithic (plan 13.1, D43; observability/tempo/tempo.yaml): spans over OTLP/HTTP on 4318,
+  # queries on 3200, local storage in the volume tempo-data, kept 7 days. The services send spans only
+  # when OTEL_EXPORTER_OTLP_ENDPOINT is set: http://tempo:4318 in full mode, http://127.0.0.1:4318 for
+  # the apps on the host. No healthcheck, like Loki: http://127.0.0.1:3200/ready answers "ready".
+  tempo:
+    <<: *observability-service
+    image: grafana/tempo:3.1.2
+    command:
+      - -config.file=/etc/tempo/tempo.yaml
+      - -config.expand-env=true
+    volumes:
+      - ../../observability/tempo/tempo.yaml:/etc/tempo/tempo.yaml:ro
+      - tempo-data:/var/tempo
+    ports:
+      - '127.0.0.1:3200:3200'
+      - '127.0.0.1:4318:4318'
+    networks: [default, app]
     deploy:
       resources:
         limits:
@@ -818,5 +850,6 @@ volumes:
   prometheus-data:
   grafana-data:
   loki-data:
+  tempo-data:
   alloy-data:
   alertmanager-data:

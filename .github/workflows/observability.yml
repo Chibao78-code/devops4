@@ -3,7 +3,8 @@
 # required check skipped by a path filter leaves the pull request waiting.
 # Sprint 3 adds Loki (-verify-config from the pinned image) and Alloy (fmt, validate and the redaction
 # test with the pinned release binary), Sprint 4 amtool check-config and the routing cases (job
-# alertmanager-config) and the completeness of the alerts (npm run check:alerts).
+# alertmanager-config) and the completeness of the alerts (npm run check:alerts). Plan 13.1 adds Tempo
+# (-config.verify from the pinned image, job tempo-config).
 # promtool runs from the prometheus service of deploy/compose/compose.yaml: the pinned image and the
 # same mounts Prometheus has at run time (prometheus.yml, rules/, the mode's targets at targets/).
 name: Observability
@@ -113,6 +114,24 @@ jobs:
             -f deploy/compose/hosts/staging.yaml --profile app config --quiet
           IMAGE_TAG=ci docker compose -f deploy/compose/compose.yaml -f deploy/compose/hosts/monitoring.yaml \
             --profile observability config --quiet
+
+  # Tempo (plan 13.1, D43): the image, mounts and flags of the tempo service, plus -config.verify:
+  # parse and validate only, nothing listens.
+  tempo:
+    name: tempo-config
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Pull the Tempo image
+        run: docker compose -f deploy/compose/compose.yaml --profile observability pull --quiet tempo
+      - name: tempo -config.verify
+        run: |
+          docker compose -f deploy/compose/compose.yaml --profile observability \
+            run --rm --no-deps tempo \
+            -config.file=/etc/tempo/tempo.yaml -config.expand-env=true -config.verify=true
 
   loki:
     name: loki-config

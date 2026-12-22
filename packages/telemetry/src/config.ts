@@ -18,6 +18,15 @@ export const baseEnv = z.object({
 
 export type BaseConfig = z.output<typeof baseEnv>;
 
+/**
+ * Tracing (plan 13.1), for the services that start it (api, worker, payment-mock). register-tracing.ts
+ * reads it from process.env before the app loads; the schema rejects a malformed URL at start and
+ * lets check:compose-env know who reads it. Unset or empty: tracing is off.
+ */
+export const tracingEnv = {
+  OTEL_EXPORTER_OTLP_ENDPOINT: z.url({ protocol: /^https?$/ }).optional(),
+};
+
 export class ConfigError extends Error {
   readonly problems: string[];
 

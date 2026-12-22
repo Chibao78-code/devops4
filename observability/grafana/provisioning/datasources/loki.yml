@@ -17,3 +17,13 @@ datasources:
       # Lines a log query returns at most; the Logs dashboard asks for less.
       maxLines: 1000
       timeout: 60
+      # Log line -> trace (plan 13.1): the trace_id field the services write while tracing is on
+      # (architecture.md 7.3). A match in the JSON text, since trace_id is never a label. $$ keeps
+      # Grafana from expanding ${__value.raw} as an environment variable.
+      derivedFields:
+        - name: TraceID
+          matcherType: regex
+          matcherRegex: '"trace_id":"([0-9a-f]{32})"'
+          datasourceUid: tempo
+          url: '$${__value.raw}'
+          urlDisplayLabel: 'Trace in Tempo'

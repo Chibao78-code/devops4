@@ -45,4 +45,5 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --start-interval=2s -
   CMD wget -q -T 2 -O /dev/null "http://127.0.0.1:${INTERNAL_PORT}/readyz" || exit 1
 # Exec form: node is PID 1 and receives SIGTERM itself; BullMQ finishes the running jobs first
 # (architecture.md section 7.6).
-CMD ["node", "src/main.ts"]
+# register-tracing starts OpenTelemetry only when OTEL_EXPORTER_OTLP_ENDPOINT is set (plan 13.1).
+CMD ["node", "--import", "@flashmart/telemetry/register-tracing", "src/main.ts"]

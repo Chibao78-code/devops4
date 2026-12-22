@@ -34,6 +34,8 @@ export const CADDYFILE = 'deploy/caddy/Caddyfile';
 export const GRAFANA_PROVISIONING = 'observability/grafana/provisioning/';
 /** Mounted into the loki service, which loads it with -config.expand-env=true. */
 export const LOKI_CONFIG = 'observability/loki/loki.yaml';
+/** Mounted into the tempo service, which loads it with -config.expand-env=true (plan 13.1). */
+export const TEMPO_CONFIG = 'observability/tempo/tempo.yaml';
 /** The folder mounted into the alloy service, which runs docker.alloy and the modules it imports. */
 export const ALLOY_DIR = 'observability/alloy/';
 export const ALLOY_DOCKER_CONFIG = `${ALLOY_DIR}docker.alloy`;
@@ -191,6 +193,7 @@ export function repoComposeEnvInput(root: URL, composeText?: string): ComposeEnv
   for (const service of CADDY_SERVICES) rules.push({ service, reader: caddyReader });
   rules.push({ service: 'grafana', reader: grafanaReader(root) });
   rules.push({ service: 'loki', reader: configFileEnv(LOKI_CONFIG, read(LOKI_CONFIG)) });
+  rules.push({ service: 'tempo', reader: configFileEnv(TEMPO_CONFIG, read(TEMPO_CONFIG)) });
   rules.push({ service: 'alloy', reader: alloyReader(root) });
   for (const [service, reader] of Object.entries(IMAGE_READERS)) {
     rules.push({ service, reader });

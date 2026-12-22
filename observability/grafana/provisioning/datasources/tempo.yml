@@ -1,0 +1,29 @@
+# Grafana datasource for the traces (plan 13.1, D43), next to prometheus.yml and loki.yml. Loki log
+# lines link to it through their trace_id field (derived field in loki.yml), the latency histogram
+# through its trace_id exemplars (prometheus.yml).
+# TEMPO_URL comes from the environment: http://tempo:3200 in Compose, the address of the tempo binary
+# for a native run (observability/README.md).
+apiVersion: 1
+
+datasources:
+  - name: Tempo
+    uid: tempo
+    type: tempo
+    access: proxy
+    url: ${TEMPO_URL}
+    isDefault: false
+    editable: false
+    jsonData:
+      # From a span to the log lines of the same trace: trace_id is a JSON field of the line, never a
+      # label (architecture.md 7.3), so the query is a line filter on its value.
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: '-5m'
+        spanEndTimeShift: '5m'
+        filterByTraceID: false
+        customQuery: true
+        query: '{env=~".+"} |= "$${__trace.traceId}"'
+      nodeGraph:
+        enabled: true
+      search:
+        hide: false

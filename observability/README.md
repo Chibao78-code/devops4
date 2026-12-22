@@ -10,6 +10,7 @@ and from Sprint 4 the alerts, Alertmanager, blackbox_exporter and the SLO dashbo
 | `loki/loki.yaml` | Loki, monolithic: filesystem storage, 7 days of retention (S3-01) |
 | `prometheus/prometheus.aws.yml` | Prometheus on the AWS monitoring host (S5-10): the jobs and limits of `prometheus.yml` with ec2_sd_configs (`Role=app`, `Env=staging`) for staging, CloudFront probes, `env=staging`, 30 days of retention (D50). Keep both files in step |
 | `loki/loki.s3.yaml` | Loki on the AWS monitoring host (S5-15): `loki.yaml` with chunks and index in S3 (`LOKI_S3_BUCKET`) |
+| `tempo/tempo.yaml` | Tempo, monolithic: OTLP/HTTP on 4318, queries on 3200, local storage, 7 days (plan 13.1) |
 | `alloy/modules/flashmart.alloy` | The processing of every log line: masking of e-mail and phone, JSON fields, timestamp, structured metadata, labels `env`, `service`, `container` only (S3-02 to S3-04) |
 | `alloy/docker.alloy`, `alloy/files.alloy` | The two collectors in front of that module: containers of the Compose project (Docker socket), or log files on a host without Docker (S3-02) |
 | `alloy/test/redaction.alloy` | The module with `loki.echo` as output, for the redaction test (S3-04) |
@@ -65,7 +66,7 @@ npm.cmd run prometheus:targets -- --mode dev `
   --set api=127.0.0.1:9902 --set worker=127.0.0.1:9903 --set payment-mock=127.0.0.1:9904 `
   --skip web --skip node --skip cadvisor
 prometheus --config.file=observability/prometheus/prometheus.yml --storage.tsdb.path=<data dir> `
-  --web.listen-address=127.0.0.1:19090
+  --web.listen-address=127.0.0.1:19090 --enable-feature=exemplar-storage
 ```
 
 - Exporters: `postgres_exporter --web.listen-address=127.0.0.1:19187` with `DATA_SOURCE_URI`,
@@ -74,9 +75,14 @@ prometheus --config.file=observability/prometheus/prometheus.yml --storage.tsdb.
 - Grafana: `grafana server --homepath <install dir>` with `GF_PATHS_PROVISIONING` set to the full path
   of `observability/grafana/provisioning`, `GRAFANA_DASHBOARDS_PATH` to that of
   `observability/grafana/dashboards`, `PROMETHEUS_URL=http://127.0.0.1:19090`, `LOKI_URL` (Loki,
-  `http://127.0.0.1:13100` for dev-obs), `GF_PATHS_DATA` to an
+  `http://127.0.0.1:13100` for dev-obs), `TEMPO_URL` (Tempo, `http://127.0.0.1:19132` for dev-obs), `GF_PATHS_DATA` to an
   empty folder, `GF_SERVER_HTTP_ADDR=127.0.0.1`, `GF_SERVER_HTTP_PORT` and
   `GF_SECURITY_ADMIN_PASSWORD`.
+- Tempo (plan 13.1): `tempo '-config.file=observability/tempo/tempo.yaml' '-config.expand-env=true'`
+  `'-server.http-listen-port=19132' '-server.grpc-listen-port=19195'` with `TEMPO_DATA_DIR` (a folder,
+  forward slashes), `TEMPO_LISTEN_ADDRESS=127.0.0.1` and `TEMPO_OTLP_HTTP_PORT=19118`; then start api,
+  worker and payment-mock with `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:19118`. PowerShell splits
+  an unquoted `-config.file=...` at the dot: quote each flag.
 - Without `--set` and `--skip`, `prometheus:targets` copies the mode as it is, which is how
   `promtool check config observability/prometheus/prometheus.yml` checks a mode on a machine without
   Docker.
@@ -298,3 +304,27 @@ npm.cmd run prometheus:targets -- --mode dev ... `
   --label blackbox-gateway:__blackbox_exporter=127.0.0.1:29115 --label blackbox-healthz:__blackbox_exporter=127.0.0.1:29115 `
   --set alertmanager=127.0.0.1:29093 --skip loki --skip alloy
 ```
+
+## Traces (plan 13.1, D43)
+
+Tracing is opt-in: a service sends spans only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set
+(`http://tempo:4318` in full mode, `http://127.0.0.1:4318` for the apps on the host, Parameter
+Store `/flashmart/staging/otel_exporter_otlp_endpoint` on staging). Unset, nothing is loaded and
+tests and local runs behave as before.
+
+- `node --import @flashmart/telemetry/register-tracing src/main.ts` (package.json, Dockerfiles)
+  starts the OpenTelemetry Node SDK before the app: spans of http, express (routers and handlers,
+  no middleware spans), pg (statement text, never values), ioredis and undici (`fetch`). The
+  internal ports' `/metrics`, `/healthz`, `/readyz` are not traced. Services: api, worker,
+  payment-mock; web is not traced in version 1.
+- BullMQ: `JobProducer` and the worker's `order-paid` job wrap `add` in a PRODUCER span and store its
+  W3C context in the job field `trace_context`; the worker runs each job in a CONSUMER span with
+  that parent, so callback -> `order-paid` -> `email` is one trace.
+- The span of a request or job has the attribute `request_id`: in Grafana Explore, Tempo, TraceQL
+  `{ span.request_id = "<id>" }`.
+- Every log line written inside a span has `trace_id`: a JSON field, never a label. The Loki
+  datasource turns it into a link to Tempo (derived field `TraceID`); a span links back to its log
+  lines (`tracesToLogsV2`, line filter on the trace id).
+- `http_server_request_duration_seconds` carries `trace_id` exemplars while tracing is on; /metrics
+  then answers in the OpenMetrics format, and Prometheus stores them with
+  `--enable-feature=exemplar-storage`. Grafana links an exemplar to Tempo (`exemplarTraceIdDestinations`).

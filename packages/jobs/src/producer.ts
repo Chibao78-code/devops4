@@ -3,12 +3,19 @@
 // counted in flashmart_queue_enqueue_failures_total{queue}, and the call resolves to false.
 // The worker's startup reconciliation recreates lost `order-expiry` jobs (D7); a lost `order-paid`
 // job means a confirmation e-mail is missing (spec A-14: best effort, no outbox in version 1).
-import { Counter, currentRequestId, type Logger, type Registry } from '@flashmart/telemetry';
+import {
+  Counter,
+  currentRequestId,
+  withProducerSpan,
+  type Logger,
+  type Registry,
+} from '@flashmart/telemetry';
 import { Queue, type JobsOptions } from 'bullmq';
 import type { Redis } from 'ioredis';
 import { cdnInvalidationJob, orderExpiryJob, orderPaidJob, type JobSpec } from './jobs.ts';
 import { QUEUE, type QueueName } from './queues.ts';
 import type { CdnInvalidationReason } from './schemas.ts';
+import { withTraceContext } from './trace.ts';
 
 /**
  * Longest an enqueue may hold up a request. Adding a job is one Redis script, a few milliseconds; the
@@ -115,7 +122,10 @@ export class JobProducer {
       const job = build();
       const client = this.#queues.get(queue);
       if (client === undefined) throw new Error(`no queue ${queue}`);
-      const adding = client.add(job.name, job.data, job.opts);
+      // A PRODUCER span; its context goes into the job data (tracing on only, plan 13.1).
+      const adding = withProducerSpan(queue, {}, (carrier) =>
+        client.add(job.name, withTraceContext(job.data, carrier), job.opts),
+      );
       // When the timeout wins, a late rejection must not become an unhandled rejection.
       adding.catch(() => undefined);
       await Promise.race([
