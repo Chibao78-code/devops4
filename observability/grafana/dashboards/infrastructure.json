@@ -402,6 +402,7 @@
       "id": 6,
       "type": "stat",
       "title": "Lowest free disk space",
+      "description": "Real disks only: instance_mountpoint:node_filesystem_avail_bytes:ratio leaves out pseudo file systems (tmpfs, overlay, rootfs, fuse.*) and the Windows drives Docker Desktop mounts with 9p or drvfs under /mnt/host and /run/desktop (BUG-010).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -551,6 +552,7 @@
       "id": 8,
       "type": "timeseries",
       "title": "Free disk space by mount point",
+      "description": "Real disks only: instance_mountpoint:node_filesystem_avail_bytes:ratio leaves out pseudo file systems (tmpfs, overlay, rootfs, fuse.*) and the Windows drives Docker Desktop mounts with 9p or drvfs under /mnt/host and /run/desktop (BUG-010).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"

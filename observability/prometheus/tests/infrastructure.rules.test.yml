@@ -35,6 +35,15 @@ tests:
         values: '1x40'
       - series: 'node_filesystem_size_bytes{env="local",service="node",job="node",instance="node-exporter:9100",device="tmpfs",fstype="tmpfs",mountpoint="/run"}'
         values: '10x40'
+      # The Windows C: drive of Docker Desktop (9p and drvfs) is left out too (BUG-010).
+      - series: 'node_filesystem_avail_bytes{env="local",service="node",job="node",instance="node-exporter:9100",device="C:\\",fstype="9p",mountpoint="/run/desktop/mnt/host/c"}'
+        values: '8x40'
+      - series: 'node_filesystem_size_bytes{env="local",service="node",job="node",instance="node-exporter:9100",device="C:\\",fstype="9p",mountpoint="/run/desktop/mnt/host/c"}'
+        values: '500x40'
+      - series: 'node_filesystem_avail_bytes{env="local",service="node",job="node",instance="node-exporter:9100",device="C:\\",fstype="drvfs",mountpoint="/mnt/c"}'
+        values: '8x40'
+      - series: 'node_filesystem_size_bytes{env="local",service="node",job="node",instance="node-exporter:9100",device="C:\\",fstype="drvfs",mountpoint="/mnt/c"}'
+        values: '500x40'
       # eth0 receives 1500 bytes per step (100 B/s), lo is left out.
       - series: 'node_network_receive_bytes_total{env="local",service="node",job="node",instance="node-exporter:9100",device="eth0"}'
         values: '0+1500x40'

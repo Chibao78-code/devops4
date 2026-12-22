@@ -102,6 +102,42 @@ tests:
               runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/HostDiskWillFillSoon.md
               dashboard_url: 'http://localhost:3001/d/flashmart-infrastructure?var-env=staging'
 
+  # BUG-010: on Docker Desktop node_exporter also sees the Windows C: drive (9p mounts under
+  # /mnt/host, /run/desktop and /usr/lib/wsl, or drvfs). Only the ext4 disk of the VM may fire.
+  - name: HostDiskWillFillSoon ignores the Windows drives of Docker Desktop (BUG-010)
+    interval: 1m
+    input_series:
+      # All five lose 100 MB a minute with 10 GB left: full in 100 minutes.
+      - series: 'node_filesystem_avail_bytes{env="local",service="node",job="node",instance="node-exporter:9100",device="/dev/sdc",fstype="ext4",mountpoint="/"}'
+        values: '10000000000-100000000x90'
+      - series: 'node_filesystem_avail_bytes{env="local",service="node",job="node",instance="node-exporter:9100",device="C:\\",fstype="9p",mountpoint="/mnt/host/c"}'
+        values: '10000000000-100000000x90'
+      - series: 'node_filesystem_avail_bytes{env="local",service="node",job="node",instance="node-exporter:9100",device="drivers",fstype="9p",mountpoint="/usr/lib/wsl/drivers"}'
+        values: '10000000000-100000000x90'
+      - series: 'node_filesystem_avail_bytes{env="local",service="node",job="node",instance="node-exporter:9100",device="C:\\",fstype="drvfs",mountpoint="/mnt/c"}'
+        values: '10000000000-100000000x90'
+      # Anything under /run/desktop or /mnt/host is a host mount, whatever fstype it reports.
+      - series: 'node_filesystem_avail_bytes{env="local",service="node",job="node",instance="node-exporter:9100",device="/dev/sdd",fstype="ext4",mountpoint="/run/desktop/mnt/host/wsl"}'
+        values: '10000000000-100000000x90'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: HostDiskWillFillSoon
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              env: local
+              service: node
+              job: node
+              instance: node-exporter:9100
+              device: /dev/sdc
+              fstype: ext4
+              mountpoint: /
+            exp_annotations:
+              summary: 'Disk / of node-exporter:9100 fills up within 4 hours'
+              description: 'At the pace of the last hour, / has no space left within 4 hours.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/HostDiskWillFillSoon.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-infrastructure?var-env=local'
+
   - name: ContainerMemoryNearLimit and ContainerRestarted
     interval: 1m
     input_series:
