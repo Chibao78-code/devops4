@@ -11,8 +11,10 @@
 // and for the whole file:
 //   4. every variable Compose interpolates is listed in .env.example, except the ones that come from
 //      the shell (VERSION and GIT_SHA, the build stamps).
-// Services of third-party images (PostgreSQL, Redis, Mailpit) are skipped: their images document
-// their own variables.
+// Services of third-party images that compose.yaml configures only through the image's own
+// variables (PostgreSQL, Redis, Mailpit) are skipped: their images document them. Official images that
+// read our configuration files or that we configure with variables (Grafana, the exporters, Loki,
+// Alloy) get a rule like our services: documentedEnv lists what the pinned version documents.
 import { parseDockerfile } from './dockerfile-policy.ts';
 import { isYamlMap, type YamlMap, type YamlValue } from './yaml-subset.ts';
 
@@ -85,6 +87,44 @@ export function caddyfileEnv(name: string, text: string): EnvReader {
     reads.add(match[1] as string);
   }
   return { name, reads: [...reads], required: [...required] };
+}
+
+/**
+ * The variables of an official image, as its documentation for the pinned version lists them. Only
+ * what compose.yaml may set belongs here, each with its source; `required` are the ones the service
+ * cannot do its job without in this setup (a default that never works in a container counts as none).
+ */
+export function documentedEnv(
+  name: string,
+  reads: readonly string[],
+  required: readonly string[] = [],
+): EnvReader {
+  return { name, reads: [...new Set([...reads, ...required])], required: [...required] };
+}
+
+/**
+ * The variables of Grafana provisioning files: `$NAME` and `${NAME}`, which Grafana replaces when it
+ * reads the file; `$$` is a literal `$`. An unset variable becomes an empty string, so every one is
+ * required. Comment lines are skipped.
+ */
+export function provisioningEnv(name: string, texts: readonly string[]): EnvReader {
+  const reads = new Set<string>();
+  for (const text of texts) {
+    for (const line of text.split(/\r?\n/)) {
+      if (/^\s*#/.test(line)) continue;
+      for (const part of interpolations(line).found) reads.add(part.name);
+    }
+  }
+  return { name, reads: [...reads], required: [...reads] };
+}
+
+/** One reader for a process whose variables come from several places. */
+export function combinedEnv(name: string, readers: readonly EnvReader[]): EnvReader {
+  return {
+    name,
+    reads: [...new Set(readers.flatMap((reader) => reader.reads))],
+    required: [...new Set(readers.flatMap((reader) => reader.required))],
+  };
 }
 
 /** ENV of the final stage of a Dockerfile: `ENV A=1 B="x y"` and the old form `ENV A 1`. */
