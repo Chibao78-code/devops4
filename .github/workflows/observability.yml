@@ -228,7 +228,18 @@ jobs:
           echo "AMTOOL_BIN=$RUNNER_TEMP/$name/amtool" >> "$GITHUB_ENV"
       # Configuration, inhibition rules, receivers and the Telegram template (plan S4-05).
       - name: amtool check-config
-        run: '"$AMTOOL_BIN" check-config observability/alertmanager/alertmanager.yml'
+        run: |
+          "$AMTOOL_BIN" check-config observability/alertmanager/alertmanager.yml
+          "$AMTOOL_BIN" check-config observability/alertmanager/alertmanager.null.yml
+      # Empty alert channels (D71): every alert reaches the local "null" receiver, sent nowhere.
+      - name: amtool config routes test (alertmanager.null.yml)
+        run: |
+          set -euo pipefail
+          for labels in 'alertname=PostgresDown severity=critical env=local' 'alertname=Watchdog severity=none env=local'; do
+            # shellcheck disable=SC2086 # one label per word
+            "$AMTOOL_BIN" config routes test --config.file=observability/alertmanager/alertmanager.null.yml \
+              --verify.receivers=null $labels
+          done
       # Every case of observability/alertmanager/routes.cases reaches the receiver it names.
       - name: amtool config routes test
         run: npm run check:alertmanager-routes
