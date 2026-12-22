@@ -184,3 +184,8 @@ Quan sát, không ghi bug:
 | DORA | PASS |
 
 11 PASS, 0 FAIL. Bug mới: BUG-010 (S4).
+## 9. Dọn dẹp
+
+- `docker compose -f deploy/compose/compose.yaml --env-file <file> --profile app --profile observability --profile freshness down` (không `-v`): exit 0; không còn container hay network `flashmart`; còn 9 volume `flashmart_*` (mục 7).
+- Xoá hai tag image tự build ở bước 3 (`flashmart-api:qa-oversell`, `flashmart-api:qa-cardinality`); các image `flashmart-*:latest` của Compose giữ lại.
+- Đã xoá file env `C:\Users\a\.flashmart-dev\tester-stack.env`, hai file override, script CDN giả và log tạm. Không đụng container, volume, network, image nào của `splitly-*`, `k6-*`, `k4-*`, `a4-*` hay project khác.
