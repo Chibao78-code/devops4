@@ -1,0 +1,86 @@
+# FlashMart Alertmanager (plan S4-05, S4-06, section 6; architecture.md sections 3.3, 9.5).
+#
+# Routing by severity: critical and warning go to the Telegram group (repeat every 1 hour and every
+# 4 hours), info stays on the dashboards, Watchdog goes to healthchecks.io only (dead man's switch,
+# S4-06), and AlertmanagerNotificationsFailing goes to the /fail URL of the same healthchecks.io
+# check, because the failing integration may be Telegram itself.
+#
+# No secret in this file. Alertmanager reads them from files (bot_token_file, chat_id_file,
+# url_file); in Compose the entrypoint of the alertmanager service writes those files to a tmpfs from
+# TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID and HEALTHCHECKS_PING_URL (docs/setup/alert-channels.md), on
+# staging the same variables come from SSM Parameter Store. Alertmanager does not expand variables in
+# its configuration.
+#
+# Checks (CI job alertmanager-config): amtool check-config, and the routing cases of
+# routes.cases through amtool config routes test (npm run check:alertmanager-routes).
+
+global:
+  resolve_timeout: 5m
+
+templates:
+  - templates/*.tmpl
+
+route:
+  receiver: telegram
+  # One message per alert name and environment: three services down at once are one message.
+  group_by: [alertname, env]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    # Heartbeat: Watchdog always fires (meta.alerts.yml), so healthchecks.io gets a ping every
+    # minute. When the pings stop (Prometheus, Alertmanager or the network is down), healthchecks.io
+    # notifies Telegram itself (docs/setup/alert-channels.md section 6).
+    - matchers: [alertname="Watchdog"]
+      receiver: healthchecks-heartbeat
+      group_wait: 0s
+      group_interval: 1m
+      repeat_interval: 1m
+    - matchers: [alertname="AlertmanagerNotificationsFailing"]
+      receiver: healthchecks-fail
+      group_wait: 0s
+      group_interval: 1m
+      repeat_interval: 1h
+    - matchers: [severity="critical"]
+      receiver: telegram
+      group_wait: 10s
+      repeat_interval: 1h
+    - matchers: [severity="warning"]
+      receiver: telegram
+      repeat_interval: 4h
+    # Visible in Grafana and the Alertmanager UI, never sent.
+    - matchers: [severity="info"]
+      receiver: dashboard-only
+
+# Plan section 6. A root cause hides the alerts it explains, in the same environment.
+inhibit_rules:
+  # A service that is down explains the error rate and latency alerts of that service.
+  - source_matchers: [alertname="ServiceDown"]
+    target_matchers: [layer="app"]
+    equal: [env, service]
+  # PostgreSQL down explains the database errors of the application layer, whatever the service.
+  - source_matchers: [alertname="PostgresDown"]
+    target_matchers: [layer="app"]
+    equal: [env]
+  # The staging host does not answer: its container alerts say nothing more.
+  - source_matchers: [alertname="NodeExporterDown"]
+    target_matchers: [alertname=~"Container.+"]
+    equal: [env]
+
+receivers:
+  - name: telegram
+    telegram_configs:
+      - bot_token_file: /run/alertmanager-secrets/telegram_bot_token
+        chat_id_file: /run/alertmanager-secrets/telegram_chat_id
+        parse_mode: HTML
+        message: '{{ template "flashmart.telegram.message" . }}'
+        send_resolved: true
+  - name: healthchecks-heartbeat
+    webhook_configs:
+      - url_file: /run/alertmanager-secrets/healthchecks_ping_url
+        send_resolved: false
+  - name: healthchecks-fail
+    webhook_configs:
+      - url_file: /run/alertmanager-secrets/healthchecks_fail_url
+        send_resolved: false
+  - name: dashboard-only

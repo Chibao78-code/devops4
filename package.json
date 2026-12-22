@@ -26,6 +26,7 @@
     "check:compose-env": "node packages/dev-tools/src/check-compose-env.ts",
     "check:dashboards": "node packages/dev-tools/src/check-dashboards.ts",
     "check:alerts": "node packages/dev-tools/src/check-alerts.ts",
+    "check:alertmanager-routes": "node packages/dev-tools/src/check-alertmanager-routes.ts",
     "prometheus:targets": "node packages/dev-tools/src/render-prometheus-targets.ts",
     "infra:up": "docker compose -f deploy/compose/compose.yaml --env-file .env up -d --wait",
     "infra:ps": "docker compose -f deploy/compose/compose.yaml --env-file .env ps",

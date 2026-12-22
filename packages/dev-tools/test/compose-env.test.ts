@@ -112,6 +112,8 @@ describe('compose.yaml of this repository', () => {
       cadvisor: [],
       'postgres-exporter': ['DATA_SOURCE_PASS', 'DATA_SOURCE_URI', 'DATA_SOURCE_USER'],
       'redis-exporter': ['REDIS_ADDR'],
+      // The entrypoint writes them to the secret files of alertmanager.yml (S4-05).
+      alertmanager: ['HEALTHCHECKS_PING_URL', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID'],
     });
   });
 
