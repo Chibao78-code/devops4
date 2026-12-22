@@ -57,23 +57,25 @@ Quy tắc:
 
 ## 5. Ngân sách series cho mỗi service (Prometheus)
 
-Ngân sách là mức dùng bình thường được phép. `sample_limit` trong `prometheus.yml` là giới hạn cứng: vượt nó thì Prometheus bỏ cả lần scrape của target đó (`up` = 0), chỉ service đó mất metric, các service khác không bị ảnh hưởng. `sample_limit` được đặt khoảng 2 đến 3 lần mức dùng thật (S2-08), nên ngân sách đặt bằng khoảng 40% của nó.
+Ngân sách là mức dùng bình thường được phép. `sample_limit` trong `prometheus.yml` là giới hạn cứng: vượt nó thì Prometheus bỏ cả lần scrape của target đó (`up` = 0), chỉ service đó mất metric, các service khác không bị ảnh hưởng. `sample_limit` được đặt khoảng 2 đến 3 lần mức dùng thật (S2-08), nên ngân sách nằm giữa mức đo thật và một nửa `sample_limit`.
 
-| Job (service) | Ngân sách series | `sample_limit` | `label_limit` |
-|---|---|---|---|
-| api | 1 200 | 3 000 | 20 |
-| web | 1 200 | 3 000 | 20 |
-| worker | 600 | 1 500 | 20 |
-| payment-mock | 400 | 1 000 | 20 |
-| caddy | 800 | 2 000 | 20 |
-| prometheus | 1 200 | 3 000 | 25 |
-| grafana | 2 400 | 6 000 | 25 |
-| node | 2 000 | 5 000 | 30 |
-| cadvisor | 2 000 | 5 000 | 25 |
-| postgres | 1 000 | 2 500 | 25 |
-| redis | 1 200 | 3 000 | 25 |
+Cột "Đo thật" là `env_job:scrape_samples_post_metric_relabeling:sum` ngày 22/12/2026 lúc 03:34 UTC, cuối lần chạy thật của Sprint 3 (hai k6 baseline cùng lúc, khoảng 10 request/giây; web, node và cAdvisor không chạy trên máy đó).
 
-Tổng ngân sách khoảng 14 000 series, Prometheus local chạy thoải mái trong giới hạn RAM 512 MB của service `prometheus`. Số đo thật mỗi job: panel "Series per job (service)" của dashboard `FlashMart / Telemetry usage`, và panel giới hạn scrape của `FlashMart / Meta-monitoring`.
+| Job (service) | Đo thật | Ngân sách series | `sample_limit` | `label_limit` |
+|---|---|---|---|---|
+| api | 440 | 1 200 | 3 000 | 20 |
+| web | chưa đo | 1 200 | 3 000 | 20 |
+| worker | 534 | 800 | 1 500 | 20 |
+| payment-mock | 166 | 400 | 1 000 | 20 |
+| caddy | 255 | 800 | 2 000 | 20 |
+| prometheus | 1 198 | 1 500 | 3 000 | 25 |
+| grafana | 2 411 | 3 000 | 6 000 | 25 |
+| node | chưa đo | 2 000 | 5 000 | 30 |
+| cadvisor | chưa đo | 2 000 | 5 000 | 25 |
+| postgres | 858 | 1 000 | 2 500 | 25 |
+| redis | 1 165 | 1 500 | 3 000 | 25 |
+
+Tổng ngân sách khoảng 15 400 series; lần đo trên Prometheus giữ 7 741 series trong head. Prometheus local chạy thoải mái trong giới hạn RAM 512 MB của service `prometheus`. Số đo mỗi job: panel "Series per job (service)" của dashboard `FlashMart / Telemetry usage`, và panel giới hạn scrape của `FlashMart / Meta-monitoring`.
 
 ## 6. Ngân sách log
 
@@ -89,7 +91,7 @@ Giới hạn cứng nằm trong `limits_config` của `observability/loki/loki.y
 | Structured metadata mỗi dòng | 16 mục | 400 |
 | Dòng cũ hơn | 7 ngày | 400 |
 
-Ngân sách dùng bình thường (local, khi chạy k6 baseline): mỗi service ứng dụng dưới 200 MB log mỗi ngày và dưới 100 KB/s; mỗi container đúng một stream. Số đo: panel "Log bytes in the last 24 hours by service" và "Log bytes per second by service" của `FlashMart / Telemetry usage`.
+Ngân sách dùng bình thường (local, khi chạy k6 baseline): mỗi service ứng dụng dưới 200 MB log mỗi ngày và dưới 100 KB/s; mỗi container đúng một stream. Đo thật ngày 22/12/2026, 15 phút có hai k6 baseline (khoảng 10 request/giây): Caddy 1,47 MB, api 1,20 MB, payment-mock 0,58 MB, worker 0,18 MB, tức khoảng 1,6 KB/s và 140 MB/ngày cho Caddy nếu tải đó chạy cả ngày. Số đo: panel "Log bytes in the last 24 hours by service" và "Log bytes per second by service" của `FlashMart / Telemetry usage`.
 
 ## 7. Khi một service vượt ngân sách
 
