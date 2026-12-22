@@ -1,13 +1,15 @@
 # Observability configuration (Sprint 2, Sprint 3)
 
 Prometheus, its recording rules and the Grafana dashboards of FlashMart, all in Git (plan S2-01 to
-S2-08, architecture.md sections 3.3, 3.4, 7, 9.6, 13), and from Sprint 3 Loki for the logs.
+S2-08, architecture.md sections 3.3, 3.4, 7, 9.6, 13), and from Sprint 3 Loki and Grafana Alloy for the logs.
 Alertmanager and the alerts come in Sprint 4.
 
 | Path | What |
 |---|---|
 | `prometheus/prometheus.yml` | The only Prometheus configuration: scrape jobs, target labels `env` and `service`, `sample_limit` and `label_limit` per job, retention, rule files |
 | `loki/loki.yaml` | Loki, monolithic: filesystem storage, 7 days of retention (S3-01) |
+| `alloy/modules/flashmart.alloy` | The processing of every log line: masking of e-mail and phone, JSON fields, timestamp, structured metadata, labels `env`, `service`, `container` only (S3-02 to S3-04) |
+| `alloy/docker.alloy`, `alloy/files.alloy` | The two collectors in front of that module: containers of the Compose project (Docker socket), or log files on a host without Docker (S3-02) |
 | `prometheus/file_sd/dev/`, `prometheus/file_sd/full/` | Target addresses per mode, one file per job. dev: the apps on the host (`host.docker.internal`); full: Compose service names |
 | `prometheus/targets/` | Ignored by git: the targets of a native run, written by `npm run prometheus:targets` |
 | `prometheus/rules/` | Recording rules: RED, SLI (plan section 7), business, dependencies, infrastructure, meta-monitoring |
@@ -158,3 +160,35 @@ loki '-config.file=observability/loki/loki.yaml' '-config.expand-env=true' `
 PowerShell splits an unquoted argument like `-config.file=...` at the dot: quote each flag. Loki
 answers `ready` on `/ready` about 15 to 30 seconds after the start (the ingester joins its ring
 first); `/config` shows the configuration it really runs with.
+
+## Grafana Alloy (S3-02)
+
+Alloy collects the logs and sends them to Loki. Both collectors import `modules/flashmart.alloy`,
+so a line gets the same processing whatever reads it:
+
+1. e-mail addresses and phone numbers anywhere in the line become `[EMAIL]` and `[PHONE]` (second
+   redaction layer after pino, architecture.md section 7.3);
+2. JSON lines (pino, Caddy) are parsed; the entry takes the time the service wrote (`time` of pino,
+   `ts` of Caddy);
+3. `request_id` and `order_id` become structured metadata, never labels, so the number of streams
+   does not grow with traffic: `{service="api"} | request_id="<id>"`;
+4. the labels are `env` (from `APP_ENV`), `service` and `container`, and nothing else.
+
+`docker.alloy` (Compose service `alloy`, profile `observability`) lists the containers of the
+Compose project `flashmart` through the read-only Docker socket; `service` is the Compose service,
+or the Docker label `flashmart.service` (`caddy-dev` is `caddy`). `files.alloy` is for a machine
+without Docker: it tails `LOG_DIR/<service>.log` and `LOG_DIR/<service>.<anything>.log`
+(`api.log`, `api.stderr.log`), and `container` is the service name. With the dev-obs ports (Loki
+13100, Alloy UI 19145):
+
+```powershell
+alloy fmt --test observability/alloy/files.alloy      # every .alloy file, exit 0 when formatted
+alloy validate observability/alloy/files.alloy
+$env:LOG_DIR = '<log dir>'; $env:LOKI_URL = 'http://127.0.0.1:13100'
+alloy run observability/alloy/files.alloy --server.http.listen-addr=127.0.0.1:19145 `
+  '--storage.path=<data dir>'
+```
+
+`http://127.0.0.1:19145/-/ready` answers `Alloy is ready`; the UI on the same address shows each
+component and its health. The storage path keeps the read position of each file, so a restart does
+not send lines twice.

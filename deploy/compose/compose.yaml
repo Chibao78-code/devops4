@@ -523,6 +523,37 @@ services:
           cpus: '1.0'
           memory: 512M
 
+  # Grafana Alloy (plan S3-02, observability/alloy/docker.alloy): reads the logs of the containers of
+  # this project through the Docker socket and sends them to Loki. The whole folder is mounted, since
+  # docker.alloy imports modules/flashmart.alloy next to it. The image has no wget or curl, so there
+  # is no healthcheck: http://127.0.0.1:12345/-/ready answers "Alloy is ready".
+  alloy:
+    <<: *observability-service
+    image: grafana/alloy:v1.23.0
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/docker.alloy
+    environment:
+      LOKI_URL: http://loki:3100
+      APP_ENV: ${APP_ENV:-local}
+    volumes:
+      - ../../observability/alloy:/etc/alloy:ro
+      # Read only: Alloy lists containers and reads their logs, it never changes them.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - alloy-data:/var/lib/alloy/data
+    ports:
+      - '127.0.0.1:12345:12345'
+    depends_on:
+      loki:
+        condition: service_started
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+
   # The host. On Docker Desktop that is its Linux VM, not Windows (architecture.md section 13). Not
   # in the host network, so network metrics are the container's own; staging can use host mode.
   node-exporter:
@@ -642,3 +673,4 @@ volumes:
   prometheus-data:
   grafana-data:
   loki-data:
+  alloy-data:

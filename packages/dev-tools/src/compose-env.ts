@@ -147,6 +147,27 @@ export function configFileEnv(name: string, text: string): EnvReader {
   return { name, reads: [...reads], required: [...required] };
 }
 
+/**
+ * The variables Alloy configuration files read with `sys.env("NAME")`. One read as the first argument
+ * of `coalesce(...)` has a default; any other read is required (an unset variable is an empty string,
+ * which Alloy would use as is). Comment lines (`//`) are skipped.
+ */
+export function alloyEnv(name: string, texts: readonly string[]): EnvReader {
+  const reads = new Set<string>();
+  const required = new Set<string>();
+  for (const text of texts) {
+    for (const line of text.split(/\r?\n/)) {
+      if (/^\s*\/\//.test(line)) continue;
+      for (const match of line.matchAll(/(coalesce\(\s*)?sys\.env\(\s*"([^"]+)"\s*\)/g)) {
+        const variable = match[2] ?? '';
+        reads.add(variable);
+        if (match[1] === undefined) required.add(variable);
+      }
+    }
+  }
+  return { name, reads: [...reads], required: [...required] };
+}
+
 /** ENV of the final stage of a Dockerfile: `ENV A=1 B="x y"` and the old form `ENV A 1`. */
 export function dockerfileEnv(text: string): Record<string, string> {
   const env: Record<string, string> = {};

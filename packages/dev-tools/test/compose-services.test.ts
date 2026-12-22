@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { configFileEnv, interpolations } from '../src/compose-env.ts';
-import { COMPOSE_FILE, LOKI_CONFIG } from '../src/repo-compose-env.ts';
+import {
+  ALLOY_DOCKER_CONFIG,
+  ALLOY_FILES_CONFIG,
+  ALLOY_MODULES,
+  COMPOSE_FILE,
+  LOKI_CONFIG,
+} from '../src/repo-compose-env.ts';
 import { isYamlMap, parseYamlSubset, type YamlMap } from '../src/yaml-subset.ts';
 
 const root = new URL('../../../', import.meta.url);
@@ -91,5 +97,46 @@ describe('Loki (S3-01)', () => {
     assert.equal(compactor['retention_enabled'], 'true');
     assert.equal(limits['retention_period'], '168h');
     assert.deepEqual(limits['discover_service_name'], []);
+  });
+});
+
+describe('Grafana Alloy (S3-02)', () => {
+  const read = (path: string) => readFileSync(new URL(path, root), 'utf8');
+  const moduleText = read(`${ALLOY_MODULES}flashmart.alloy`);
+
+  it('runs docker.alloy with the folder and the Docker socket mounted read-only', () => {
+    const alloy = service('alloy');
+    const command = alloy['command'];
+    assert.ok(Array.isArray(command));
+    assert.equal(command[0], 'run');
+    assert.equal(command.at(-1), '/etc/alloy/docker.alloy');
+    const volumes = alloy['volumes'];
+    assert.ok(Array.isArray(volumes));
+    assert.ok(volumes.includes('../../observability/alloy:/etc/alloy:ro'));
+    assert.ok(volumes.includes('/var/run/docker.sock:/var/run/docker.sock:ro'));
+    assert.equal(environment(alloy)['LOKI_URL'], 'http://loki:3100');
+  });
+
+  it('sends both collectors through the same module', () => {
+    for (const path of [ALLOY_DOCKER_CONFIG, ALLOY_FILES_CONFIG]) {
+      const text = read(path);
+      assert.match(text, /file\.path_join\(module_path, "modules", "flashmart\.alloy"\)/, path);
+      assert.match(text, /forward_to\s*=\s*\[flashmart\.logs\.default\.receiver\]/, path);
+      assert.doesNotMatch(text, /loki\.write/, `${path} must not write to Loki itself`);
+    }
+  });
+
+  it('keeps the labels env, service and container; ids are structured metadata', () => {
+    const keep = /stage\.label_keep\s*\{\s*values\s*=\s*\[([^\]]*)\]/.exec(moduleText);
+    assert.ok(keep?.[1] !== undefined);
+    assert.deepEqual(
+      keep[1].split(',').map((value) => value.trim().replace(/"/g, '')),
+      ['env', 'service', 'container'],
+    );
+    const metadata = /stage\.structured_metadata\s*\{\s*values\s*=\s*\{([^}]*)\}/.exec(moduleText);
+    assert.ok(metadata?.[1] !== undefined);
+    assert.match(metadata[1], /request_id/);
+    assert.match(metadata[1], /order_id/);
+    assert.doesNotMatch(moduleText, /stage\.labels\s*\{/);
   });
 });

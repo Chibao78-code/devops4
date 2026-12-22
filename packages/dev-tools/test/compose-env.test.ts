@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import {
+  alloyEnv,
   caddyfileEnv,
   combinedEnv,
   composeEnvProblems,
@@ -20,6 +21,7 @@ import {
   COMPOSE_FILE,
   GRAFANA_PROVISIONING,
   IMAGE_READERS,
+  alloyReader,
   grafanaReader,
   repoComposeEnvProblems,
 } from '../src/repo-compose-env.ts';
@@ -257,6 +259,22 @@ describe('envFileKeys, caddyfileEnv, dockerfileEnv, schemaEnv', () => {
     const reader = configFileEnv('loki.yaml', text);
     assert.deepEqual(reader.reads, ['DATA_DIR', 'URL', 'TOKEN']);
     assert.deepEqual(reader.required, ['URL', 'TOKEN']);
+  });
+
+  it('reads sys.env of Alloy files; one with a coalesce default is optional', () => {
+    const texts = [
+      ['// sys.env("IN_A_COMMENT") is not read', 'url = coalesce(sys.env("URL"), "x")'].join('\n'),
+      'path = file.path_join(sys.env( "DIR" ), "*.log")\nenv = coalesce( sys.env("URL"), "y")',
+    ];
+    const reader = alloyEnv('alloy', texts);
+    assert.deepEqual(reader.reads, ['URL', 'DIR']);
+    assert.deepEqual(reader.required, ['DIR']);
+  });
+
+  it('knows the variables of the alloy service from docker.alloy and its modules', () => {
+    const reader = alloyReader(root);
+    assert.deepEqual([...reader.reads].sort(), ['APP_ENV', 'LOKI_URL']);
+    assert.deepEqual(reader.required, []);
   });
 
   it('combines documented variables with the ones of configuration files', () => {
