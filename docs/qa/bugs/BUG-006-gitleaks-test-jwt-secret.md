@@ -2,7 +2,7 @@
 
 | Trường | Giá trị |
 |---|---|
-| Trạng thái | Mới |
+| Trạng thái | Đã kiểm (22/12/2026, đợt 4: `gitleaks git --redact` trên 177 commit: `no leaks found`, exit 0; `.gitleaksignore` chỉ có đúng fingerprint `1a802ea…:apps/api/test/integration/harness.ts:generic-api-key:11` kèm lý do, hằng đổi thành `FIXTURE_JWT_SECRET` (D57); `wave-4-docker.md` mục 5); chưa có lượt CI thật |
 | Severity | S3: không lộ secret thật (giá trị chỉ dùng cho test), nhưng một check bắt buộc của `main` (D42) sẽ đỏ trên mọi pull request |
 | Priority đề xuất | P2 |
 | Task, AC | S1-13 (AC "CI pass"); D42 (`gitleaks` là required check); xuất hiện từ S1-08 |

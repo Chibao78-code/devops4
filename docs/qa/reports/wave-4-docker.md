@@ -69,3 +69,25 @@ S3-05 VERDICT: PASS
 Quan sát (không ghi bug, mới thấy 1 lần): trong lượt k6 với image `oversell` và `CHAOS_ENABLED=true`, Caddy trả 16 lần 502 trong 12:25:00.9 đến 12:25:01.6 UTC (`dial tcp 10.89.0.134:4000: i/o timeout`, `dial_timeout 2s` của Caddyfile); cùng lúc `nodejs_eventloop_lag_max_seconds{job="api"}` lên 2,38 s và p99 1,3 s (api giới hạn 1 CPU, có throttle CFS). Cùng kịch bản với image thường ngay sau đó (12:32:06 đến 12:34:02, tồn kho đã hết nên đa số là 409): 0 lần 502, lag max 0,42 s, p99 33 ms, `http_req_duration p(95)=67.72ms`. Hai lượt khác nhau cả về image lẫn lượng đơn thành công, và engine Docker đang chạy cả `k6-soak` và cluster kind của project khác, nên chưa kết luận được nguyên nhân; đề xuất lặp lại trong GD-1 hoặc GD-3 có giám sát CPU của host.
 
 GD-3 trên stack Docker (S6, ảnh chaos `oversell` làm InventoryOversold bắn): PASS.
+## 5. Kiểm lại S1-13 (BUG-006) và S4-13 (BUG-007) (bước 4)
+
+S1-13:
+
+| Kiểm tra | Kết quả thật |
+|---|---|
+| `gitleaks git --no-banner --redact .` (gitleaks 8.30.1, cùng bản image `tools.yaml`; chạy binary vì worktree có `.git` là file trỏ ra ngoài thư mục mount `/repo` của container) | `177 commits scanned`, `no leaks found`, exit 0 |
+| `.gitleaksignore` (D57) | Đúng một fingerprint `1a802ea04ef0…:apps/api/test/integration/harness.ts:generic-api-key:11` kèm 3 dòng lý do; không có `.gitleaks.toml`, không allowlist theo đường dẫn. Hằng hiện tại `FIXTURE_JWT_SECRET`, giá trị đọc ra là fixture (không dán ở đây) |
+| Nội dung `.github/workflows/ci.yml` | Job `integration`: service `postgres:18.7-alpine`, `redis:8.8.6-alpine`, `axllent/mailpit:v1.35.1` có healthcheck, env `POSTGRES_PORT`, `TEST_REDIS_URL` db 15, `TEST_SMTP_*`, `TEST_MAILPIT_URL`, rồi `npm ci` và `npm run test:integration`. Job `gitleaks`: `fetch-depth: 0`, `persist-credentials: false`, `docker compose -f deploy/compose/tools.yaml run --rm gitleaks`. `actionlint` 1.7.12 (với shellcheck 0.11.0): exit 0. `node --test packages/dev-tools/test/ci-workflow.test.ts packages/dev-tools/test/alert-counters.test.ts`: `tests 13, pass 13, fail 0` |
+| Job `integration` mô phỏng bằng container (cùng image với service của CI): database `flashmart_test` tạo trong container `flashmart-postgres-1`, Redis db 15 của `flashmart-redis-1`, Mailpit `flashmart-mailpit-1` | `npm run test:integration`, exit 0: `tests 112 pass 112`, `tests 15 pass 15`, `tests 23 pass 23`, 0 fail, 0 skipped |
+
+Chưa có lượt CI thật trên GitHub (không push được): kết luận dựa trên cùng lệnh và cùng image.
+
+S1-13 VERDICT: PASS
+
+S4-13 (BUG-007, D58), trên stack thật:
+
+- api vừa khởi động lại (12:29:58 UTC, bước 3): `/metrics` đã có `flashmart_payment_callbacks_total{result="processed"} 0`, `{result="duplicate"} 0`, `{result="invalid_signature"} 0`; cũng có sẵn `flashmart_checkout_rejected_total` (3 series), `flashmart_orders_closed_total{reason="payment_failed"} 0` (api) và `{reason="expired"} 0` (worker).
+- 12:30:22 UTC: 8 callback chữ ký sai qua Caddy (`POST /api/payments/callback`, `X-Signature: sha256=000…`): 8 lần `401`. Sau 45 giây: `increase(...[5m]) = 8.25`, `min_over_time(...[10m]) = 0` (mẫu đầu là 0, khác đợt 3 là 8), `PaymentSignatureInvalidSpike` `firing`, `activeAt 12:30:50Z`. Đợt đầu tiên sau khi api khởi động đã làm alert bắn.
+- promtool 3.17.0: `promtool test rules` 14 file `observability/prometheus/tests/*.test.yml`, 14 `SUCCESS`, exit 0.
+
+S4-13 VERDICT: PASS
