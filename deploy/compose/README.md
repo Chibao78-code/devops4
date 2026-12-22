@@ -2,8 +2,29 @@
 
 | File | What |
 |---|---|
-| `compose.yaml` | PostgreSQL, Redis, Mailpit (always); with `--profile app` the whole app: migrate, api, worker, payment-mock, web, Caddy; with `--profile observability` Prometheus, Grafana, node_exporter, cAdvisor, postgres_exporter, redis_exporter |
+| `compose.yaml` | PostgreSQL, Redis, Mailpit (always); with `--profile app` the whole app: migrate, api, worker, payment-mock, web, Caddy; with `--profile dev` only the gateway (`caddy-dev`) in front of the apps on the host; with `--profile observability` Prometheus, Grafana, node_exporter, cAdvisor, postgres_exporter, redis_exporter |
 | `tools.yaml` | One-off tools with pinned versions: gitleaks, actionlint, k6 |
+
+## The dev profile: the gateway in Docker (architecture.md section 13, D39)
+
+In dev mode web, api, worker and payment-mock run on the host (`npm run dev ...`). The gateway can
+run as the Caddy binary (deploy/caddy/README.md) or, with `--profile dev`, as the service
+`caddy-dev`: the `caddy` service of the app profile (same image, Caddyfile, user, ports, healthcheck
+and limits) whose upstreams are `host.docker.internal:4000`, `:4002` and `:3000`, the default app
+ports. A test keeps the two services alike (`packages/dev-tools/test/compose-services.test.ts`).
+
+```powershell
+docker compose -f deploy/compose/compose.yaml --env-file .env --profile dev up -d --wait
+# with Prometheus and Grafana: add --profile observability (PROMETHEUS_MODE=dev scrapes
+# host.docker.internal:9180, which is this container's published metrics port)
+```
+
+- Same ports as the `caddy` service and the binary (`CADDY_HTTP_PORT`, `CADDY_METRICS_PORT`): never
+  with `--profile app` or with a Caddy binary running.
+- The apps on the host see Caddy's connections through Docker Desktop's forwarding. When the api
+  logs a client address that is not loopback for requests through `caddy-dev`, add that address to
+  `TRUSTED_PROXY_CIDRS` in `.env` (default: loopback only), otherwise the rate limit per IP counts
+  every request as one client.
 
 ## The observability profile (S2-01, S2-02, S2-04)
 

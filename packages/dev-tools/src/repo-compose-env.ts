@@ -114,8 +114,8 @@ export function grafanaReader(root: URL): EnvReader {
 /** Interpolated from the shell or CI, never from .env (compose.yaml header, README). */
 export const SHELL_ONLY_VARIABLES = ['VERSION', 'GIT_SHA'];
 
-/** The service whose image is the official Caddy image, configured by the Caddyfile. */
-const CADDY_SERVICE = 'caddy';
+/** The services whose image is the official Caddy image, configured by the Caddyfile. */
+const CADDY_SERVICES = ['caddy', 'caddy-dev'];
 
 /** The check's input for this repository. `composeText` replaces compose.yaml in tests. */
 export function repoComposeEnvInput(root: URL, composeText?: string): ComposeEnvInput {
@@ -136,7 +136,8 @@ export function repoComposeEnvInput(root: URL, composeText?: string): ComposeEnv
     const dockerfile = readFileSync(new URL(build['dockerfile'], context), 'utf8');
     return { service, reader, imageEnv: dockerfileEnv(dockerfile) };
   });
-  rules.push({ service: CADDY_SERVICE, reader: caddyfileEnv(CADDYFILE, read(CADDYFILE)) });
+  const caddyReader = caddyfileEnv(CADDYFILE, read(CADDYFILE));
+  for (const service of CADDY_SERVICES) rules.push({ service, reader: caddyReader });
   rules.push({ service: 'grafana', reader: grafanaReader(root) });
   for (const [service, reader] of Object.entries(IMAGE_READERS)) {
     rules.push({ service, reader });
