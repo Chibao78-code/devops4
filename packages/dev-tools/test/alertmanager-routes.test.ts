@@ -124,4 +124,22 @@ describe('observability/alertmanager of this repository', () => {
       assert.ok(!text.includes(key), `alertmanager.yml must not set ${key.trim()}`);
     }
   });
+
+  // amtool config routes test does not evaluate inhibit_rules, so the rules are checked here.
+  it('lets PostgresDown and RedisDown inhibit the app-layer alerts of their env (D61)', () => {
+    const rules =
+      isYamlMap(config) && Array.isArray(config['inhibit_rules']) ? config['inhibit_rules'] : [];
+    for (const source of ['PostgresDown', 'RedisDown']) {
+      const rule = rules.find(
+        (r) =>
+          isYamlMap(r) &&
+          JSON.stringify(r['source_matchers']) === JSON.stringify([`alertname="${source}"`]),
+      );
+      assert.ok(isYamlMap(rule), `no inhibit rule with source ${source}`);
+      assert.deepEqual(rule['target_matchers'], ['layer="app"']);
+      assert.deepEqual(rule['equal'], ['env']);
+      const routed = cases.find((c) => c.labels.includes(`alertname=${source}`));
+      assert.equal(routed?.receiver, 'telegram', `${source} must page (routes.cases)`);
+    }
+  });
 });

@@ -30,6 +30,7 @@ export {
   type ChaosUpdate,
   type FaultDefinition,
 } from './chaos.ts';
+export { CACHEABLE_ERROR_CACHE_CONTROL, makeErrorsCacheable } from './chaos-http.ts';
 export {
   closeServer,
   createInternalServer,

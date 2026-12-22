@@ -1,6 +1,6 @@
 # Alerts on PostgreSQL and Redis (plan S4-03, section 6), from postgres_exporter and redis_exporter.
-# PostgresDown is a root cause: alertmanager.yml inhibits the layer="app" alerts of the same env
-# while it fires (plan section 6, inhibition; drill S4-10).
+# PostgresDown and RedisDown are root causes: alertmanager.yml inhibits the layer="app" alerts of the
+# same env while they fire (plan section 6, inhibition; drill S4-10; RedisDown: TL decision D61).
 # PostgresDown and RedisDown also silence those alerts for 10 minutes after they resolve, in the alert
 # expressions themselves (TL decision D48): see services.alerts.yml and slo.alerts.yml.
 # Tests: observability/prometheus/tests/dependencies.alerts.test.yml.
@@ -36,6 +36,6 @@ groups:
           severity: critical
         annotations:
           summary: 'Redis is down ({{ $labels.env }})'
-          description: 'redis_exporter on {{ $labels.instance }} cannot reach Redis for 1 minute. The queue stops, the product cache falls back to PostgreSQL and the rate limiter fails open.'
+          description: 'redis_exporter on {{ $labels.instance }} cannot reach Redis for 1 minute. The queue stops, the product cache falls back to PostgreSQL and the rate limiter fails open; alerts of the application layer are inhibited while this fires.'
           runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/RedisDown.md
           dashboard_url: 'http://localhost:3001/d/flashmart-dependencies?var-env={{ $labels.env }}'

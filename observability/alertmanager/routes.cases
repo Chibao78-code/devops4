@@ -12,6 +12,9 @@
 # flushed every minute, so RESOLVED reaches Telegram within a minute of the fix (TL decision D52).
 telegram group_wait:10s group_interval:1m repeat_interval:1h alertname=ServiceDown severity=critical env=local service=api job=api
 telegram group_wait:10s group_interval:1m repeat_interval:1h alertname=PostgresDown severity=critical env=local service=postgres
+# RedisDown is a root cause like PostgresDown (D61): it pages, and inhibits the layer="app" alerts of
+# its env (inhibit_rules; amtool cannot test inhibition, alertmanager-routes.test.ts checks the rule).
+telegram group_wait:10s group_interval:1m repeat_interval:1h alertname=RedisDown severity=critical env=local service=redis
 telegram group_interval:1m repeat_interval:1h alertname=CheckoutErrorBudgetBurnFast severity=critical env=local service=api layer=app slo=checkout_availability
 telegram group_wait:30s group_interval:5m repeat_interval:4h alertname=QueueBacklog severity=warning env=local service=worker layer=app queue=email
 telegram group_interval:5m repeat_interval:4h alertname=AdminLoginFailuresHigh severity=warning env=local service=api category=security

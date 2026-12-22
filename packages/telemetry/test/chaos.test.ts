@@ -9,7 +9,14 @@ const faults: Record<string, FaultDefinition> = {
   payment_error_rate: { description: 'share of failed calls', off: 0, min: 0, max: 1 },
 };
 
-function chaos(overrides: { appEnv?: string; chaosEnabled?: boolean; token?: string } = {}) {
+function chaos(
+  overrides: {
+    appEnv?: string;
+    chaosEnabled?: boolean;
+    token?: string;
+    initial?: Record<string, number>;
+  } = {},
+) {
   const metrics = testMetrics();
   const log = memoryLogger();
   const instance = new Chaos({
@@ -19,6 +26,7 @@ function chaos(overrides: { appEnv?: string; chaosEnabled?: boolean; token?: str
     token: 'token' in overrides ? overrides.token : TOKEN,
     metrics,
     logger: log.logger,
+    ...(overrides.initial === undefined ? {} : { initial: overrides.initial }),
   });
   return { instance, metrics, log };
 }
@@ -100,6 +108,30 @@ describe('Chaos', () => {
     assert.equal(instance.authorize(TOKEN), true);
     assert.equal(instance.authorize('chaos-token-for-test'), false);
     assert.equal(instance.authorize(undefined), false);
+  });
+
+  it('applies initial values (a CHAOS_VARIANT image) when enabled, logged and exported', async () => {
+    const { instance, metrics, log } = chaos({ initial: { payment_error_rate: 0.5 } });
+    assert.equal(instance.value('payment_error_rate'), 0.5);
+    assert.equal(
+      await seriesValue(metrics, 'flashmart_chaos_fault_enabled', { fault: 'payment_error_rate' }),
+      1,
+    );
+    assert.equal(log.lines().filter((line) => line['event'] === 'chaos.toggled').length, 1);
+    assert.throws(() => chaos({ initial: { payment_error_rate: 5 } }), /invalid initial chaos/);
+  });
+
+  it('ignores initial values when chaos is disabled or in production', async () => {
+    for (const overrides of [{ chaosEnabled: false }, { appEnv: 'production' }]) {
+      const { instance, metrics } = chaos({ ...overrides, initial: { payment_error_rate: 0.5 } });
+      assert.equal(instance.value('payment_error_rate'), 0);
+      assert.equal(
+        await seriesValue(metrics, 'flashmart_chaos_fault_enabled', {
+          fault: 'payment_error_rate',
+        }),
+        0,
+      );
+    }
   });
 
   it('throws for a fault the service does not define', () => {

@@ -5,6 +5,7 @@
 import exec from 'k6/execution';
 import { browse, checkout } from './lib/traffic.js';
 import { prepare } from './lib/flashmart.js';
+import { BASELINE_THRESHOLDS } from './lib/thresholds.js';
 
 const DURATION = __ENV.DURATION || '30m';
 
@@ -33,11 +34,7 @@ export const options = {
       maxVUs: 30,
     },
   },
-  thresholds: {
-    'http_req_duration{kind:browse}': ['p(95)<250'],
-    http_req_failed: ['rate<0.01'],
-    checks: ['rate>0.99'],
-  },
+  thresholds: BASELINE_THRESHOLDS,
 };
 
 export function setup() {
