@@ -45,7 +45,7 @@ tests:
               instance: 127.0.0.1:29121
             exp_annotations:
               summary: 'Redis is down (local)'
-              description: 'redis_exporter on 127.0.0.1:29121 cannot reach Redis for 1 minute. The queue stops, the product cache falls back to PostgreSQL and the rate limiter fails open.'
+              description: 'redis_exporter on 127.0.0.1:29121 cannot reach Redis for 1 minute. The queue stops, the product cache falls back to PostgreSQL and the rate limiter fails open; alerts of the application layer are inhibited while this fires.'
               runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/RedisDown.md
               dashboard_url: 'http://localhost:3001/d/flashmart-dependencies?var-env=local'
 

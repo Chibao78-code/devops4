@@ -67,6 +67,11 @@ inhibit_rules:
   - source_matchers: [alertname="PostgresDown"]
     target_matchers: [layer="app"]
     equal: [env]
+  # Redis down explains the queue, cache and rate limiter symptoms of the application layer (TL
+  # decision D61): the same rule as PostgresDown.
+  - source_matchers: [alertname="RedisDown"]
+    target_matchers: [layer="app"]
+    equal: [env]
   # The staging host does not answer: its container alerts say nothing more.
   - source_matchers: [alertname="NodeExporterDown"]
     target_matchers: [alertname=~"Container.+"]
