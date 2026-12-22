@@ -1,0 +1,11 @@
+[
+  {
+    "targets": [
+      "host.docker.internal:9401",
+      "host.docker.internal:9402",
+      "host.docker.internal:9403",
+      "host.docker.internal:9404"
+    ],
+    "labels": { "__probe_path": "/healthz", "__blackbox_exporter": "blackbox:9115" }
+  }
+]

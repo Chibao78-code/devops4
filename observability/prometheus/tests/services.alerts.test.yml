@@ -35,6 +35,36 @@ tests:
               runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/ServiceDown.md
               dashboard_url: 'http://localhost:3001/d/flashmart-service-overview?var-env=local&var-service=api'
 
+  - name: ProbeFailed after 3 minutes
+    interval: 1m
+    input_series:
+      - series: 'probe_success{env="local",service="blackbox-gateway",job="blackbox-gateway",instance="http://caddy:8080/"}'
+        values: '1 0 0 0 0 0'
+      # Failed twice, then fine again: no alert.
+      - series: 'probe_success{env="local",service="blackbox-gateway",job="blackbox-gateway",instance="http://caddy:8080/api/public/products"}'
+        values: '1 0 0 1 1 1'
+      - series: 'probe_success{env="local",service="blackbox-healthz",job="blackbox-healthz",instance="http://api:9402/healthz"}'
+        values: '1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ProbeFailed
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: ProbeFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              layer: app
+              env: local
+              service: blackbox-gateway
+              job: blackbox-gateway
+              instance: http://caddy:8080/
+            exp_annotations:
+              summary: 'Probe of http://caddy:8080/ fails'
+              description: 'blackbox_exporter has got no 2xx answer from http://caddy:8080/ for 3 minutes: buyers opening it get an error.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/ProbeFailed.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-slo?var-env=local'
+
   - name: CheckoutLatencyHigh with traffic, not without
     interval: 1m
     input_series:

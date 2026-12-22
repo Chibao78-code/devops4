@@ -107,8 +107,13 @@ export function parseTargetFile(text: string): TargetGroup[] {
 }
 
 export interface RenderOptions {
-  /** New addresses by job: they replace every target of the job (its labels are kept). */
+  /** New addresses by job: they replace the targets of every group of the job (each keeps its labels). */
   set: Map<string, string[]>;
+  /**
+   * Labels to set on every group of a job, by job. For the probe jobs, whose groups carry the address
+   * of blackbox_exporter as the label __blackbox_exporter (observability/README.md, S4-08).
+   */
+  labels?: Map<string, Record<string, string>>;
   /** Jobs that cannot run here: their file gets no target, so the job exists with 0 targets. */
   skip: Set<string>;
 }
@@ -137,16 +142,28 @@ export function renderTargets(
     if (options.skip.has(job)) {
       files.set(job, []);
     } else if (addresses !== undefined) {
-      const labels = Object.assign({}, ...groups.map((group) => group.labels ?? {})) as Record<
-        string,
-        string
-      >;
-      files.set(job, [
-        Object.keys(labels).length > 0 ? { targets: addresses, labels } : { targets: addresses },
-      ]);
+      files.set(
+        job,
+        groups.map((group) =>
+          group.labels !== undefined
+            ? { targets: addresses, labels: group.labels }
+            : { targets: addresses },
+        ),
+      );
     } else {
       files.set(job, groups);
     }
+  }
+  for (const [job, labels] of options.labels ?? []) {
+    const groups = files.get(job);
+    if (groups === undefined) {
+      problems.push(`--label: unknown job "${job}"`);
+      continue;
+    }
+    files.set(
+      job,
+      groups.map((group) => ({ ...group, labels: { ...(group.labels ?? {}), ...labels } })),
+    );
   }
   return { files, problems };
 }
@@ -159,7 +176,8 @@ export interface CliOptions extends RenderOptions {
 export const DEFAULT_OUT = 'observability/prometheus/targets';
 
 /**
- * `--mode dev|full [--set <job>=<host:port>[,<host:port>...]]... [--skip <job>]... [--out <dir>]`.
+ * `--mode dev|full [--set <job>=<host:port>[,<host:port>...]]... [--skip <job>]...`
+ * `[--label <job>:<name>=<value>]... [--out <dir>]`.
  * A job named in several --set flags gets all their addresses.
  */
 export function parseArgs(argv: string[]): { options?: CliOptions; problems: string[] } {
@@ -168,10 +186,11 @@ export function parseArgs(argv: string[]): { options?: CliOptions; problems: str
   let out = DEFAULT_OUT;
   const set = new Map<string, string[]>();
   const skip = new Set<string>();
+  const labels = new Map<string, Record<string, string>>();
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
     const value = argv[i + 1];
-    if (flag !== '--mode' && flag !== '--set' && flag !== '--skip' && flag !== '--out') {
+    if (!['--mode', '--set', '--skip', '--label', '--out'].includes(flag ?? '')) {
       problems.push(`unknown argument "${flag}"`);
       continue;
     }
@@ -183,7 +202,14 @@ export function parseArgs(argv: string[]): { options?: CliOptions; problems: str
     if (flag === '--mode') mode = value;
     else if (flag === '--out') out = value;
     else if (flag === '--skip') skip.add(value);
-    else {
+    else if (flag === '--label') {
+      const match = /^([^:=\s]+):([A-Za-z_][A-Za-z0-9_]*)=(.+)$/.exec(value);
+      if (match?.[1] === undefined || match[2] === undefined || match[3] === undefined) {
+        problems.push(`--label ${value}: expected <job>:<name>=<value>`);
+        continue;
+      }
+      labels.set(match[1], { ...(labels.get(match[1]) ?? {}), [match[2]]: match[3] });
+    } else {
       const eq = value.indexOf('=');
       if (eq <= 0 || eq === value.length - 1) {
         problems.push(`--set ${value}: expected <job>=<host:port>[,<host:port>...]`);
@@ -202,7 +228,7 @@ export function parseArgs(argv: string[]): { options?: CliOptions; problems: str
     problems.push(`--mode must be ${MODES.join(' or ')}, not "${mode}"`);
   }
   if (problems.length > 0) return { problems };
-  return { options: { mode: mode as Mode, out, set, skip }, problems };
+  return { options: { mode: mode as Mode, out, set, skip, labels }, problems };
 }
 
 /** The text Prometheus reads, with a final newline. */

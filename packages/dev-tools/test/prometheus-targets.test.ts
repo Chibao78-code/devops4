@@ -14,6 +14,8 @@ import {
 
 const root = new URL('../../../', import.meta.url);
 const repoFile = (path: string) => readFileSync(new URL(path, root), 'utf8');
+/** Jobs of blackbox_exporter probes (S4-08): several targets, path and exporter as group labels. */
+const PROBE_JOBS = ['blackbox-gateway', 'blackbox-healthz'];
 
 const CONFIG = `global:
   scrape_interval: 15s
@@ -135,6 +137,43 @@ describe('renderTargets', () => {
     assert.match(problems.join('\n'), /"node" is both set and skipped/);
   });
 
+  it('gives every group of a probe job the --set addresses and the --label labels', () => {
+    const probes: TargetFiles = new Map([
+      [
+        'blackbox-gateway',
+        [
+          {
+            targets: ['caddy:8080'],
+            labels: { __probe_path: '/', __blackbox_exporter: 'bb:9115' },
+          },
+          {
+            targets: ['caddy:8080'],
+            labels: { __probe_path: '/api/public/products', __blackbox_exporter: 'bb:9115' },
+          },
+        ],
+      ],
+    ]);
+    const { files, problems } = renderTargets(probes, {
+      set: new Map([['blackbox-gateway', ['127.0.0.1:8380']]]),
+      skip: new Set(),
+      labels: new Map<string, Record<string, string>>([
+        ['blackbox-gateway', { __blackbox_exporter: '127.0.0.1:29115' }],
+        ['nope', { a: 'b' }],
+      ]),
+    });
+    assert.deepEqual(problems, ['--label: unknown job "nope"']);
+    assert.deepEqual(files.get('blackbox-gateway'), [
+      {
+        targets: ['127.0.0.1:8380'],
+        labels: { __probe_path: '/', __blackbox_exporter: '127.0.0.1:29115' },
+      },
+      {
+        targets: ['127.0.0.1:8380'],
+        labels: { __probe_path: '/api/public/products', __blackbox_exporter: '127.0.0.1:29115' },
+      },
+    ]);
+  });
+
   it('writes JSON that parses back to the same groups', () => {
     const groups = [{ targets: ['127.0.0.1:9902'] }];
     assert.deepEqual(parseTargetFile(formatTargetFile(groups)), groups);
@@ -153,10 +192,15 @@ describe('parseArgs', () => {
       'api=127.0.0.1:19199,127.0.0.1:19198',
       '--skip',
       'web',
+      '--label',
+      'blackbox-healthz:__blackbox_exporter=127.0.0.1:29115',
       '--out',
       'tmp/targets',
     ]);
     assert.deepEqual(problems, []);
+    assert.deepEqual(options?.labels?.get('blackbox-healthz'), {
+      __blackbox_exporter: '127.0.0.1:29115',
+    });
     assert.equal(options?.mode, 'dev');
     assert.equal(options?.out, 'tmp/targets');
     assert.deepEqual(options?.set.get('api'), [
@@ -218,6 +262,8 @@ describe('observability/prometheus of this repository', () => {
         'alertmanager',
         'loki',
         'alloy',
+        'blackbox-gateway',
+        'blackbox-healthz',
       ],
     );
   });
@@ -237,6 +283,17 @@ describe('observability/prometheus of this repository', () => {
       const files = modeFiles(mode);
       assert.deepEqual([...files.keys()].sort(), jobs.map((job) => job.name).sort());
       for (const [job, groups] of files) {
+        if (PROBE_JOBS.includes(job)) {
+          // Probe jobs: the probed host:port, with the path and the exporter address per group.
+          for (const group of groups) {
+            assert.deepEqual(Object.keys(group.labels ?? {}).sort(), [
+              '__blackbox_exporter',
+              '__probe_path',
+            ]);
+            assert.equal(group.labels?.['__blackbox_exporter'], 'blackbox:9115', job);
+          }
+          continue;
+        }
         assert.equal(groups.length, 1, job);
         assert.equal(groups[0]?.targets.length, 1, job);
         assert.equal(groups[0]?.labels, undefined, `${job}: labels belong in prometheus.yml`);
@@ -249,6 +306,7 @@ describe('observability/prometheus of this repository', () => {
     const full = modeFiles('full');
     const onHost = ['caddy', 'web', 'api', 'worker', 'payment-mock'];
     for (const [job, groups] of dev) {
+      if (PROBE_JOBS.includes(job)) continue;
       const devTarget = groups[0]?.targets[0] ?? '';
       const fullTarget = full.get(job)?.[0]?.targets[0] ?? '';
       if (onHost.includes(job)) {
@@ -264,7 +322,9 @@ describe('observability/prometheus of this repository', () => {
   it('dev mode uses the ports of architecture.md section 3.4', () => {
     const dev = modeFiles('dev');
     const ports = Object.fromEntries(
-      [...dev].map(([job, groups]) => [job, groups[0]?.targets[0]?.split(':')[1]]),
+      [...dev]
+        .filter(([job]) => !PROBE_JOBS.includes(job))
+        .map(([job, groups]) => [job, groups[0]?.targets[0]?.split(':')[1]]),
     );
     assert.deepEqual(ports, {
       prometheus: '9090',
@@ -282,5 +342,30 @@ describe('observability/prometheus of this repository', () => {
       loki: '3100',
       alloy: '12345',
     });
+  });
+
+  it('probes the main URLs through the gateway and /healthz of every service (S4-08)', () => {
+    const paths = (mode: (typeof MODES)[number], job: string) =>
+      (modeFiles(mode).get(job) ?? []).flatMap((group) =>
+        group.targets.map((target) => `${target}${group.labels?.['__probe_path'] ?? ''}`),
+      );
+    assert.deepEqual(paths('full', 'blackbox-gateway'), [
+      'caddy:8080/',
+      'caddy:8080/api/public/products',
+    ]);
+    assert.deepEqual(paths('dev', 'blackbox-gateway'), [
+      'host.docker.internal:8080/',
+      'host.docker.internal:8080/api/public/products',
+    ]);
+    assert.deepEqual(paths('full', 'blackbox-healthz'), [
+      'web:9401/healthz',
+      'api:9402/healthz',
+      'worker:9403/healthz',
+      'payment-mock:9404/healthz',
+    ]);
+    assert.deepEqual(
+      paths('dev', 'blackbox-healthz'),
+      paths('full', 'blackbox-healthz').map((p) => p.replace(/^[a-z-]+:/, 'host.docker.internal:')),
+    );
   });
 });

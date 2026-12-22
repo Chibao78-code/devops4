@@ -607,6 +607,34 @@ services:
           cpus: '0.25'
           memory: 128M
 
+  # blackbox_exporter (plan S4-08, observability/blackbox/blackbox.yml): Prometheus asks it to probe
+  # the main URLs through the gateway and /healthz of every service. Dev mode reaches the host as
+  # host.docker.internal, full mode reaches caddy and the services on the app network.
+  blackbox:
+    <<: *observability-service
+    image: prom/blackbox-exporter:v0.30.0
+    command:
+      - --config.file=/etc/blackbox/blackbox.yml
+    volumes:
+      - ../../observability/blackbox/blackbox.yml:/etc/blackbox/blackbox.yml:ro
+    ports:
+      - '127.0.0.1:9115:9115'
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    networks: [default, app]
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-T', '2', '-O', '/dev/null', 'http://127.0.0.1:9115/-/healthy']
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+      start_interval: 2s
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 64M
+
   # The host. On Docker Desktop that is its Linux VM, not Windows (architecture.md section 13). Not
   # in the host network, so network metrics are the container's own; staging can use host mode.
   node-exporter:

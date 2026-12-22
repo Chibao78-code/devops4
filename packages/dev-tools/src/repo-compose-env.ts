@@ -78,6 +78,8 @@ export const IMAGE_READERS: Readonly<Record<string, EnvReader>> = {
   // Configured by flags and prometheus.yml; Prometheus reads no variable.
   prometheus: documentedEnv('prom/prometheus v3.17.0 (flags and prometheus.yml only)', []),
   'node-exporter': documentedEnv('prom/node-exporter v1.13.1 (flags only)', []),
+  // Flags and observability/blackbox/blackbox.yml only (plan S4-08).
+  blackbox: documentedEnv('prom/blackbox-exporter v0.30.0 (flags and blackbox.yml only)', []),
   cadvisor: documentedEnv('cAdvisor v0.61.1 (flags only)', []),
   // README and --help of 0.21.1. This setup uses the URI, user and password form of the data source.
   'postgres-exporter': documentedEnv(

@@ -1,0 +1,10 @@
+[
+  {
+    "targets": ["host.docker.internal:8080"],
+    "labels": { "__probe_path": "/", "__blackbox_exporter": "blackbox:9115" }
+  },
+  {
+    "targets": ["host.docker.internal:8080"],
+    "labels": { "__probe_path": "/api/public/products", "__blackbox_exporter": "blackbox:9115" }
+  }
+]

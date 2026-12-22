@@ -1,0 +1,6 @@
+[
+  {
+    "targets": ["web:9401", "api:9402", "worker:9403", "payment-mock:9404"],
+    "labels": { "__probe_path": "/healthz", "__blackbox_exporter": "blackbox:9115" }
+  }
+]

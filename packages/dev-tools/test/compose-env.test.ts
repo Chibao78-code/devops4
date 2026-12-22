@@ -109,6 +109,7 @@ describe('compose.yaml of this repository', () => {
       ],
       prometheus: [],
       'node-exporter': [],
+      blackbox: [],
       cadvisor: [],
       'postgres-exporter': ['DATA_SOURCE_PASS', 'DATA_SOURCE_URI', 'DATA_SOURCE_USER'],
       'redis-exporter': ['REDIS_ADDR'],

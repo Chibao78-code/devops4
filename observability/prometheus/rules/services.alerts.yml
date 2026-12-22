@@ -17,6 +17,22 @@ groups:
           runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/ServiceDown.md
           dashboard_url: 'http://localhost:3001/d/flashmart-service-overview?var-env={{ $labels.env }}&var-service={{ $labels.service }}'
 
+      # blackbox_exporter probes (S4-08): a main URL through the gateway, or /healthz of a service
+      # on its internal port. instance is the probed URL.
+      - alert: ProbeFailed
+        expr: probe_success == 0
+        for: 3m
+        labels:
+          severity: critical
+          layer: app
+        annotations:
+          summary: 'Probe of {{ $labels.instance }} fails'
+          description: 'blackbox_exporter has got no 2xx answer from {{ $labels.instance }} for 3 minutes: buyers opening it get an error.'
+          runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/ProbeFailed.md
+          dashboard_url: 'http://localhost:3001/d/flashmart-slo?var-env={{ $labels.env }}'
+
+      # p95 of POST /api/orders above 1 s
+
       # p95 of POST /api/orders above 1 s for 10 minutes, only with enough traffic (0.5 per second)
       # for the quantile to mean something.
       - alert: CheckoutLatencyHigh
