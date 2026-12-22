@@ -30,7 +30,7 @@ import {
   type TestApi,
 } from './api.ts';
 import { startFakePayments, type FakePayments } from './fake-payments.ts';
-import { TEST_JWT_SECRET, testDatabaseConfig } from './harness.ts';
+import { FIXTURE_JWT_SECRET, testDatabaseConfig } from './harness.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const PRIVATE = 'private, no-store';
@@ -245,7 +245,7 @@ describe('admin routes need a valid token (BR-A12; AC-S1-08-04)', () => {
       ['Basic', `Basic ${Buffer.from('admin:x').toString('base64')}`, 401, 'missing_token'],
       [
         'expired',
-        `Bearer ${await sign(TEST_JWT_SECRET, (jwt) => jwt.setIssuedAt(now - 1_000).setExpirationTime(now - 100))}`,
+        `Bearer ${await sign(FIXTURE_JWT_SECRET, (jwt) => jwt.setIssuedAt(now - 1_000).setExpirationTime(now - 100))}`,
         401,
         'expired',
       ],
@@ -269,7 +269,7 @@ describe('admin routes need a valid token (BR-A12; AC-S1-08-04)', () => {
       ],
       [
         'other audience',
-        `Bearer ${await sign(TEST_JWT_SECRET, (jwt) => jwt.setAudience('flashmart-web'))}`,
+        `Bearer ${await sign(FIXTURE_JWT_SECRET, (jwt) => jwt.setAudience('flashmart-web'))}`,
         401,
         'invalid_token',
       ],
