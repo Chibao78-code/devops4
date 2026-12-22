@@ -30,7 +30,7 @@ Xây dựng một observability stack hoàn chỉnh cho FlashMart, một ứng d
 
 - Không liên quan tới site production cá nhân của bạn.
 - Không dùng Kubernetes (để dành cho project sau).
-- Chưa có tracing (OpenTelemetry, Tempo). Đây là phần mở rộng ở mục 13.
+- Không có Grafana Faro (lỗi JavaScript, Web Vitals phía trình duyệt) và chưa có trace cho web (D43, D66). Tracing của api, worker, payment-mock đã vào bản 1 (mục 13.1).
 - Không có thanh toán thật, không có dữ liệu người dùng thật.
 
 ### 1.5 Đối chiếu với yêu cầu của doanh nghiệp
@@ -39,12 +39,12 @@ Bảng dưới kiểm tra plan theo những gì doanh nghiệp thường đòi h
 
 | Nhóm yêu cầu | Doanh nghiệp cần | Trong plan | Trạng thái |
 |---|---|---|---|
-| Thu thập tín hiệu | Metrics, log, trace cho mọi service | Metrics, log (Sprint 2, 3) | Trace: chờ quyết định (mục 13.1) |
+| Thu thập tín hiệu | Metrics, log, trace cho mọi service | Metrics, log (Sprint 2, 3), trace (mục 13.1) | Đạt; web chưa có trace (D66) |
 | Góc nhìn người dùng | Probe từng URL và kiểm tra định kỳ cả hành trình mua hàng | blackbox (S4-08), k6 synthetic (S4-11) | Đạt |
-| Liên kết tín hiệu | Đi từ metric sang log (và trace) | Data link metric → log (S3-06) | Đạt phần metric và log |
+| Liên kết tín hiệu | Đi từ metric sang log (và trace) | Data link metric → log (S3-06); log ↔ trace, exemplar → trace (mục 13.1) | Đạt |
 | Chất lượng alert | Alert theo SLO, ít nhiễu, có runbook, được review định kỳ | Mục 6, 7; ops review (S6-10) | Đạt |
 | Quy trình sự cố | Mức độ nghiêm trọng, vai trò, leo thang, kênh trao đổi, thông báo cho khách | Incident policy (S4-12), game day (Sprint 6) | Đạt |
-| Quản lý thay đổi | Gắn deploy lên biểu đồ, đo hiệu quả giao hàng (DORA) | Annotation deploy (mục 7.7 architecture) | DORA: chờ quyết định (mục 13.1) |
+| Quản lý thay đổi | Gắn deploy lên biểu đồ, đo hiệu quả giao hàng (DORA) | Annotation deploy (mục 7.7 architecture), dashboard DORA (mục 13.1) | Đạt; thời gian khôi phục nhập tay từ postmortem |
 | KPI nghiệp vụ | Đơn hàng, doanh thu, tỉ lệ thanh toán cho quản lý | Dashboard Business (S2-05) | Đạt |
 | Bảo mật, truy cập | Tài khoản riêng, phân quyền, không public, audit thao tác quan trọng | SSM, Grafana OAuth (S5-14), audit log admin (S1-14), alert bảo mật (S4-13) | Đạt |
 | Dữ liệu cá nhân | Che PII, giới hạn thời gian lưu | Che 2 lớp (S3-04), chính sách telemetry (S3-09) | Đạt |
@@ -191,7 +191,7 @@ Quyết định còn chờ bạn:
 |---|---|---|
 | Giữ email Gmail trong commit hay đổi sang email noreply của GitHub | Coi như đã chốt: các commit đã public trên GitHub mang email Gmail | Đổi về sau chỉ áp dụng cho commit mới |
 | Cho phép Kiro thao tác trên GitHub (tạo repo, push, branch protection, label, board, issue, mở PR) | Chưa cho phép | Đây là thao tác công khai, khó hoàn tác, nên cần bạn đồng ý rõ ràng |
-| Mục 13.1: tracing, dashboard DORA, Grafana Faro | Chưa quyết định | Ảnh hưởng tới số task và lịch ở mục 4.1 |
+| Mục 13.1: tracing, dashboard DORA, Grafana Faro | Đã quyết định (D43) | Tracing và DORA làm trong bản 1 (Sprint 3b và Sprint 7), Faro ngoài phạm vi bản 1 |
 | Có đưa `docs/agent-kit/` vào repo không | Đã quyết định (18/12/2026) | Không đưa bộ kit vào repo. Luật trong kit đã được cài thành `AGENTS.md` và `.kiro/hooks/`; thư mục `agent-kit/` bị commit nhầm lên `main` ngày 20/12 được bỏ khỏi repo trên nhánh `chore/agent-team` |
 
 Bạn sẽ học: Git flow, Conventional Commits, Docker Compose (service, volume, network, healthcheck), quản lý secret.
@@ -531,15 +531,15 @@ Mỗi ADR là một file ngắn trong `docs/adr/NNNN-<ten>.md`, gồm: bối c�
 
 ### 13.1 Đề xuất chờ bạn quyết định
 
-| Đề xuất | Lý do doanh nghiệp cần | Thêm thời gian | Khuyến nghị |
-|---|---|---|---|
-| Đưa tracing (OpenTelemetry + Tempo) vào bản 1, làm thành Sprint 3b | Request đi qua web, api, payment-mock, worker; trace chỉ ra ngay bước nào chậm (rất có ích ở GD-2). OpenTelemetry là kỹ năng hay có trong JD DevOps | 3–4 ngày | Nên làm |
-| Dashboard DORA (tần suất deploy, thời gian từ commit tới deploy, tỉ lệ deploy lỗi, thời gian khôi phục) | Doanh nghiệp đo hiệu quả giao hàng bằng các chỉ số này; dữ liệu lấy từ GitHub Actions, `flashmart_build_info` và postmortem | 1–2 ngày | Nên làm |
-| Grafana Faro cho frontend (lỗi JavaScript, Web Vitals) | Với thương mại điện tử, trang chậm hoặc lỗi JavaScript làm mất đơn hàng; đúng thế mạnh frontend của bạn | 2 ngày | Tuỳ thời gian |
+| Đề xuất | Lý do doanh nghiệp cần | Thêm thời gian | Khuyến nghị | Kết quả |
+|---|---|---|---|---|
+| Đưa tracing (OpenTelemetry + Tempo) vào bản 1, làm thành Sprint 3b | Request đi qua web, api, payment-mock, worker; trace chỉ ra ngay bước nào chậm (rất có ích ở GD-2). OpenTelemetry là kỹ năng hay có trong JD DevOps | 3–4 ngày | Nên làm | **Đã làm trong bản 1** (D43): api, worker, payment-mock gửi trace tới Tempo khi có `OTEL_EXPORTER_OTLP_ENDPOINT`; web chưa có trace trong bản 1 (D66). Xem architecture.md mục 7.8 |
+| Dashboard DORA (tần suất deploy, thời gian từ commit tới deploy, tỉ lệ deploy lỗi, thời gian khôi phục) | Doanh nghiệp đo hiệu quả giao hàng bằng các chỉ số này; dữ liệu lấy từ GitHub Actions, `flashmart_build_info` và postmortem | 1–2 ngày | Nên làm | **Đã làm trong bản 1** (D43): dashboard `flashmart-dora`; số liệu lấy từ metric do `deploy-staging.sh` ghi trên máy staging, `flashmart_build_info` và postmortem (không lấy từ GitHub Actions). Xem architecture.md mục 7.2 |
+| Grafana Faro cho frontend (lỗi JavaScript, Web Vitals) | Với thương mại điện tử, trang chậm hoặc lỗi JavaScript làm mất đơn hàng; đúng thế mạnh frontend của bạn | 2 ngày | Tuỳ thời gian | **Ngoài phạm vi bản 1** (D43) |
 
 ### 13.2 Để sau bản 1
 
-- Exemplar để nhảy từ panel latency sang trace (cần tracing ở mục 13.1).
+- Exemplar để nhảy từ panel latency sang trace (cần tracing ở mục 13.1). Đã làm cùng tracing: exemplar `trace_id` trên `http_server_request_duration_seconds`.
 - Pyroscope (continuous profiling) để điều tra memory leak.
 - Deploy tự động bằng GitHub Actions qua OIDC và SSM; canary hoặc blue-green.
 - Alert dựa trên log bằng Loki ruler.
