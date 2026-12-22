@@ -33,6 +33,12 @@
       ]
     },
     {
+      "name": "prometheus rule evaluation",
+      "version": "3.17.0",
+      "seen": "series Prometheus writes for every pending or firing alert (labels alertname, alertstate and the alert's labels); read by the D48 echo suppression and checked by promtool test rules (observability/prometheus/tests/echo.alerts.test.yml), 2026-12-22",
+      "metrics": ["ALERTS"]
+    },
+    {
       "name": "grafana",
       "version": "13.3.3",
       "seen": "scrape of job grafana, native run 2026-12-21",
