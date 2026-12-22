@@ -438,7 +438,8 @@ Region `ap-southeast-1`, VPC `10.40.0.0/16`, một public subnet, internet gatew
 ### 9.6 Prometheus trên monitoring host
 
 - Tìm máy staging bằng `ec2_sd_configs` theo tag `Role=app` và `Env=staging`. Mỗi job dùng relabel để chọn cổng.
-- Job: `prometheus`, `alertmanager`, `grafana`, `loki`, `alloy`, `node`, `cadvisor`, `postgres`, `redis`, `caddy`, `web`, `api`, `worker`, `payment-mock`, `blackbox`, `freshness`.
+- Job: `prometheus`, `alertmanager`, `grafana`, `loki`, `alloy`, `node`, `cadvisor`, `postgres`, `redis`, `caddy`, `web`, `api`, `worker`, `payment-mock`, `blackbox-gateway`, `blackbox-healthz`, `node-monitoring` (node_exporter của chính monitoring host), `freshness` (`freshness-exporter:9405`; exporter chưa có nên target đang bị drop bằng relabel, xem comment trong `prometheus.aws.yml`).
+- `prometheus.aws.yml` không được lệch khỏi `prometheus.yml` (TL quyết định D55): `packages/dev-tools/test/prometheus-drift.test.ts` (chạy trong `npm test`) so global, rule files, alerting, limit và relabel `env`/`service` của mọi job chung; job chỉ có ở một file phải ghi lý do trong test đó.
 - blackbox probe: URL CloudFront của trang chủ, trang sản phẩm, `/api/public/products`; `/healthz` của từng service qua cổng nội bộ 94xx.
 - Giữ dữ liệu 30 ngày, tối đa 20 GB (TL quyết định D50: bằng cửa sổ SLO 30 ngày); Prometheus local giữ 7 ngày.
 - Mỗi scrape job có `sample_limit` và `label_limit`, để một service sinh quá nhiều series chỉ làm hỏng chính nó.

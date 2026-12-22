@@ -10,7 +10,9 @@
 #     CLOUDFRONT_DOMAIN by deploy/compose/hosts/monitoring.yaml) and /healthz of every staging service.
 # env is "staging" on every series. Retention 30 days (D50). Credentials for ec2_sd come from the
 # monitoring host role (ec2:DescribeInstances) through IMDSv2.
-# When a job, a limit or a metric_relabel_config changes in prometheus.yml, change it here too.
+# When a job, a limit or a metric_relabel_config changes in prometheus.yml, change it here too:
+# packages/dev-tools/test/prometheus-drift.test.ts (npm test) fails on any other difference (D55).
+# Jobs of this file only: node-monitoring and freshness (reasons in that test).
 # Check: promtool check config --lint=all --lint-fatal observability/prometheus/prometheus.aws.yml
 
 global:
@@ -74,6 +76,33 @@ scrape_configs:
     relabel_configs: *target-labels
     sample_limit: 8000
     label_limit: 25
+  # node_exporter of the monitoring host itself (D55): its disk holds 30 days of Prometheus data
+  # (HostDiskWillFillSoon). A job of its own, so NodeExporterDown (job node) and its inhibition of the
+  # container alerts keep meaning the staging host. Same limits as job node.
+  - job_name: node-monitoring
+    static_configs:
+      - targets: [node-exporter:9100]
+    relabel_configs: *target-labels
+    sample_limit: 5000
+    label_limit: 30
+
+  # freshness-exporter (S5-11, D55): compares CloudFront with the origin (flashmart_cdn_stale_seconds,
+  # alert CdnContentStale). The exporter is not built yet, so the last rule drops the target: the job
+  # exists and is checked, but nothing is scraped and no up == 0 series appears. When the exporter
+  # runs in deploy/compose/hosts/monitoring.yaml, delete that rule (and nothing else).
+  - job_name: freshness
+    static_configs:
+      - targets: [freshness-exporter:9405]
+    relabel_configs:
+      - target_label: env
+        replacement: staging
+      - source_labels: [job]
+        target_label: service
+      - source_labels: [__address__]
+        regex: 'freshness-exporter:9405'
+        action: drop
+    sample_limit: 500
+    label_limit: 20
 
   # --- the staging host, found by its tags ------------------------------------------------------
   - job_name: node

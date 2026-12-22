@@ -9,7 +9,9 @@
 #   - Loki stores in S3 (observability/loki/loki.s3.yaml) and accepts pushes from the staging Alloy on
 #     port 3100 (security group monitoring admits staging-internal only);
 #   - the synthetic check runs here against CloudFront (D51, SYNTHETIC_BASE_URL);
-#   - the data services, exporters and Alloy run on the staging host instead (hosts/staging.yaml).
+#   - the data services, exporters and Alloy run on the staging host instead (hosts/staging.yaml),
+#     except node_exporter: it also runs here for the host's own disk and memory (job node-monitoring,
+#     D55; port 9100 stays on 127.0.0.1, Prometheus reaches it on the Compose network).
 # Grafana, Prometheus and Alertmanager stay on 127.0.0.1: open them through SSM port forwarding
 # (docs/setup/aws.md). Settings come from Parameter Store /flashmart/monitoring/* (CLOUDFRONT_DOMAIN,
 # LOKI_S3_BUCKET, SYNTHETIC_BASE_URL are written by Terraform). compose.yaml requires POSTGRES_PASSWORD
@@ -104,8 +106,6 @@ services:
     profiles: [staging-host]
   mailpit:
     profiles: [staging-host]
-  node-exporter:
-    profiles: !override [staging-host]
   cadvisor:
     profiles: !override [staging-host]
   postgres-exporter:
