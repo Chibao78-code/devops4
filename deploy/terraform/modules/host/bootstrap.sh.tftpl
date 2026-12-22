@@ -1,0 +1,111 @@
+#!/bin/bash
+# First-boot setup of a FlashMart host (S5-05, architecture.md 9.2). Rendered by Terraform from
+# deploy/terraform/modules/host/bootstrap.sh.tftpl and started by cloud-init.
+# Never use set -x here: the script handles secrets. Log: /var/log/flashmart-bootstrap.log
+set -euo pipefail
+exec >>/var/log/flashmart-bootstrap.log 2>&1
+export HOME=/root DEBIAN_FRONTEND=noninteractive
+
+REGION="${region}"
+SSM_PATH="${ssm_path}"
+REPO_URL="${repo_url}"
+REPO_REF="${repo_ref}"
+DEFAULT_IMAGE_TAG="${image_tag}"
+COMPOSE_FILES="${compose_files}"
+COMPOSE_PROFILES_LIST="${compose_profiles}"
+DOCKER_VERSION="${docker_version}"
+COMPOSE_PLUGIN_VERSION="${compose_plugin_version}"
+AWS_CLI_VERSION="${aws_cli_version}"
+
+APP_DIR=/opt/flashmart
+ENV_FILE="$APP_DIR/.env"
+REPO_DIR="$APP_DIR/repo"
+DONE_MARKER="$APP_DIR/bootstrap.done"
+
+log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*"; }
+
+# The public IP can change once while the Elastic IP is associated, so network steps are retried.
+retry() {
+  local n=0
+  until "$@"; do
+    n=$((n + 1))
+    if [ "$n" -ge 10 ]; then
+      log "giving up: $1"
+      return 1
+    fi
+    sleep $((n * 5))
+  done
+}
+
+if [ -f "$DONE_MARKER" ]; then
+  log "already bootstrapped ($(cat "$DONE_MARKER")), nothing to do"
+  exit 0
+fi
+
+log "1/5 Docker Engine $DOCKER_VERSION and Compose plugin $COMPOSE_PLUGIN_VERSION"
+retry apt-get update -q
+retry apt-get install -y -q ca-certificates curl git jq unzip
+install -m 0755 -d /etc/apt/keyrings
+retry curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+chmod a+r /etc/apt/keyrings/docker.asc
+# shellcheck source=/dev/null
+. /etc/os-release
+printf 'deb [arch=%s signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu %s stable\n' \
+  "$(dpkg --print-architecture)" "$VERSION_CODENAME" >/etc/apt/sources.list.d/docker.list
+retry apt-get update -q
+retry apt-get install -y -q "docker-ce=$DOCKER_VERSION" "docker-ce-cli=$DOCKER_VERSION" containerd.io \
+  docker-buildx-plugin "docker-compose-plugin=$COMPOSE_PLUGIN_VERSION"
+apt-mark hold docker-ce docker-ce-cli docker-compose-plugin
+systemctl enable --now docker
+
+log "2/5 AWS CLI $AWS_CLI_VERSION"
+tmp=$(mktemp -d)
+retry curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-$(uname -m)-$AWS_CLI_VERSION.zip" -o "$tmp/awscli.zip"
+unzip -q "$tmp/awscli.zip" -d "$tmp"
+"$tmp/aws/install" --update
+rm -rf "$tmp"
+
+log "3/5 .env from Terraform settings and Parameter Store $SSM_PATH"
+umask 077
+mkdir -p "$APP_DIR"
+params_json=$(retry aws ssm get-parameters-by-path --region "$REGION" --path "$SSM_PATH" --recursive \
+  --with-decryption --query 'Parameters[].{n:Name,v:Value}' --output json)
+{
+  cat /etc/flashmart/static.env
+  # Parameter name to variable: /flashmart/staging/jwt_secret -> JWT_SECRET='...'. Single quotes keep
+  # Compose from expanding "$" (password hashes contain it). deployed_tag becomes IMAGE_TAG.
+  jq -r --arg prefix "$SSM_PATH/" '
+    .[] | (.n | ltrimstr($prefix)) as $k
+    | select($k != "previous_tag")
+    | (if $k == "deployed_tag" then "IMAGE_TAG" else ($k | ascii_upcase | gsub("[/.-]"; "_")) end) as $key
+    | if (.v | test("[\u0027\n]")) then error("parameter \($k) contains a single quote or a newline")
+      else "\($key)=\u0027\(.v)\u0027" end' <<<"$params_json"
+} >"$ENV_FILE.tmp"
+unset params_json
+if ! grep -q '^IMAGE_TAG=' "$ENV_FILE.tmp"; then
+  printf "IMAGE_TAG='%s'\n" "$DEFAULT_IMAGE_TAG" >>"$ENV_FILE.tmp"
+fi
+chmod 0600 "$ENV_FILE.tmp"
+mv "$ENV_FILE.tmp" "$ENV_FILE"
+log "wrote $(grep -c '=' "$ENV_FILE") variables to $ENV_FILE (values not logged)"
+
+log "4/5 repository $REPO_URL at $REPO_REF"
+umask 022
+rm -rf "$REPO_DIR"
+retry git clone --quiet --depth 1 --branch "$REPO_REF" "$REPO_URL" "$REPO_DIR"
+
+# One wrapper so deploy and rollback scripts (S5-09) run Compose exactly like first boot.
+{
+  printf '#!/bin/bash\nset -euo pipefail\ncd %q\nexec docker compose' "$REPO_DIR"
+  for f in $COMPOSE_FILES; do printf ' -f %q' "$f"; done
+  for p in $COMPOSE_PROFILES_LIST; do printf ' --profile %q' "$p"; done
+  printf ' --env-file %q "$@"\n' "$ENV_FILE"
+} >/usr/local/bin/flashmart-compose
+chmod 0755 /usr/local/bin/flashmart-compose
+
+log "5/5 compose up"
+retry flashmart-compose pull --quiet --ignore-buildable
+flashmart-compose up -d --wait
+
+printf '%s %s\n' "$REPO_REF" "$(date -u +%FT%TZ)" >"$DONE_MARKER"
+log "done"

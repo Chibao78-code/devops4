@@ -65,6 +65,9 @@
 | WSL, Ubuntu | WSL `3.0.5`, Ubuntu `24.04.5 LTS` | Máy local (S0-09) | Cùng bản Ubuntu với EC2 (architecture.md mục 9.2) |
 | Terraform | `1.17.3` | Release mới nhất (02/12/2026) | Cài trong Ubuntu WSL ở Sprint 5 |
 | AWS CLI v2 | `2.44.2` | Tag mới nhất của `aws/aws-cli` | Cần từ 2.32 trở lên cho `aws login` (S5-01) |
+| Docker Engine, Compose plugin trên EC2 | apt `5:29.10.2-1~ubuntu.24.04~noble`, `5.8.1-1~ubuntu.24.04~noble` | Repo apt `download.docker.com`, cài bằng cloud-init (S5-05, `deploy/terraform/modules/host`) | Cùng bản với máy local; `apt-mark hold` để `apt upgrade` không đổi bản |
+| AWS CLI v2 trên EC2 | `2.44.2` | `awscli-exe-linux-aarch64-2.44.2.zip`, cài bằng cloud-init (S5-05) | Cùng bản với máy owner |
+| AMI của EC2 | Ubuntu 24.04 LTS arm64, gp3 | Parameter công khai `/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id` (S5-05) | Không ghi cứng AMI id; Terraform bỏ qua AMI mới (`ignore_changes`), bản mới chỉ dùng khi dựng lại máy (S5-13) |
 | Session Manager plugin | `1.2.936.0` | Release mới nhất (16/12/2026) | Sprint 5 |
 
 ## 4. Cách kiểm tra lại

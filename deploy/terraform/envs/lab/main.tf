@@ -7,3 +7,62 @@ module "network" {
   env               = "lab"
   availability_zone = var.availability_zone
 }
+
+# S5-05: hosts. Secrets are not here: cloud-init reads /flashmart/<scope>/* from Parameter Store
+# (written by deploy/scripts/put-secrets.sh). env_vars holds only non-secret settings.
+module "staging" {
+  source = "../../modules/host"
+
+  name               = "staging"
+  ssm_scope          = "staging"
+  role_tag           = "app"
+  env_tag            = "staging"
+  subnet_id          = module.network.public_subnet_id
+  security_group_ids = module.network.staging_security_group_ids
+  elastic_ip         = true
+
+  repo_url         = var.repo_url
+  repo_ref         = var.repo_ref
+  image_tag        = var.image_tag
+  compose_files    = ["deploy/compose/compose.yaml", "deploy/compose/compose.staging.yaml"]
+  compose_profiles = ["app"]
+
+  env_vars = {
+    APP_ENV               = "staging"
+    LOG_LEVEL             = "info"
+    CLIENT_IP_HEADER      = "cloudfront-viewer-address"
+    CDN_INVALIDATION_MODE = "cloudfront"
+  }
+}
+
+module "monitoring" {
+  source = "../../modules/host"
+
+  name               = "monitoring"
+  ssm_scope          = "monitoring"
+  role_tag           = "monitoring"
+  env_tag            = "lab"
+  subnet_id          = module.network.public_subnet_id
+  security_group_ids = [module.network.monitoring_security_group_id]
+
+  repo_url      = var.repo_url
+  repo_ref      = var.repo_ref
+  image_tag     = var.image_tag
+  compose_files = ["deploy/compose/compose.monitoring.yaml"]
+}
+
+# architecture.md 9.3: Prometheus on the monitoring host discovers staging with ec2_sd_configs.
+# DescribeInstances does not support resource-level permissions, so the resource is "*" (read only).
+data "aws_iam_policy_document" "monitoring_discovery" {
+  statement {
+    sid       = "PrometheusEc2Discovery"
+    actions   = ["ec2:DescribeInstances"]
+    resources = ["*"]
+  }
+}
+
+resource "aws_iam_role_policy" "monitoring_discovery" {
+  name   = "prometheus-ec2-discovery"
+  role   = module.monitoring.role_name
+  policy = data.aws_iam_policy_document.monitoring_discovery.json
+}

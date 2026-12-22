@@ -9,3 +9,20 @@ variable "availability_zone" {
   type        = string
   default     = "ap-southeast-1a"
 }
+
+variable "repo_url" {
+  description = "Public HTTPS URL of the repository the hosts clone at first boot."
+  type        = string
+  default     = "https://github.com/Chibao78-code/devops4.git"
+}
+
+variable "repo_ref" {
+  description = "Git tag the hosts check out at first boot (configs and Compose files)."
+  type        = string
+}
+
+variable "image_tag" {
+  description = "Image tag for the first boot, before deploy-staging.sh writes /flashmart/staging/deployed_tag."
+  type        = string
+  default     = "main"
+}
