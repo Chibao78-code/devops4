@@ -140,3 +140,21 @@ describe('Grafana Alloy (S3-02)', () => {
     assert.doesNotMatch(moduleText, /stage\.labels\s*\{/);
   });
 });
+
+describe('Docker log limits (S3-05)', () => {
+  for (const file of [COMPOSE_FILE, 'deploy/compose/tools.yaml']) {
+    it(`gives every service of ${file} a json-file log of at most 3 x 10 MB`, () => {
+      const parsed = parseYamlSubset(readFileSync(new URL(file, root), 'utf8'));
+      const all = isYamlMap(parsed) && isYamlMap(parsed['services']) ? parsed['services'] : {};
+      assert.ok(Object.keys(all).length > 0);
+      for (const [name, definition] of Object.entries(all)) {
+        assert.ok(isYamlMap(definition), name);
+        assert.deepEqual(
+          definition['logging'],
+          { driver: 'json-file', options: { 'max-size': '10m', 'max-file': '3' } },
+          `${file}: ${name}`,
+        );
+      }
+    });
+  }
+});
