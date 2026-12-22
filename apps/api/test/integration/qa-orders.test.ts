@@ -160,9 +160,9 @@ describe('stock under contention (S1-04)', () => {
   });
 
   it('TC-S1-04-02 negative control: the same contention oversells with a read-then-write reservation (the GD-3 bug)', async () => {
-    // Not the api code: the version 1 game-day bug (architecture.md section 8, CHAOS_OVERSELL), run on
-    // the same database with the same pool size. It shows TC-S1-04-01 is concurrent enough to see an
-    // oversell. CHAOS_OVERSELL itself does not exist yet (GD-3).
+    // Not the api code: the version 1 game-day bug (architecture.md section 8, the `oversell` switch of
+    // the GD-3 image), run on the same database with the same pool size. It shows TC-S1-04-01 is
+    // concurrent enough to see an oversell.
     await setStock(flash.id, 100);
     const naiveReserve = async (): Promise<boolean> => {
       const client = await api.pool.connect();

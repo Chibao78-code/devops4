@@ -361,9 +361,9 @@ AC trong plan: "Test 200 request đồng thời không làm tồn kho âm".
   - Cả 3 lần đều đạt.
 
 #### TC-S1-04-02 · Ca âm: bản bán vượt phải bị phát hiện
-- **Điều kiện trước:** như TC-S1-04-01, api chạy với `CHAOS_OVERSELL=true` (chỉ có ở local, architecture.md mục 8).
+- **Điều kiện trước:** như TC-S1-04-01, api chạy với `CHAOS_ENABLED=true` và công tắc `oversell` bật (qua `/internal/chaos`, hoặc image `CHAOS_VARIANT=oversell`; architecture.md mục 8).
 - **Các bước:** chạy TC-S1-04-01 một lần.
-- **Kết quả mong đợi:** TC-S1-04-01 fail: số đơn thành công lớn hơn 100, hoặc `available < 0`. Nếu vẫn pass thì công tắc oversell không hoạt động, hoặc request chưa đủ đồng thời; ghi bug cho bên sai. Sau đó tắt `CHAOS_OVERSELL`.
+- **Kết quả mong đợi:** TC-S1-04-01 fail: số đơn thành công lớn hơn 100, hoặc `available < 0`. Nếu vẫn pass thì công tắc oversell không hoạt động, hoặc request chưa đủ đồng thời; ghi bug cho bên sai. Sau đó tắt công tắc `oversell`.
 
 #### TC-S1-04-03 · Đặt hàng thành công
 - **Điều kiện trước:** ĐK chung.

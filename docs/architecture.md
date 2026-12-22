@@ -381,13 +381,16 @@ Lúc build, `VERSION` và `GIT_SHA` được truyền vào image. Nhờ `flashma
 
 ## 8. Công tắc sự cố (chaos)
 
-Chỉ hoạt động khi `CHAOS_ENABLED=true` và `APP_ENV` khác `production`. Endpoint `/internal/chaos` của mỗi service nằm trên cổng nội bộ 94xx (giống health check) và cần token. Mỗi lần bật hoặc tắt đều ghi log `chaos.toggled` và cập nhật `flashmart_chaos_fault_enabled`.
+Chỉ hoạt động khi `CHAOS_ENABLED=true` và `APP_ENV` khác `production`. Endpoint `/internal/chaos` của mỗi service nằm trên cổng nội bộ 94xx (giống health check) và cần token; `deploy/scripts/chaos.ps1` gọi endpoint này. Mỗi lần bật hoặc tắt đều ghi log `chaos.toggled` và cập nhật `flashmart_chaos_fault_enabled`. Ở staging, `CHAOS_ENABLED` lấy từ tham số SSM `/flashmart/staging/chaos_enabled` (D63).
+
+Image game day của api được build với build arg `CHAOS_VARIANT` (`.github/workflows/chaos-image.yml`, `apps/api/src/chaos-variant.ts`): `CHAOS_VARIANT=oversell` cho tag `...-oversell` (GD-3), `CHAOS_VARIANT=cardinality` cho tag `...-cardinality` (GD-5). Image thường không có biến này. Variant chỉ bật sẵn công tắc tương ứng lúc khởi động, vẫn cần `CHAOS_ENABLED=true`, và tắt được qua `/internal/chaos`; cách sửa trong game day là rollback về tag trước (TL quyết định D64).
 
 | Công tắc | Service | Tác động | Dùng ở |
 |---|---|---|---|
 | `payment_latency_ms`, `payment_error_rate` | payment-mock | Tạo phiên và callback chậm hoặc lỗi | GD-2 |
 | `payment_duplicate_rate`, `payment_drop_rate` | payment-mock | Callback bị gửi trùng hoặc không gửi | Mở rộng |
-| Image `...-oversell` (local: `CHAOS_OVERSELL`) | api | Đọc tồn kho, kiểm tra trong code, rồi trừ kho không kèm điều kiện | GD-3 |
+| `oversell` (bật sẵn trong image `...-oversell`, `CHAOS_VARIANT=oversell`; ở local bật qua `/internal/chaos`) | api | Đọc tồn kho, kiểm tra trong code, rồi trừ kho không kèm điều kiện | GD-3 |
+| `http_user_id_label` (chỉ có trong image `...-cardinality`, `CHAOS_VARIANT=cardinality`) | api | `http_server_request_duration_seconds` có thêm label `user_id` lấy từ `customer_ref` | GD-5 |
 | Biến Terraform `allow_cdn_invalidation=false` | IAM | Job invalidation bị AccessDenied | GD-4 |
 | Kịch bản k6 `flash-sale` | k6 | Traffic tăng gấp 10 | GD-1 |
 | `cache_errors` | web, api | Phản hồi 5xx được gắn header cho phép cache | Mở rộng |
