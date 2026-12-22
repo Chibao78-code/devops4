@@ -7,6 +7,7 @@ section 11, TL decision D22). k6 version: `2.4.0` (docs/versions.md), image `gra
 |---|---|---|---|
 | `smoke.js` | Quick check after every deploy | 1 VU for 1 minute, the whole journey every 8 s: home, product list, product page, product, order, payment page, payment, order `paid`, order page | No failed request (`http_req_failed` rate 0), every check passes, at least one complete journey |
 | `baseline.js` | Background traffic while working and in game days | About 5 requests/s: browsing 4/s, orders 0.75/s, payments 0.25/s (every third order is paid, the others expire) | p95 of browsing below 250 ms, errors below 1%, checks above 99% |
+| `synthetic-checkout.js` | Synthetic check (S4-11) | 1 VU, 1 journey: product list, product, (web pages), order, payment page, payment, order `paid`. Run every 5 minutes by `synthetic-runner.sh` | The journey completes; any failed step fails the run (exit 99) and counts as a failure in Prometheus |
 | `flash-sale.js` | Game day GD-1 | 1 minute at baseline, up to 10 times baseline within 1 minute, 5 minutes there, 2 minutes back down; 70% of browsing and orders on the flash sale product | No threshold: it measures. 409 `out_of_stock` is a normal answer once the 100 units are sold; the teardown prints the stock left |
 
 `lib/flashmart.js` has the steps and the setup shared by the scripts, `lib/traffic.js` the two kinds of
@@ -63,3 +64,27 @@ check in setup).
 
 Before each flash-sale run, set the stock of the flash sale product back to 100: the scenario sells it
 out. Unpaid orders give their stock back when they expire (worker, S1-07).
+
+## Synthetic checkout and remote write (S4-11)
+
+`synthetic-checkout.js` pushes its results to Prometheus with the remote write output of k6
+(Prometheus runs with `--web.enable-remote-write-receiver`). The metric names in Prometheus, with
+the `k6_` prefix and `_total` that this output adds, are in architecture.md section 7.2:
+`k6_flashmart_synthetic_checkouts_total{result}`, `k6_flashmart_synthetic_step_failures_total{step}`,
+`k6_flashmart_synthetic_checkout_consecutive_failures` (alert SyntheticCheckoutFailing at 2) and
+the trends of the journey. The `url` tag is off (`systemTags`): it holds ids.
+
+`synthetic-runner.sh` runs it every `SYNTHETIC_INTERVAL_SECONDS` (300) and passes the failed runs in
+a row to the next run (`CONSECUTIVE_FAILURES`). Compose runs it as the service `synthetic-checkout`
+(profile `observability`, `SYNTHETIC_BASE_URL` in `.env`). One run by hand:
+
+```powershell
+$env:K6_PROMETHEUS_RW_SERVER_URL = 'http://127.0.0.1:9090/api/v1/write'
+$env:K6_PROMETHEUS_RW_TREND_STATS = 'p(95),max'
+k6 run -o experimental-prometheus-rw -e BASE_URL=http://127.0.0.1:8080 -e WEB_PAGES=false loadtest/synthetic-checkout.js
+```
+
+k6 metrics of the other scripts follow the same rule when they are pushed:
+`flashmart_journeys_completed` becomes `k6_flashmart_journeys_completed_total`, and the client
+side payment confirmation is `flashmart_client_payment_confirmation_seconds` (before S4-11
+`flashmart_payment_confirmation`, a name without its unit).

@@ -14,9 +14,15 @@ export const WEB_PAGES = (__ENV.WEB_PAGES || 'true') !== 'false';
 /** Seeded flash sale product (apps/api/src/db/seed.ts). */
 export const FLASH_SALE_SKU = __ENV.FLASH_SALE_SKU || 'FM-0001';
 
+// Names follow architecture.md section 7.1 once k6 writes them to Prometheus (remote write adds the
+// prefix k6_, _total to counters, and the stat to trends): k6_flashmart_journeys_completed_total,
+// k6_flashmart_client_payment_confirmation_seconds_p95. A time trend is pushed in seconds.
 export const journeysCompleted = new Counter('flashmart_journeys_completed');
-/** From the payment completion answer until GET /api/orders/:id shows `paid`, seen by the client. */
-export const paymentConfirmation = new Trend('flashmart_payment_confirmation', true);
+/**
+ * From the payment completion answer until GET /api/orders/:id shows `paid`, seen by the client. Not
+ * flashmart_payment_confirmation_seconds of the api (callback to `paid` on the server).
+ */
+export const paymentConfirmation = new Trend('flashmart_client_payment_confirmation_seconds', true);
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 

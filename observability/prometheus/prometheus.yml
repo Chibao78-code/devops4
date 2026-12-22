@@ -32,6 +32,12 @@ storage:
 rule_files:
   - rules/*.yml
 
+# Alertmanager (plan S4-05): its address comes from the same target file as its scrape job.
+alerting:
+  alertmanagers:
+    - file_sd_configs:
+        - files: [targets/alertmanager.json]
+
 # Limits (S2-08): sample_limit is 2 to 3 times the most a target can expose in normal use: what it
 # exposed during a k6 baseline run plus the label values its code can still produce (more routes and
 # status codes, admin queries), see docs/reports/cardinality-sprint-2.md. node and cadvisor are
@@ -143,4 +149,72 @@ scrape_configs:
       - files: [targets/payment-mock.json]
     relabel_configs: *target-labels
     sample_limit: 1000
+    label_limit: 20
+
+  # The monitoring stack itself (architecture.md section 9.6; TL decision D46): Alertmanager
+  # (AlertmanagerNotificationsFailing), Loki and Alloy (LogPipelineErrors). They run in Compose in
+  # both modes. Limits: 2 to 3 times the samples of the native run of 22/12/2026 (S4-10).
+  - job_name: alertmanager
+    file_sd_configs:
+      - files: [targets/alertmanager.json]
+    relabel_configs: *target-labels
+    sample_limit: 1500
+    label_limit: 20
+
+  - job_name: loki
+    file_sd_configs:
+      - files: [targets/loki.json]
+    relabel_configs: *target-labels
+    sample_limit: 8000
+    label_limit: 25
+
+  - job_name: alloy
+    file_sd_configs:
+      - files: [targets/alloy.json]
+    relabel_configs: *target-labels
+    sample_limit: 4000
+    label_limit: 25
+
+  # Probes from outside the services (plan S4-08, architecture.md section 9.6): the main URLs through
+  # the gateway, and /healthz of every service on its internal port. The target file lists the
+  # probed host:port; each group carries the path (__probe_path), the address of blackbox_exporter
+  # (__blackbox_exporter) and, for /healthz, the probed service (__probe_service). A native run moves
+  # the addresses with prometheus:targets --set and --label.
+  # instance is the probed URL. About 25 samples per probe.
+  - job_name: blackbox-gateway
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    file_sd_configs:
+      - files: [targets/blackbox-gateway.json]
+    relabel_configs: &probe-labels
+      - target_label: env
+        replacement: local
+      - source_labels: [job]
+        target_label: service
+      # A /healthz probe belongs to the service it probes, so ServiceDown of that service inhibits
+      # its ProbeFailed (alertmanager.yml).
+      - source_labels: [__probe_service]
+        regex: '(.+)'
+        target_label: service
+      - source_labels: [__address__, __probe_path]
+        separator: ''
+        regex: '(.+)'
+        replacement: 'http://$1'
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - source_labels: [__blackbox_exporter]
+        target_label: __address__
+    sample_limit: 200
+    label_limit: 20
+
+  - job_name: blackbox-healthz
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    file_sd_configs:
+      - files: [targets/blackbox-healthz.json]
+    relabel_configs: *probe-labels
+    sample_limit: 200
     label_limit: 20

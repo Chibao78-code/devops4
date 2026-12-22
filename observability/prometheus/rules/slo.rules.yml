@@ -1,10 +1,12 @@
-# SLI recording rules for the SLOs of plan.md section 7 (plan S2-03). Every SLO is a ratio of good
-# events to valid events; the label slo names it. Sprint 4 (S4-02) adds the longer windows of the
-# burn-rate alerts on top of the same two series.
+# SLI recording rules for the SLOs of plan.md section 7 (plan S2-03, S4-02; docs/slo.md). Every SLO is
+# a ratio of good events to valid events; the label slo names it.
 #   slo:valid_events:rate5m   valid events per second
 #   slo:good_events:rate5m    good events per second
 #   slo:sli:ratio_rate5m      good / valid over 5 minutes, only while there are valid events
 #   slo:objective:ratio       the target of plan.md section 7
+#   slo:sli_error:ratio_rate<w>, slo:burn_rate:ratio_rate<w>   w = 5m, 30m, 1h, 6h, 30d (S4-02)
+#   slo:error_budget_remaining:ratio_rate30d                    share of the 30 day budget left
+# The burn-rate alerts are in slo.alerts.yml.
 # Not here yet: "CDN freshness" needs flashmart_cdn_stale_seconds of the freshness-exporter (S5-11).
 # Latency thresholds are bucket boundaries (plan.md section 7). Prometheus 3 stores le as a float, so
 # the buckets are le="0.25", le="1.0" and le="120.0" (le="1" or le="120" would match nothing).
@@ -101,6 +103,60 @@ groups:
       # payment, so the ratio can exceed 1 for a moment (payments spec section 5.4).
       - record: slo:sli:ratio_rate5m
         expr: clamp_max(slo:good_events:rate5m / (slo:valid_events:rate5m > 0), 1)
+
+  # Error ratio and burn rate per window (plan S4-02, docs/slo.md section 3). The longer windows add up
+  # the 5 minute rates of the group above instead of repeating every SLI definition: a new SLO needs
+  # two rules only. The sum is close to the rate over the whole window (the first 5 minutes of the
+  # window are partly counted from before it). Burn rate = error ratio / error budget (1 - objective):
+  # 1 spends the budget in exactly 30 days, 14.4 spends 2% of it per hour.
+  - name: slo-burn-rate
+    rules:
+      - record: slo:sli_error:ratio_rate5m
+        expr: 1 - slo:sli:ratio_rate5m
+      - record: slo:sli_error:ratio_rate30m
+        expr: |
+          1 - clamp_max(
+            sum_over_time(slo:good_events:rate5m[30m]) / (sum_over_time(slo:valid_events:rate5m[30m]) > 0),
+            1
+          )
+      - record: slo:sli_error:ratio_rate1h
+        expr: |
+          1 - clamp_max(
+            sum_over_time(slo:good_events:rate5m[1h]) / (sum_over_time(slo:valid_events:rate5m[1h]) > 0),
+            1
+          )
+      - record: slo:sli_error:ratio_rate6h
+        expr: |
+          1 - clamp_max(
+            sum_over_time(slo:good_events:rate5m[6h]) / (sum_over_time(slo:valid_events:rate5m[6h]) > 0),
+            1
+          )
+      - record: slo:burn_rate:ratio_rate5m
+        expr: slo:sli_error:ratio_rate5m / on (slo) group_left () (1 - slo:objective:ratio)
+      - record: slo:burn_rate:ratio_rate30m
+        expr: slo:sli_error:ratio_rate30m / on (slo) group_left () (1 - slo:objective:ratio)
+      - record: slo:burn_rate:ratio_rate1h
+        expr: slo:sli_error:ratio_rate1h / on (slo) group_left () (1 - slo:objective:ratio)
+      - record: slo:burn_rate:ratio_rate6h
+        expr: slo:sli_error:ratio_rate6h / on (slo) group_left () (1 - slo:objective:ratio)
+
+  # The 30 day budget (docs/slo.md sections 3 and 5). Every 5 minutes: the sum reads up to 30 days of
+  # samples, and the budget left moves slowly. Locally Prometheus keeps 7 days, so "30 days" means
+  # "since the data starts" (docs/slo.md section 6).
+  - name: slo-budget
+    interval: 5m
+    rules:
+      - record: slo:sli_error:ratio_rate30d
+        expr: |
+          1 - clamp_max(
+            sum_over_time(slo:good_events:rate5m[30d]) / (sum_over_time(slo:valid_events:rate5m[30d]) > 0),
+            1
+          )
+      - record: slo:burn_rate:ratio_rate30d
+        expr: slo:sli_error:ratio_rate30d / on (slo) group_left () (1 - slo:objective:ratio)
+      # 1 = the whole budget is left, 0 = spent, below 0 = overspent.
+      - record: slo:error_budget_remaining:ratio_rate30d
+        expr: 1 - slo:burn_rate:ratio_rate30d
 
   - name: slo-objectives
     rules:

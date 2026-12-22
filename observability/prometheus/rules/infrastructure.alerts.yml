@@ -1,0 +1,76 @@
+# Alerts on the hosts (node_exporter) and the containers (cAdvisor) (plan S4-03, section 6).
+# NodeExporterDown is not in the catalogue of plan section 6, but its third inhibition rule ("the
+# staging host does not answer, node_exporter down") needs an alert to inhibit with: while it fires,
+# the container alerts of the same env are inhibited (alertmanager.yml).
+# Tests: observability/prometheus/tests/infrastructure.alerts.test.yml.
+groups:
+  - name: host-alerts
+    rules:
+      - alert: NodeExporterDown
+        expr: up{job="node"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'The host {{ $labels.instance }} does not answer (node_exporter down)'
+          description: 'Prometheus cannot scrape node_exporter for 2 minutes: the machine is down or unreachable. Container alerts of {{ $labels.env }} are inhibited while this fires.'
+          runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/NodeExporterDown.md
+          dashboard_url: 'http://localhost:3001/d/flashmart-infrastructure?var-env={{ $labels.env }}'
+
+      # Linear forecast of the last hour: the file system is full within 4 hours.
+      - alert: HostDiskWillFillSoon
+        expr: |
+          predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|ramfs|squashfs|overlay|nsfs|fuse.*"}[1h], 4 * 3600) < 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Disk {{ $labels.mountpoint }} of {{ $labels.instance }} fills up within 4 hours'
+          description: 'At the pace of the last hour, {{ $labels.mountpoint }} has no space left within 4 hours.'
+          runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/HostDiskWillFillSoon.md
+          dashboard_url: 'http://localhost:3001/d/flashmart-infrastructure?var-env={{ $labels.env }}'
+
+      - alert: HostMemoryLow
+        expr: instance:node_memory_utilisation:ratio > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Less than 10% of the memory of {{ $labels.instance }} is available'
+          description: 'Available memory has been below 10% for 10 minutes ({{ $value | humanizePercentage }} in use); the kernel may kill a container.'
+          runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/HostMemoryLow.md
+          dashboard_url: 'http://localhost:3001/d/flashmart-infrastructure?var-env={{ $labels.env }}'
+
+      - alert: HostCpuHigh
+        expr: instance:node_cpu_utilisation:rate5m > 0.9
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'CPU of {{ $labels.instance }} above 90% for 15 minutes'
+          description: 'The host has been busy at {{ $value | humanizePercentage }} for 15 minutes; on a t4g instance this also spends CPU credits.'
+          runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/HostCpuHigh.md
+          dashboard_url: 'http://localhost:3001/d/flashmart-infrastructure?var-env={{ $labels.env }}'
+
+  - name: container-alerts
+    rules:
+      - alert: ContainerMemoryNearLimit
+        expr: name:container_memory_working_set_per_limit:ratio > 0.9
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Container {{ $labels.name }} uses {{ $value | humanizePercentage }} of its memory limit'
+          description: 'The working set of {{ $labels.name }} has been above 90% of its limit for 5 minutes; the kernel kills it at 100%.'
+          runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/ContainerMemoryNearLimit.md
+          dashboard_url: 'http://localhost:3001/d/flashmart-infrastructure?var-env={{ $labels.env }}'
+
+      - alert: ContainerRestarted
+        expr: name:container_start_time_seconds:changes10m > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Container {{ $labels.name }} restarted in the last 10 minutes'
+          description: '{{ $labels.name }} got a new start time {{ $value }} time(s) in 10 minutes: it crashed, was killed for memory, or failed its health check.'
+          runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/ContainerRestarted.md
+          dashboard_url: 'http://localhost:3001/d/flashmart-infrastructure?var-env={{ $labels.env }}'

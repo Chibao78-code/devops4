@@ -1,0 +1,318 @@
+# promtool test rules observability/prometheus/tests/services.alerts.test.yml (plan S4-03, S4-04)
+# Positive and negative cases of every alert in services.alerts.yml. One step is 1 minute.
+rule_files:
+  - ../rules/red.rules.yml
+  - ../rules/business.rules.yml
+  - ../rules/services.alerts.yml
+
+evaluation_interval: 30s
+
+tests:
+  - name: ServiceDown after 2 minutes, for the four services only
+    interval: 1m
+    input_series:
+      # api down from minute 2; worker down from minute 4 (only 1 minute at minute 5).
+      - series: 'up{env="local",service="api",job="api",instance="127.0.0.1:9702"}'
+        values: '1 1 0 0 0 0'
+      - series: 'up{env="local",service="worker",job="worker",instance="127.0.0.1:9703"}'
+        values: '1 1 1 1 0 0'
+      # Caddy and the exporters have no ServiceDown (ProbeFailed and PostgresDown cover them).
+      - series: 'up{env="local",service="caddy",job="caddy",instance="127.0.0.1:9480"}'
+        values: '0 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              env: local
+              service: api
+              job: api
+              instance: 127.0.0.1:9702
+            exp_annotations:
+              summary: 'api is down (127.0.0.1:9702)'
+              description: 'Prometheus cannot scrape api on 127.0.0.1:9702 for 2 minutes: the process is gone or its internal port does not answer.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/ServiceDown.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-service-overview?var-env=local&var-service=api'
+
+  - name: ProbeFailed after 3 minutes
+    interval: 1m
+    input_series:
+      - series: 'probe_success{env="local",service="blackbox-gateway",job="blackbox-gateway",instance="http://caddy:8080/"}'
+        values: '1 0 0 0 0 0'
+      # Failed twice, then fine again: no alert.
+      - series: 'probe_success{env="local",service="blackbox-gateway",job="blackbox-gateway",instance="http://caddy:8080/api/public/products"}'
+        values: '1 0 0 1 1 1'
+      - series: 'probe_success{env="local",service="blackbox-healthz",job="blackbox-healthz",instance="http://api:9402/healthz"}'
+        values: '1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ProbeFailed
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: ProbeFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              layer: app
+              env: local
+              service: blackbox-gateway
+              job: blackbox-gateway
+              instance: http://caddy:8080/
+            exp_annotations:
+              summary: 'Probe of http://caddy:8080/ fails'
+              description: 'blackbox_exporter has got no 2xx answer from http://caddy:8080/ for 3 minutes: buyers opening it get an error.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/ProbeFailed.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-slo?var-env=local'
+
+  - name: CheckoutLatencyHigh with traffic, not without
+    interval: 1m
+    input_series:
+      # 1 order per second, half of them within 1 s, all within 2.5 s: p95 = 2.35 s.
+      - series: 'http_server_request_duration_seconds_count{env="local",service="api",job="api",instance="api:9402",method="POST",route="/api/orders",status_code="201"}'
+        values: '0+60x30'
+      - series: 'http_server_request_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",method="POST",route="/api/orders",status_code="201",le="1.0"}'
+        values: '0+30x30'
+      - series: 'http_server_request_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",method="POST",route="/api/orders",status_code="201",le="2.5"}'
+        values: '0+60x30'
+      - series: 'http_server_request_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",method="POST",route="/api/orders",status_code="201",le="+Inf"}'
+        values: '0+60x30'
+      # Same latency in staging, but 0.2 orders per second: too little traffic.
+      - series: 'http_server_request_duration_seconds_count{env="staging",service="api",job="api",instance="api:9402",method="POST",route="/api/orders",status_code="201"}'
+        values: '0+12x30'
+      - series: 'http_server_request_duration_seconds_bucket{env="staging",service="api",job="api",instance="api:9402",method="POST",route="/api/orders",status_code="201",le="1.0"}'
+        values: '0+6x30'
+      - series: 'http_server_request_duration_seconds_bucket{env="staging",service="api",job="api",instance="api:9402",method="POST",route="/api/orders",status_code="201",le="2.5"}'
+        values: '0+12x30'
+      - series: 'http_server_request_duration_seconds_bucket{env="staging",service="api",job="api",instance="api:9402",method="POST",route="/api/orders",status_code="201",le="+Inf"}'
+        values: '0+12x30'
+    alert_rule_test:
+      # Pending for the first 10 minutes.
+      - eval_time: 8m
+        alertname: CheckoutLatencyHigh
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: CheckoutLatencyHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              layer: app
+              env: local
+              service: api
+              method: POST
+              route: /api/orders
+            exp_annotations:
+              summary: 'Checkout is slow: p95 of POST /api/orders is 2.35s'
+              description: 'The 95th percentile of POST /api/orders has been above 1 second for 10 minutes with at least 0.5 orders per second.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/CheckoutLatencyHigh.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-service-overview?var-env=local&var-service=api'
+
+  - name: InventoryOversold and OrdersStuckPendingPayment
+    interval: 1m
+    input_series:
+      - series: 'flashmart_inventory_oversold_units{env="local",service="worker",job="worker",instance="worker:9403",sku="FM-0001"}'
+        values: '0 0 3 3 3 3'
+      - series: 'flashmart_inventory_oversold_units{env="local",service="worker",job="worker",instance="worker:9403",sku="FM-0002"}'
+        values: '0 0 0 0 0 0'
+      - series: 'flashmart_orders_pending_stuck{env="local",service="worker",job="worker",instance="worker:9403"}'
+        values: '2x20'
+      - series: 'flashmart_orders_pending_stuck{env="staging",service="worker",job="worker",instance="worker:9403"}'
+        values: '1 1 1 1 1 0x15'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: InventoryOversold
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              env: local
+              service: worker
+              job: worker
+              instance: worker:9403
+              sku: FM-0001
+            exp_annotations:
+              summary: 'FM-0001 is oversold by 3 unit(s)'
+              description: 'Pending and paid orders of FM-0001 hold more units than its initial stock. Customers paid or may pay for goods that do not exist.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/InventoryOversold.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-business?var-env=local&var-sku=FM-0001'
+      - eval_time: 15m
+        alertname: OrdersStuckPendingPayment
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              layer: app
+              env: local
+              service: worker
+              job: worker
+              instance: worker:9403
+            exp_annotations:
+              summary: '2 order(s) stuck in pending_payment for more than 20 minutes'
+              description: 'Orders that should have expired or been paid still hold their stock: the order-expiry jobs or the payment callbacks do not arrive.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/OrdersStuckPendingPayment.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-business?var-env=local'
+
+  - name: CheckoutSuccessRateLow needs 20 orders
+    interval: 1m
+    input_series:
+      # local: 2 orders a minute, 1 paid. staging: same ratio, 0.5 orders a minute (15 in 30 min).
+      - series: 'flashmart_orders_created_total{env="local",service="api",job="api",instance="api:9402"}'
+        values: '0+2x60'
+      - series: 'flashmart_orders_paid_total{env="local",service="api",job="api",instance="api:9402"}'
+        values: '0+1x60'
+      - series: 'flashmart_orders_created_total{env="staging",service="api",job="api",instance="api:9402"}'
+        values: '0+0.5x60'
+      - series: 'flashmart_orders_paid_total{env="staging",service="api",job="api",instance="api:9402"}'
+        values: '0+0.25x60'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: CheckoutSuccessRateLow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: api
+              layer: app
+              env: local
+            exp_annotations:
+              summary: 'Only 50% of the orders are paid (30 minutes)'
+              description: 'Paid orders per created order over 30 minutes is below 80% with at least 20 orders: buyers cannot pay, or payments are not confirmed.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/CheckoutSuccessRateLow.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-business?var-env=local'
+
+  - name: PaymentProviderDegraded on errors, and PaymentCallbackDuplicates
+    interval: 1m
+    input_series:
+      # local: 30% of create_session calls fail. staging: 10%.
+      - series: 'flashmart_http_client_request_duration_seconds_count{env="local",service="api",job="api",instance="api:9402",target="payment-mock",operation="create_session",outcome="success"}'
+        values: '0+7x20'
+      - series: 'flashmart_http_client_request_duration_seconds_count{env="local",service="api",job="api",instance="api:9402",target="payment-mock",operation="create_session",outcome="error"}'
+        values: '0+3x20'
+      - series: 'flashmart_http_client_request_duration_seconds_count{env="staging",service="api",job="api",instance="api:9402",target="payment-mock",operation="create_session",outcome="success"}'
+        values: '0+9x20'
+      - series: 'flashmart_http_client_request_duration_seconds_count{env="staging",service="api",job="api",instance="api:9402",target="payment-mock",operation="create_session",outcome="timeout"}'
+        values: '0+1x20'
+      - series: 'flashmart_payment_callbacks_total{env="local",service="api",job="api",instance="api:9402",result="duplicate"}'
+        values: '0+6x20'
+      - series: 'flashmart_payment_callbacks_total{env="staging",service="api",job="api",instance="api:9402",result="duplicate"}'
+        values: '0+0x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: PaymentProviderDegraded
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: payment-mock
+              layer: app
+              env: local
+              target: payment-mock
+              operation: create_session
+            exp_annotations:
+              summary: 'The payment provider is degraded (create_session)'
+              description: 'Calls of the api to payment-mock to create a payment session fail more than 20% of the time or take more than 3 seconds at p95 (value 0.30).'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/PaymentProviderDegraded.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-dependencies?var-env=local'
+      - eval_time: 10m
+        alertname: PaymentCallbackDuplicates
+        exp_alerts:
+          - exp_labels:
+              severity: info
+              service: api
+              env: local
+              result: duplicate
+            exp_annotations:
+              summary: 'Duplicate payment callbacks arrive (0.10 per second)'
+              description: 'The provider sent the same callback more than once; the api recorded it once (idempotency). No action unless the rate keeps growing.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/PaymentCallbackDuplicates.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-business?var-env=local'
+
+  - name: QueueBacklog, JobsFailing and CdnContentStale
+    interval: 1m
+    input_series:
+      - series: 'flashmart_queue_oldest_waiting_seconds{env="local",service="worker",job="worker",instance="worker:9403",queue="email"}'
+        values: '0 100 400 460 520'
+      - series: 'flashmart_queue_oldest_waiting_seconds{env="local",service="worker",job="worker",instance="worker:9403",queue="order-paid"}'
+        values: '0 100 200 200 200'
+      - series: 'flashmart_queue_job_duration_seconds_count{env="local",service="worker",job="worker",instance="worker:9403",queue="email",status="failed"}'
+        values: '0+1x20'
+      - series: 'flashmart_queue_job_duration_seconds_count{env="local",service="worker",job="worker",instance="worker:9403",queue="order-paid",status="failed"}'
+        values: '0+0.4x20'
+      - series: 'flashmart_cdn_stale_seconds{env="staging",service="freshness",job="freshness",instance="monitoring:9405",object="home"}'
+        values: '0 400'
+      - series: 'flashmart_cdn_stale_seconds{env="staging",service="freshness",job="freshness",instance="monitoring:9405",object="product"}'
+        values: '0 100'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: QueueBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              layer: app
+              env: local
+              service: worker
+              job: worker
+              instance: worker:9403
+              queue: email
+            exp_annotations:
+              summary: 'Queue email: the oldest job has waited 8m 40s'
+              description: 'A job of email ready to run has waited more than 5 minutes: the worker is down, stuck or too slow.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/QueueBacklog.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-service-overview?var-env=local&var-service=worker'
+      - eval_time: 15m
+        alertname: JobsFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              layer: app
+              env: local
+              service: worker
+              queue: email
+            exp_annotations:
+              summary: 'Queue email: 10 jobs failed for good in 10 minutes'
+              description: 'More than 5 jobs of email used all their attempts in 10 minutes.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/JobsFailing.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-service-overview?var-env=local&var-service=worker'
+      - eval_time: 1m
+        alertname: CdnContentStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              layer: app
+              env: staging
+              service: freshness
+              job: freshness
+              instance: monitoring:9405
+              object: home
+            exp_annotations:
+              summary: 'CloudFront serves stale content for home (6m 40s)'
+              description: 'The content at the CDN differs from the origin for more than 5 minutes: buyers see an old price or stock.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/CdnContentStale.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-business?var-env=staging'
+
+  - name: SyntheticCheckoutFailing on the second failure in a row, resolved by a success
+    interval: 1m
+    input_series:
+      # Runs at minutes 0, 5, 10, 15 (each pushes for about a minute): fail, fail, fail, success.
+      - series: 'k6_flashmart_synthetic_checkout_consecutive_failures{env="local",service="synthetic-checkout",scenario="synthetic"}'
+        values: '1 _ _ _ _ 2 _ _ _ _ 3 _ _ _ _ 0'
+      # staging: one failure, then successes.
+      - series: 'k6_flashmart_synthetic_checkout_consecutive_failures{env="staging",service="synthetic-checkout",scenario="synthetic"}'
+        values: '1 _ _ _ _ 0 _ _ _ _ 0'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: SyntheticCheckoutFailing
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: SyntheticCheckoutFailing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              layer: app
+              env: local
+              service: synthetic-checkout
+              scenario: synthetic
+            exp_annotations:
+              summary: 'The synthetic checkout failed 2 times in a row'
+              description: 'k6 could not complete the purchase journey (products, order, payment, paid) in 2 runs in a row: a real buyer fails at the same step.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/SyntheticCheckoutFailing.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-slo?var-env=local'
+      - eval_time: 16m
+        alertname: SyntheticCheckoutFailing
+        exp_alerts: []

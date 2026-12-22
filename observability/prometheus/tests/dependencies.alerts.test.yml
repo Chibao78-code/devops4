@@ -1,0 +1,74 @@
+# promtool test rules observability/prometheus/tests/dependencies.alerts.test.yml (plan S4-03, S4-04)
+# Positive and negative cases of dependencies.alerts.yml. One step is 1 minute.
+rule_files:
+  - ../rules/dependencies.rules.yml
+  - ../rules/dependencies.alerts.yml
+
+evaluation_interval: 30s
+
+tests:
+  - name: PostgresDown and RedisDown after 1 minute
+    interval: 1m
+    input_series:
+      - series: 'pg_up{env="local",service="postgres",job="postgres",instance="127.0.0.1:29187"}'
+        values: '1 1 0 0 0'
+      # A blip of one scrape does not page.
+      - series: 'pg_up{env="staging",service="postgres",job="postgres",instance="app:9187"}'
+        values: '1 1 1 0 1'
+      - series: 'redis_up{env="local",service="redis",job="redis",instance="127.0.0.1:29121"}'
+        values: '1 0 0 0 0'
+      - series: 'redis_up{env="staging",service="redis",job="redis",instance="app:9121"}'
+        values: '1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: PostgresDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              env: local
+              service: postgres
+              job: postgres
+              instance: 127.0.0.1:29187
+            exp_annotations:
+              summary: 'PostgreSQL is down (local)'
+              description: 'postgres_exporter on 127.0.0.1:29187 cannot reach PostgreSQL for 1 minute. Orders, payments and admin changes fail; alerts of the application layer are inhibited while this fires.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/PostgresDown.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-dependencies?var-env=local'
+      - eval_time: 4m
+        alertname: RedisDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              env: local
+              service: redis
+              job: redis
+              instance: 127.0.0.1:29121
+            exp_annotations:
+              summary: 'Redis is down (local)'
+              description: 'redis_exporter on 127.0.0.1:29121 cannot reach Redis for 1 minute. The queue stops, the product cache falls back to PostgreSQL and the rate limiter fails open.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/RedisDown.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-dependencies?var-env=local'
+
+  - name: PostgresConnectionsNearLimit above 80% for 5 minutes
+    interval: 1m
+    input_series:
+      - series: 'pg_stat_database_numbackends{env="local",service="postgres",job="postgres",instance="pg:9187",datname="flashmart"}'
+        values: '85x10'
+      - series: 'pg_settings_max_connections{env="local",service="postgres",job="postgres",instance="pg:9187"}'
+        values: '100x10'
+      - series: 'pg_stat_database_numbackends{env="staging",service="postgres",job="postgres",instance="pg:9187",datname="flashmart"}'
+        values: '70x10'
+      - series: 'pg_settings_max_connections{env="staging",service="postgres",job="postgres",instance="pg:9187"}'
+        values: '100x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: PostgresConnectionsNearLimit
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              env: local
+            exp_annotations:
+              summary: 'PostgreSQL uses 85% of max_connections'
+              description: 'More than 80% of max_connections are in use for 5 minutes; new connections of the api and the worker will soon be refused.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/PostgresConnectionsNearLimit.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-dependencies?var-env=local'

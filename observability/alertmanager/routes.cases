@@ -1,0 +1,25 @@
+# Routing cases of alertmanager.yml (plan S4-05, S4-06), run by
+#   npm run check:alertmanager-routes -- --amtool <path to amtool>
+# One case per line: the receiver the alert must reach, then the labels of the alert. Each line runs
+#   amtool config routes test --config.file=observability/alertmanager/alertmanager.yml
+#     --verify.receivers=<receiver> <labels>
+# The labels are the ones the rules of observability/prometheus/rules put on the alert.
+
+# Critical and warning go to Telegram; their repeat interval differs (1h, 4h).
+telegram alertname=ServiceDown severity=critical env=local service=api job=api
+telegram alertname=PostgresDown severity=critical env=local service=postgres
+telegram alertname=CheckoutErrorBudgetBurnFast severity=critical env=local service=api layer=app slo=checkout_availability
+telegram alertname=QueueBacklog severity=warning env=local service=worker layer=app queue=email
+telegram alertname=AdminLoginFailuresHigh severity=warning env=local service=api category=security
+
+# Information only: shown on the dashboards, never sent.
+dashboard-only alertname=PaymentCallbackDuplicates severity=info env=local service=api result=duplicate
+
+# The heartbeat goes to healthchecks.io only, never to Telegram.
+healthchecks-heartbeat alertname=Watchdog severity=none env=local
+
+# Alertmanager failing to notify: the /fail URL of healthchecks.io, although it is critical.
+healthchecks-fail alertname=AlertmanagerNotificationsFailing severity=critical env=local integration=telegram
+
+# No severity (a rule without the label; check:alerts refuses it): the default receiver.
+telegram alertname=SomethingNew env=local

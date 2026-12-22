@@ -1,0 +1,74 @@
+# Multi-window, multi-burn-rate alerts on the SLOs (plan S4-02, section 6; docs/slo.md section 4;
+# Google SRE Workbook, "Alerting on SLOs", approach 6). Both windows must burn: the long one proves
+# enough budget is gone, the short one that it is still burning, so the alert resolves soon after the
+# fix. Browse covers browse_availability and browse_latency, checkout covers checkout_availability and
+# checkout_latency; the label slo says which one fires.
+# Labels of every alert (observability/README.md, "Alerts"): severity routes it (alertmanager.yml),
+# service and layer="app" let ServiceDown and PostgresDown inhibit it.
+# Tests: observability/prometheus/tests/slo.alerts.test.yml.
+groups:
+  - name: slo-alerts
+    rules:
+      - alert: BrowseErrorBudgetBurnFast
+        expr: |
+          slo:burn_rate:ratio_rate1h{slo=~"browse_.+"} > 14.4
+          and
+          slo:burn_rate:ratio_rate5m{slo=~"browse_.+"} > 14.4
+        for: 2m
+        labels:
+          severity: critical
+          service: api
+          layer: app
+        annotations:
+          summary: 'Browsing burns its error budget 14.4 times too fast ({{ $labels.slo }})'
+          description: 'Burn rate {{ $value | printf "%.1f" }} over 1 hour and above 14.4 over 5 minutes: 2% of the 30 day budget of {{ $labels.slo }} is gone in an hour.'
+          runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/BrowseErrorBudgetBurnFast.md
+          dashboard_url: 'http://localhost:3001/d/flashmart-slo?var-env={{ $labels.env }}'
+
+      - alert: BrowseErrorBudgetBurnSlow
+        expr: |
+          slo:burn_rate:ratio_rate6h{slo=~"browse_.+"} > 6
+          and
+          slo:burn_rate:ratio_rate30m{slo=~"browse_.+"} > 6
+        for: 15m
+        labels:
+          severity: warning
+          service: api
+          layer: app
+        annotations:
+          summary: 'Browsing burns its error budget 6 times too fast ({{ $labels.slo }})'
+          description: 'Burn rate {{ $value | printf "%.1f" }} over 6 hours and above 6 over 30 minutes: 5% of the 30 day budget of {{ $labels.slo }} is gone in 6 hours.'
+          runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/BrowseErrorBudgetBurnSlow.md
+          dashboard_url: 'http://localhost:3001/d/flashmart-slo?var-env={{ $labels.env }}'
+
+      - alert: CheckoutErrorBudgetBurnFast
+        expr: |
+          slo:burn_rate:ratio_rate1h{slo=~"checkout_.+"} > 14.4
+          and
+          slo:burn_rate:ratio_rate5m{slo=~"checkout_.+"} > 14.4
+        for: 2m
+        labels:
+          severity: critical
+          service: api
+          layer: app
+        annotations:
+          summary: 'Checkout burns its error budget 14.4 times too fast ({{ $labels.slo }})'
+          description: 'Burn rate {{ $value | printf "%.1f" }} over 1 hour and above 14.4 over 5 minutes for POST /api/orders: 2% of the 30 day budget of {{ $labels.slo }} is gone in an hour.'
+          runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/CheckoutErrorBudgetBurnFast.md
+          dashboard_url: 'http://localhost:3001/d/flashmart-slo?var-env={{ $labels.env }}'
+
+      - alert: CheckoutErrorBudgetBurnSlow
+        expr: |
+          slo:burn_rate:ratio_rate6h{slo=~"checkout_.+"} > 6
+          and
+          slo:burn_rate:ratio_rate30m{slo=~"checkout_.+"} > 6
+        for: 15m
+        labels:
+          severity: warning
+          service: api
+          layer: app
+        annotations:
+          summary: 'Checkout burns its error budget 6 times too fast ({{ $labels.slo }})'
+          description: 'Burn rate {{ $value | printf "%.1f" }} over 6 hours and above 6 over 30 minutes for POST /api/orders: 5% of the 30 day budget of {{ $labels.slo }} is gone in 6 hours.'
+          runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/CheckoutErrorBudgetBurnSlow.md
+          dashboard_url: 'http://localhost:3001/d/flashmart-slo?var-env={{ $labels.env }}'

@@ -1,0 +1,147 @@
+# promtool test rules observability/prometheus/tests/infrastructure.alerts.test.yml (plan S4-03, S4-04)
+# Positive and negative cases of infrastructure.alerts.yml. One step is 1 minute.
+rule_files:
+  - ../rules/infrastructure.rules.yml
+  - ../rules/infrastructure.alerts.yml
+
+evaluation_interval: 30s
+
+tests:
+  - name: NodeExporterDown, HostMemoryLow and HostCpuHigh
+    interval: 1m
+    input_series:
+      - series: 'up{env="staging",service="node",job="node",instance="app:9100"}'
+        values: '1 0 0 0 0'
+      - series: 'up{env="local",service="node",job="node",instance="node-exporter:9100"}'
+        values: '1 1 1 1 0'
+      # staging: 5% of the memory available; local: 50%.
+      - series: 'node_memory_MemAvailable_bytes{env="staging",service="node",job="node",instance="app:9100"}'
+        values: '200x20'
+      - series: 'node_memory_MemTotal_bytes{env="staging",service="node",job="node",instance="app:9100"}'
+        values: '4000x20'
+      - series: 'node_memory_MemAvailable_bytes{env="local",service="node",job="node",instance="node-exporter:9100"}'
+        values: '2000x20'
+      - series: 'node_memory_MemTotal_bytes{env="local",service="node",job="node",instance="node-exporter:9100"}'
+        values: '4000x20'
+      # staging: one CPU idle 3 s per minute (95% busy); local: idle 30 s per minute (50%).
+      - series: 'node_cpu_seconds_total{env="staging",service="node",job="node",instance="app:9100",cpu="0",mode="idle"}'
+        values: '0+3x20'
+      - series: 'node_cpu_seconds_total{env="local",service="node",job="node",instance="node-exporter:9100",cpu="0",mode="idle"}'
+        values: '0+30x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: NodeExporterDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              env: staging
+              service: node
+              job: node
+              instance: app:9100
+            exp_annotations:
+              summary: 'The host app:9100 does not answer (node_exporter down)'
+              description: 'Prometheus cannot scrape node_exporter for 2 minutes: the machine is down or unreachable. Container alerts of staging are inhibited while this fires.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/NodeExporterDown.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-infrastructure?var-env=staging'
+      - eval_time: 15m
+        alertname: HostMemoryLow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              env: staging
+              service: node
+              job: node
+              instance: app:9100
+            exp_annotations:
+              summary: 'Less than 10% of the memory of app:9100 is available'
+              description: 'Available memory has been below 10% for 10 minutes (95% in use); the kernel may kill a container.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/HostMemoryLow.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-infrastructure?var-env=staging'
+      - eval_time: 20m
+        alertname: HostCpuHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              env: staging
+              service: node
+              job: node
+              instance: app:9100
+            exp_annotations:
+              summary: 'CPU of app:9100 above 90% for 15 minutes'
+              description: 'The host has been busy at 95% for 15 minutes; on a t4g instance this also spends CPU credits.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/HostCpuHigh.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-infrastructure?var-env=staging'
+
+  - name: HostDiskWillFillSoon on the forecast of the last hour
+    interval: 1m
+    input_series:
+      # / loses 100 MB a minute with 10 GB left: full in 100 minutes. /data loses 1 MB a minute.
+      - series: 'node_filesystem_avail_bytes{env="staging",service="node",job="node",instance="app:9100",device="/dev/root",fstype="ext4",mountpoint="/"}'
+        values: '10000000000-100000000x90'
+      - series: 'node_filesystem_avail_bytes{env="staging",service="node",job="node",instance="app:9100",device="/dev/sdb",fstype="ext4",mountpoint="/data"}'
+        values: '10000000000-1000000x90'
+      # tmpfs is never forecast.
+      - series: 'node_filesystem_avail_bytes{env="staging",service="node",job="node",instance="app:9100",device="tmpfs",fstype="tmpfs",mountpoint="/run"}'
+        values: '1000000-10000x90'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: HostDiskWillFillSoon
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              env: staging
+              service: node
+              job: node
+              instance: app:9100
+              device: /dev/root
+              fstype: ext4
+              mountpoint: /
+            exp_annotations:
+              summary: 'Disk / of app:9100 fills up within 4 hours'
+              description: 'At the pace of the last hour, / has no space left within 4 hours.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/HostDiskWillFillSoon.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-infrastructure?var-env=staging'
+
+  - name: ContainerMemoryNearLimit and ContainerRestarted
+    interval: 1m
+    input_series:
+      - series: 'container_memory_working_set_bytes{env="staging",service="cadvisor",job="cadvisor",instance="app:8080",name="flashmart-api-1",compose_service="api"}'
+        values: '950x10'
+      - series: 'container_spec_memory_limit_bytes{env="staging",service="cadvisor",job="cadvisor",instance="app:8080",name="flashmart-api-1",compose_service="api"}'
+        values: '1000x10'
+      - series: 'container_memory_working_set_bytes{env="staging",service="cadvisor",job="cadvisor",instance="app:8080",name="flashmart-web-1",compose_service="web"}'
+        values: '500x10'
+      - series: 'container_spec_memory_limit_bytes{env="staging",service="cadvisor",job="cadvisor",instance="app:8080",name="flashmart-web-1",compose_service="web"}'
+        values: '1000x10'
+      # worker restarted at minute 3; web never.
+      - series: 'container_start_time_seconds{env="staging",service="cadvisor",job="cadvisor",instance="app:8080",name="flashmart-worker-1",compose_service="worker"}'
+        values: '1000 1000 1000 1200 1200 1200'
+      - series: 'container_start_time_seconds{env="staging",service="cadvisor",job="cadvisor",instance="app:8080",name="flashmart-web-1",compose_service="web"}'
+        values: '1000x5'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: ContainerMemoryNearLimit
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              env: staging
+              name: flashmart-api-1
+              compose_service: api
+            exp_annotations:
+              summary: 'Container flashmart-api-1 uses 95% of its memory limit'
+              description: 'The working set of flashmart-api-1 has been above 90% of its limit for 5 minutes; the kernel kills it at 100%.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/ContainerMemoryNearLimit.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-infrastructure?var-env=staging'
+      - eval_time: 5m
+        alertname: ContainerRestarted
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              env: staging
+              name: flashmart-worker-1
+              compose_service: worker
+            exp_annotations:
+              summary: 'Container flashmart-worker-1 restarted in the last 10 minutes'
+              description: 'flashmart-worker-1 got a new start time 1 time(s) in 10 minutes: it crashed, was killed for memory, or failed its health check.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/ContainerRestarted.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-infrastructure?var-env=staging'

@@ -78,6 +78,8 @@ export const IMAGE_READERS: Readonly<Record<string, EnvReader>> = {
   // Configured by flags and prometheus.yml; Prometheus reads no variable.
   prometheus: documentedEnv('prom/prometheus v3.17.0 (flags and prometheus.yml only)', []),
   'node-exporter': documentedEnv('prom/node-exporter v1.13.1 (flags only)', []),
+  // Flags and observability/blackbox/blackbox.yml only (plan S4-08).
+  blackbox: documentedEnv('prom/blackbox-exporter v0.30.0 (flags and blackbox.yml only)', []),
   cadvisor: documentedEnv('cAdvisor v0.61.1 (flags only)', []),
   // README and --help of 0.21.1. This setup uses the URI, user and password form of the data source.
   'postgres-exporter': documentedEnv(
@@ -97,6 +99,28 @@ export const IMAGE_READERS: Readonly<Record<string, EnvReader>> = {
     'redis_exporter v1.100.0 (README)',
     ['REDIS_USER', 'REDIS_PASSWORD', 'REDIS_PASSWORD_FILE'],
     ['REDIS_ADDR'],
+  ),
+  // k6 options of the pinned version (K6_*, docs of the prometheus-rw output) and the __ENV of
+  // loadtest/synthetic-checkout.js, lib/flashmart.js and synthetic-runner.sh (plan S4-11).
+  'synthetic-checkout': documentedEnv(
+    'grafana/k6 2.4.0 (K6_* options) and loadtest/synthetic-checkout.js, synthetic-runner.sh',
+    [
+      'APP_ENV',
+      'WEB_PAGES',
+      'K6_PROMETHEUS_RW_TREND_STATS',
+      'K6_PROMETHEUS_RW_PUSH_INTERVAL',
+      'SYNTHETIC_INTERVAL_SECONDS',
+      'SYNTHETIC_SCRIPT',
+    ],
+    ['BASE_URL', 'K6_PROMETHEUS_RW_SERVER_URL'],
+  ),
+  // Alertmanager reads no variable (flags and alertmanager.yml). The entrypoint of compose.yaml
+  // writes these three to the secret files alertmanager.yml names (bot_token_file, chat_id_file,
+  // url_file) and stops when one is empty (plan S4-05).
+  alertmanager: documentedEnv(
+    'prom/alertmanager v0.35.1 and the entrypoint in compose.yaml (secret files of alertmanager.yml)',
+    [],
+    ['TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID', 'HEALTHCHECKS_PING_URL'],
   ),
 };
 

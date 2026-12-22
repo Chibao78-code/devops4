@@ -137,7 +137,7 @@
       "id": 2,
       "type": "timeseries",
       "title": "SLI over 5 minutes",
-      "description": "Good events per valid event over 5 minutes (slo:sli:ratio_rate5m). Error budgets and burn rates come in Sprint 4 (S4-09).",
+      "description": "Good events per valid event over 5 minutes (slo:sli:ratio_rate5m). Error budgets and burn rates: dashboard FlashMart / SLO (S4-09).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"

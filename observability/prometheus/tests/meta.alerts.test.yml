@@ -1,0 +1,160 @@
+# promtool test rules observability/prometheus/tests/meta.alerts.test.yml (plan S4-03, S4-04, S4-06)
+# Positive and negative cases of meta.alerts.yml, with the self-metrics of Alertmanager 0.35.1, Loki
+# 3.7.11 and Alloy 1.23.0 as they were scraped on 22/12/2026 (observability/external-metrics.json).
+rule_files:
+  - ../rules/meta.rules.yml
+  - ../rules/meta.alerts.yml
+
+evaluation_interval: 30s
+
+tests:
+  # No input at all: Watchdog fires from the first evaluation and keeps firing.
+  - name: Watchdog always fires
+    interval: 1m
+    input_series: []
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: Watchdog
+        exp_alerts: &watchdog
+          - exp_labels:
+              severity: none
+            exp_annotations:
+              summary: 'Watchdog: the alerting pipeline is alive'
+              description: 'Always firing on purpose. Its heartbeat reaches healthchecks.io every minute; a missing heartbeat means Prometheus, Alertmanager or the network is down.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/Watchdog.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-meta-monitoring'
+      - eval_time: 3h
+        alertname: Watchdog
+        exp_alerts: *watchdog
+
+  - name: AlertmanagerNotificationsFailing after 5 minutes of failures
+    interval: 1m
+    input_series:
+      - series: 'alertmanager_notifications_failed_total{env="local",service="alertmanager",job="alertmanager",instance="alertmanager:9093",integration="telegram",reason="clientError"}'
+        values: '0+3x10'
+      - series: 'alertmanager_notifications_failed_total{env="local",service="alertmanager",job="alertmanager",instance="alertmanager:9093",integration="webhook",reason="clientError"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: AlertmanagerNotificationsFailing
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: AlertmanagerNotificationsFailing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              env: local
+              integration: telegram
+            exp_annotations:
+              summary: 'Alertmanager cannot deliver telegram notifications'
+              description: 'Notifications through telegram have failed for 5 minutes (0.050 failures per second): alerts may not reach anyone.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/AlertmanagerNotificationsFailing.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-meta-monitoring?var-env=local'
+
+  - name: LogPipelineErrors from Loki and Alloy self-metrics
+    interval: 1m
+    input_series:
+      # Loki refuses lines over the stream rate limit; a flat counter of another reason is history.
+      - series: 'loki_discarded_samples_total{env="local",service="loki",job="loki",instance="loki:3100",format="loki",policy="",reason="rate_limited",retention_hours="168",tenant="fake"}'
+        values: '0+6x10'
+      - series: 'loki_discarded_samples_total{env="local",service="loki",job="loki",instance="loki:3100",format="loki",policy="",reason="too_far_in_future",retention_hours="168",tenant="fake"}'
+        values: '1x10'
+      # Alloy gets 400 for some pushes; its 204 answers are fine.
+      - series: 'loki_write_request_duration_seconds_count{env="local",service="alloy",job="alloy",instance="alloy:12345",component_id="loki.write.loki",component_path="/flashmart.logs.default",host="loki:3100",status_code="400"}'
+        values: '0+2x10'
+      - series: 'loki_write_request_duration_seconds_count{env="local",service="alloy",job="alloy",instance="alloy:12345",component_id="loki.write.loki",component_path="/flashmart.logs.default",host="loki:3100",status_code="204"}'
+        values: '0+60x10'
+      - series: 'loki_write_dropped_entries_total{env="local",service="alloy",job="alloy",instance="alloy:12345",component_id="loki.write.loki",component_path="/flashmart.logs.default",host="loki:3100",reason="queue_is_full"}'
+        values: '0x10'
+      # Staging: Loki cannot be scraped at all.
+      - series: 'up{env="staging",service="loki",job="loki",instance="monitoring:3100"}'
+        values: '0x10'
+      - series: 'up{env="local",service="loki",job="loki",instance="loki:3100"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: LogPipelineErrors
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              env: local
+              service: loki
+              reason: rate_limited
+            exp_annotations:
+              summary: 'Log pipeline errors in loki (rate_limited)'
+              description: 'loki loses or cannot ship log lines (reason rate_limited) for 5 minutes: logs of the services are missing in Loki.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/LogPipelineErrors.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-telemetry-usage?var-env=local'
+          - exp_labels:
+              severity: warning
+              env: local
+              service: alloy
+              status_code: '400'
+              reason: http_400
+            exp_annotations:
+              summary: 'Log pipeline errors in alloy (http_400)'
+              description: 'alloy loses or cannot ship log lines (reason http_400) for 5 minutes: logs of the services are missing in Loki.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/LogPipelineErrors.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-telemetry-usage?var-env=local'
+          - exp_labels:
+              severity: warning
+              env: staging
+              service: loki
+              job: loki
+              instance: monitoring:3100
+              reason: down
+            exp_annotations:
+              summary: 'Log pipeline errors in loki (down)'
+              description: 'loki loses or cannot ship log lines (reason down) for 5 minutes: logs of the services are missing in Loki.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/LogPipelineErrors.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-telemetry-usage?var-env=staging'
+
+  - name: PrometheusTooManySeries and ScrapeSampleLimitHit
+    interval: 1m
+    input_series:
+      # local doubles its series at minute 60; staging grows by 20%.
+      - series: 'prometheus_tsdb_head_series{env="local",service="prometheus",job="prometheus",instance="localhost:9090"}'
+        values: '1000x60 2000x30'
+      - series: 'prometheus_tsdb_head_series{env="staging",service="prometheus",job="prometheus",instance="monitoring:9090"}'
+        values: '1000x60 1200x30'
+      # The fake target of S2-08: 5001 samples for a limit of 3000; the real api 440.
+      - series: 'scrape_samples_scraped{env="local",service="api",job="api",instance="127.0.0.1:19199"}'
+        values: '5001x5'
+      - series: 'scrape_sample_limit{env="local",service="api",job="api",instance="127.0.0.1:19199"}'
+        values: '3000x5'
+      - series: 'scrape_samples_scraped{env="local",service="api",job="api",instance="127.0.0.1:9702"}'
+        values: '440x5'
+      - series: 'scrape_sample_limit{env="local",service="api",job="api",instance="127.0.0.1:9702"}'
+        values: '3000x5'
+    alert_rule_test:
+      - eval_time: 65m
+        alertname: PrometheusTooManySeries
+        exp_alerts: []
+      - eval_time: 80m
+        alertname: PrometheusTooManySeries
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              env: local
+              service: prometheus
+              job: prometheus
+              instance: localhost:9090
+            exp_annotations:
+              summary: 'Prometheus has 2000 series, 50% more than an hour ago'
+              description: 'The number of series in the head grew by more than half within an hour: a new label with many values (game day GD-5) or many new targets.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/PrometheusTooManySeries.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-meta-monitoring?var-env=local'
+      - eval_time: 2m
+        alertname: ScrapeSampleLimitHit
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              env: local
+              service: api
+              job: api
+              instance: 127.0.0.1:19199
+            exp_annotations:
+              summary: 'Target 127.0.0.1:19199 of job api is over its sample_limit'
+              description: '127.0.0.1:19199 exposed 166.7% of its sample_limit: Prometheus refuses its scrapes, so its metrics are missing.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/ScrapeSampleLimitHit.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-meta-monitoring?var-env=local'

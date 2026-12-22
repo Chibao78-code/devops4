@@ -1,0 +1,16 @@
+# blackbox_exporter 0.30.0 (plan S4-08; architecture.md sections 3.3, 9.6). Prometheus jobs
+# blackbox-gateway and blackbox-healthz call /probe?module=http_2xx&target=<url>; the exporter fetches
+# the URL and reports probe_success, the status code and the duration of each phase.
+modules:
+  # A GET that must answer 2xx within 5 s, over IPv4 (the stack binds 127.0.0.1 and Compose
+  # networks are IPv4). Redirects are followed; TLS is verified (CloudFront on staging).
+  http_2xx:
+    prober: http
+    timeout: 5s
+    http:
+      method: GET
+      preferred_ip_protocol: ip4
+      ip_protocol_fallback: false
+      follow_redirects: true
+      headers:
+        User-Agent: flashmart-blackbox/0.30.0

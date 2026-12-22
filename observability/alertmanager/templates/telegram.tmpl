@@ -1,0 +1,16 @@
+{{/*
+  Telegram message of FlashMart alerts (plan S4-05), parse_mode HTML: every value from an alert goes
+  through html, because Telegram rejects a message with an unescaped < or &.
+  One message per group (alertname, env): the header, then each alert with its summary, description,
+  start time (UTC) and the links of its runbook and dashboard.
+*/}}
+{{ define "flashmart.telegram.message" -}}
+{{ if eq .Status "firing" }}🔥 <b>FIRING</b>{{ else }}✅ <b>RESOLVED</b>{{ end }} <b>{{ .CommonLabels.alertname | html }}</b>
+{{ with .CommonLabels.severity }}severity <b>{{ . | html }}</b>{{ end }}{{ with .CommonLabels.env }}, env <b>{{ . | html }}</b>{{ end }}{{ if gt (len .Alerts.Firing) 1 }}, {{ len .Alerts.Firing }} firing{{ end }}
+{{ range .Alerts }}
+{{ if eq .Status "firing" }}•{{ else }}◦{{ end }} {{ .Annotations.summary | html }}
+{{ .Annotations.description | html }}
+since {{ .StartsAt.UTC.Format "2006-01-02 15:04 UTC" }}{{ if eq .Status "resolved" }}, resolved {{ .EndsAt.UTC.Format "15:04 UTC" }}{{ end }}
+{{ with .Annotations.runbook_url }}<a href="{{ . | html }}">Runbook</a>{{ end }}{{ with .Annotations.dashboard_url }} · <a href="{{ . | html }}">Dashboard</a>{{ end }}
+{{ end -}}
+{{ end }}

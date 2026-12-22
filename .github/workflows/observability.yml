@@ -2,7 +2,8 @@
 # parts; plan S2-01 to S2-05). No path filter: architecture.md 10.1 wants this workflow required, and a
 # required check skipped by a path filter leaves the pull request waiting.
 # Sprint 3 adds Loki (-verify-config from the pinned image) and Alloy (fmt, validate and the redaction
-# test with the pinned release binary), Sprint 4 amtool check-config.
+# test with the pinned release binary), Sprint 4 amtool check-config and the routing cases (job
+# alertmanager-config) and the completeness of the alerts (npm run check:alerts).
 # promtool runs from the prometheus service of deploy/compose/compose.yaml: the pinned image and the
 # same mounts Prometheus has at run time (prometheus.yml, rules/, the mode's targets at targets/).
 name: Observability
@@ -73,6 +74,10 @@ jobs:
       # metric of every query and recording rule defined somewhere (packages/dev-tools/src/dashboards.ts).
       - name: Dashboards and rules use existing metrics
         run: npm run check:dashboards
+      # Every alert: known severity, summary, description, its own runbook in docs/runbooks, a
+      # dashboard_url to a dashboard in Git, and a promtool test that expects it to fire (S4-04, S4-07).
+      - name: Alerts are complete and tested
+        run: npm run check:alerts
 
   compose:
     name: compose-config
@@ -156,3 +161,37 @@ jobs:
       # processing (modules/flashmart.alloy): neither may come out (plan S3-04).
       - name: Redaction through pino and Alloy
         run: node packages/dev-tools/src/alloy-redaction.ts
+
+  alertmanager:
+    name: alertmanager-config
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      # Same version as the image prom/alertmanager of compose.yaml (docs/versions.md). SHA256 of
+      # alertmanager-0.35.1.linux-amd64.tar.gz in the sha256sums.txt of the release.
+      ALERTMANAGER_VERSION: 0.35.1
+      ALERTMANAGER_SHA256: 626bb9ae4486e14044705a6d6a0394f2ad8e3bf40df918f18f15b3d3775aa069
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # check-alertmanager-routes.ts imports no npm package: Node.js only, no npm ci.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: Download amtool (pinned, checksum checked)
+        run: |
+          set -euo pipefail
+          name="alertmanager-${ALERTMANAGER_VERSION}.linux-amd64"
+          curl -fsSL -o "$RUNNER_TEMP/am.tar.gz" \
+            "https://github.com/prometheus/alertmanager/releases/download/v${ALERTMANAGER_VERSION}/${name}.tar.gz"
+          echo "${ALERTMANAGER_SHA256}  $RUNNER_TEMP/am.tar.gz" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/am.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/$name/amtool" --version
+          echo "AMTOOL_BIN=$RUNNER_TEMP/$name/amtool" >> "$GITHUB_ENV"
+      # Configuration, inhibition rules, receivers and the Telegram template (plan S4-05).
+      - name: amtool check-config
+        run: '"$AMTOOL_BIN" check-config observability/alertmanager/alertmanager.yml'
+      # Every case of observability/alertmanager/routes.cases reaches the receiver it names.
+      - name: amtool config routes test
+        run: npm run check:alertmanager-routes
