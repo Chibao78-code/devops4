@@ -4,6 +4,19 @@
 groups:
   - name: meta-alerts
     rules:
+      # Dead man's switch (plan S4-06): always firing. Alertmanager sends it to healthchecks.io every
+      # minute and nowhere else; when the pings stop, healthchecks.io tells Telegram that Prometheus,
+      # Alertmanager or the way out is down (docs/setup/alert-channels.md section 6).
+      - alert: Watchdog
+        expr: vector(1)
+        labels:
+          severity: none
+        annotations:
+          summary: 'Watchdog: the alerting pipeline is alive'
+          description: 'Always firing on purpose. Its heartbeat reaches healthchecks.io every minute; a missing heartbeat means Prometheus, Alertmanager or the network is down.'
+          runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/Watchdog.md
+          dashboard_url: 'http://localhost:3001/d/flashmart-meta-monitoring'
+
       # Routed to the /fail URL of healthchecks.io instead of Telegram (alertmanager.yml): Telegram may
       # be the integration that fails.
       - alert: AlertmanagerNotificationsFailing
