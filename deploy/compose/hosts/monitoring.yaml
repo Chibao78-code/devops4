@@ -70,6 +70,29 @@ services:
           cpus: '1.0'
           memory: 768M
 
+  # S5-14: sign-in with GitHub (env driven). Enabled when GRAFANA_GITHUB_CLIENT_ID is set; the GitHub
+  # OAuth app has the callback http://localhost:3001/login/github (SSM port forwarding, docs/setup/aws.md).
+  # Roles come from JSON lists of GitHub logins, for example GRAFANA_GITHUB_ADMINS='["owner"]'.
+  # role_attribute_strict denies every login that is in none of the lists, so a GitHub account alone
+  # never gets in. Anonymous access and sign-up stay off (compose.yaml); the admin password login stays
+  # as the break-glass path.
+  grafana:
+    environment:
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-http://localhost:3001/}
+      GF_AUTH_ANONYMOUS_ENABLED: 'false'
+      GF_AUTH_GITHUB_ENABLED: ${GRAFANA_GITHUB_CLIENT_ID:+true}
+      GF_AUTH_GITHUB_CLIENT_ID: ${GRAFANA_GITHUB_CLIENT_ID:-}
+      GF_AUTH_GITHUB_CLIENT_SECRET: ${GRAFANA_GITHUB_CLIENT_SECRET:-}
+      GF_AUTH_GITHUB_SCOPES: user:email,read:org
+      GF_AUTH_GITHUB_ALLOW_SIGN_UP: 'true'
+      GF_AUTH_GITHUB_AUTO_LOGIN: 'false'
+      GF_AUTH_GITHUB_ROLE_ATTRIBUTE_STRICT: 'true'
+      GF_AUTH_GITHUB_ALLOW_ASSIGN_GRAFANA_ADMIN: 'false'
+      GF_AUTH_GITHUB_ROLE_ATTRIBUTE_PATH: >-
+        contains(`${GRAFANA_GITHUB_ADMINS:-[]}`, login) && 'Admin' ||
+        contains(`${GRAFANA_GITHUB_EDITORS:-[]}`, login) && 'Editor' ||
+        contains(`${GRAFANA_GITHUB_VIEWERS:-[]}`, login) && 'Viewer'
+
   synthetic-checkout:
     environment:
       APP_ENV: staging

@@ -9,7 +9,8 @@
 #   deploy/scripts/put-secrets.sh --list          # print the parameter names and exit
 # Piped stdin works too: one value per line, in the order of --list (or of the names given).
 #
-# An empty answer for a machine secret (marked "generated") stores a random 48-character value.
+# An empty answer for a machine secret (marked "generated") stores a random 48-character value; for an
+# optional one (Grafana GitHub sign-in) it leaves the parameter unchanged.
 # /flashmart/staging/origin_verify_secret is created by Terraform (CloudFront, S5-07), and
 # deployed_tag / previous_tag by deploy-staging.sh, so they are not asked here.
 # Needs: AWS CLI v2, jq, openssl. Region: AWS_REGION (default ap-southeast-1).
@@ -17,7 +18,8 @@ set -euo pipefail
 
 REGION="${AWS_REGION:-ap-southeast-1}"
 
-# name|description|mode   mode: generate = empty answer generates a value, required = must be typed
+# name|description|mode   mode: generate = empty answer generates a value, required = must be typed,
+#                        optional = empty answer skips the parameter
 PARAMETERS=(
   "/flashmart/staging/postgres_password|PostgreSQL password|generate"
   "/flashmart/staging/jwt_secret|JWT secret for admin login (at least 32 characters)|generate"
@@ -30,6 +32,11 @@ PARAMETERS=(
   "/flashmart/monitoring/telegram_chat_id|Telegram chat id of Alertmanager|required"
   "/flashmart/monitoring/grafana_admin_password|Grafana admin password|generate"
   "/flashmart/monitoring/healthchecks_ping_url|healthchecks.io ping URL of the watchdog|required"
+  "/flashmart/monitoring/grafana_github_client_id|Client id of the GitHub OAuth app of Grafana (S5-14)|optional"
+  "/flashmart/monitoring/grafana_github_client_secret|Client secret of the GitHub OAuth app of Grafana|optional"
+  "/flashmart/monitoring/grafana_github_admins|JSON list of GitHub logins with the Grafana Admin role, e.g. [\"owner\"]|optional"
+  "/flashmart/monitoring/grafana_github_editors|JSON list of GitHub logins with the Editor role|optional"
+  "/flashmart/monitoring/grafana_github_viewers|JSON list of GitHub logins with the Viewer role|optional"
 )
 
 die() {
@@ -80,6 +87,7 @@ for entry in "${selected[@]}"; do
   IFS='|' read -r name description mode <<<"$entry"
   hint=""
   [ "$mode" = "generate" ] && hint=" [empty = generated]"
+  [ "$mode" = "optional" ] && hint=" [empty = skip]"
   [ -n "$interactive" ] && printf '%s\n  %s%s: ' "$name" "$description" "$hint" >&2
 
   value=""
@@ -87,6 +95,10 @@ for entry in "${selected[@]}"; do
   [ -n "$interactive" ] && printf '\n' >&2
 
   if [ -z "$value" ]; then
+    if [ "$mode" = "optional" ]; then
+      printf 'skipped %s\n' "$name" >&2
+      continue
+    fi
     [ "$mode" = "generate" ] || die "$name is required"
     value=$(random_secret)
   fi
