@@ -1,0 +1,29 @@
+// Redaction test of the Alloy layer (plan S3-04): the lines of INPUT_FILE go through the processing
+// of modules/flashmart.alloy, as in docker.alloy and files.alloy, and loki.echo prints every
+// processed entry to the log of Alloy instead of sending it to Loki. Run by
+// packages/dev-tools/src/alloy-redaction.ts, which writes the input and reads the output.
+//   INPUT_FILE  the log file to read (required)
+import.file "flashmart" {
+	filename = file.path_join(module_path, "..", "modules", "flashmart.alloy")
+}
+
+flashmart.process "test" {
+	forward_to = [loki.echo.out.receiver]
+	env        = "test"
+}
+
+local.file_match "input" {
+	path_targets = [{
+		"__path__"  = sys.env("INPUT_FILE"),
+		"service"   = "redaction-test",
+		"container" = "redaction-test",
+	}]
+	sync_period = "1s"
+}
+
+loki.source.file "input" {
+	targets    = local.file_match.input.targets
+	forward_to = [flashmart.process.test.receiver]
+}
+
+loki.echo "out" { }

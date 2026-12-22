@@ -2,8 +2,29 @@
 
 | File | What |
 |---|---|
-| `compose.yaml` | PostgreSQL, Redis, Mailpit (always); with `--profile app` the whole app: migrate, api, worker, payment-mock, web, Caddy; with `--profile observability` Prometheus, Grafana, node_exporter, cAdvisor, postgres_exporter, redis_exporter |
+| `compose.yaml` | PostgreSQL, Redis, Mailpit (always); with `--profile app` the whole app: migrate, api, worker, payment-mock, web, Caddy; with `--profile dev` only the gateway (`caddy-dev`) in front of the apps on the host; with `--profile observability` Prometheus, Grafana, Loki, node_exporter, cAdvisor, postgres_exporter, redis_exporter |
 | `tools.yaml` | One-off tools with pinned versions: gitleaks, actionlint, k6 |
+
+## The dev profile: the gateway in Docker (architecture.md section 13, D39)
+
+In dev mode web, api, worker and payment-mock run on the host (`npm run dev ...`). The gateway can
+run as the Caddy binary (deploy/caddy/README.md) or, with `--profile dev`, as the service
+`caddy-dev`: the `caddy` service of the app profile (same image, Caddyfile, user, ports, healthcheck
+and limits) whose upstreams are `host.docker.internal:4000`, `:4002` and `:3000`, the default app
+ports. A test keeps the two services alike (`packages/dev-tools/test/compose-services.test.ts`).
+
+```powershell
+docker compose -f deploy/compose/compose.yaml --env-file .env --profile dev up -d --wait
+# with Prometheus and Grafana: add --profile observability (PROMETHEUS_MODE=dev scrapes
+# host.docker.internal:9180, which is this container's published metrics port)
+```
+
+- Same ports as the `caddy` service and the binary (`CADDY_HTTP_PORT`, `CADDY_METRICS_PORT`): never
+  with `--profile app` or with a Caddy binary running.
+- The apps on the host see Caddy's connections through Docker Desktop's forwarding. When the api
+  logs a client address that is not loopback for requests through `caddy-dev`, add that address to
+  `TRUSTED_PROXY_CIDRS` in `.env` (default: loopback only), otherwise the rate limit per IP counts
+  every request as one client.
 
 ## The observability profile (S2-01, S2-02, S2-04)
 
@@ -27,6 +48,7 @@ docker compose -f deploy/compose/compose.yaml --env-file .env --profile app --pr
 | cadvisor | `ghcr.io/google/cadvisor:v0.61.1` | 8088 | Privileged, as in cAdvisor's quick start; Prometheus keeps the `flashmart` project's containers only |
 | postgres-exporter | `quay.io/prometheuscommunity/postgres-exporter:v0.21.1` | 9187 | Connects as `POSTGRES_USER` |
 | redis-exporter | `oliver006/redis_exporter:v1.100.0` | 9121 | No healthcheck: the image has no shell |
+| loki | `grafana/loki:3.7.11` | 3100 | Monolithic, `observability/loki/loki.yaml`; logs in volume `loki-data`, kept 7 days (S3-01). No healthcheck: the image is distroless; `/ready` answers `ready` |
 
 Every service has a memory and CPU limit, restarts unless stopped and keeps at most 3 Docker log
 files of 10 MB, like the app profile. Deleting the `grafana-data` volume loses no dashboard: they
