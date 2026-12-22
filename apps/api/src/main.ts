@@ -17,7 +17,8 @@ import { createServer } from 'node:http';
 import { AdminAuth } from './admin-auth.ts';
 import { AdminProducts } from './admin-products.ts';
 import { createApp } from './app.ts';
-import { API_FAULTS, ApiChaos } from './chaos.ts';
+import { apiFaults, userIdLabel, variantFaults } from './chaos-variant.ts';
+import { ApiChaos } from './chaos.ts';
 import { Catalog } from './catalog.ts';
 import { ClientIpResolver } from './client-ip.ts';
 import { apiEnv } from './config.ts';
@@ -44,8 +45,10 @@ const db = createDatabase(pool);
 const redis = createRedis(config.REDIS_URL, logger);
 const apiMetrics = createApiMetrics(metrics.registry, pool);
 // Game day switches (architecture.md section 8): inert unless CHAOS_ENABLED=true outside production.
+// A game day image (CHAOS_VARIANT) starts with its switch on.
 const chaos = new Chaos({
-  faults: API_FAULTS,
+  faults: apiFaults(config.CHAOS_VARIANT),
+  initial: variantFaults(config.CHAOS_VARIANT),
   appEnv: config.APP_ENV,
   chaosEnabled: config.CHAOS_ENABLED,
   token: config.CHAOS_TOKEN,
@@ -55,6 +58,7 @@ const chaos = new Chaos({
 const apiChaos = new ApiChaos({ chaos, pool, logger });
 apiChaos.wrapRedis(redis);
 apiChaos.startMemoryLeak();
+const httpLabels = userIdLabel(config.CHAOS_VARIANT, metrics, chaos);
 // Jobs for the worker go to the same Redis as the cache (architecture.md section 6), added after
 // each transaction commits; a failure is logged and counted, never returned (TL decision D12).
 const jobs = new JobProducer({ connection: redis, logger, registry: metrics.registry });
@@ -110,6 +114,7 @@ const app = createApp({
   adminProducts: new AdminProducts({ db, redis, metrics: apiMetrics, logger, jobs }),
   clientIp: new ClientIpResolver(config.TRUSTED_PROXY_CIDRS, config.CLIENT_IP_HEADER),
   chaos: apiChaos,
+  ...(httpLabels === undefined ? {} : { httpLabels }),
 });
 const server = createServer(app);
 const internal = createInternalServer({ metrics, health, logger, chaos });

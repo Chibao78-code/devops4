@@ -1,6 +1,7 @@
 // api configuration from environment variables (.env locally, SSM Parameter Store on AWS).
 import { baseEnv } from '@flashmart/telemetry';
 import { z } from 'zod';
+import { CHAOS_VARIANTS } from './chaos-variant.ts';
 import { CLIENT_IP_HEADERS, DEFAULT_TRUSTED_PROXY_CIDRS, parseCidrList } from './client-ip.ts';
 import { databaseEnv } from './db/client.ts';
 
@@ -48,6 +49,8 @@ export const apiEnv = baseEnv.extend({
     }),
   /** The one header that carries the client IP behind a trusted proxy; staging: cloudfront-viewer-address. */
   CLIENT_IP_HEADER: z.enum(CLIENT_IP_HEADERS).default('x-forwarded-for'),
+  /** Set by the game day images only (build argument, src/chaos-variant.ts); unset everywhere else. */
+  CHAOS_VARIANT: z.enum(CHAOS_VARIANTS).optional(),
 });
 
 export type ApiConfig = z.output<typeof apiEnv>;

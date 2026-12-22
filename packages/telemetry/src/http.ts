@@ -57,10 +57,15 @@ export function requestContext() {
 export interface HttpTelemetryOptions {
   metrics: Metrics;
   logger: Logger;
+  /**
+   * Extra labels of the duration histogram, read when the request ends. Only the GD-5 game day image
+   * uses it (apps/api/src/chaos-variant.ts): ids as labels are forbidden (architecture.md 7.1).
+   */
+  extraLabels?: (req: RoutedRequest) => Record<string, string>;
 }
 
 /** Records `http_server_request_duration_seconds`, `http_server_active_requests` and the access log. */
-export function httpTelemetry({ metrics, logger }: HttpTelemetryOptions) {
+export function httpTelemetry({ metrics, logger, extraLabels }: HttpTelemetryOptions) {
   return (req: RoutedRequest, res: ServerResponse, next: Next): void => {
     const started = process.hrtime.bigint();
     const requestId = currentRequestId();
@@ -76,7 +81,10 @@ export function httpTelemetry({ metrics, logger }: HttpTelemetryOptions) {
       const status = res.writableFinished ? res.statusCode : CLIENT_CLOSED_STATUS;
       const method = methodLabel(req.method);
       const route = routeLabel(req);
-      metrics.httpServerDuration.observe({ method, route, status_code: String(status) }, seconds);
+      metrics.httpServerDuration.observe(
+        { method, route, status_code: String(status), ...extraLabels?.(req) },
+        seconds,
+      );
 
       const cfId = req.headers['x-amz-cf-id'];
       const fields = {

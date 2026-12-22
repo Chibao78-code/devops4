@@ -1,0 +1,125 @@
+# Game day images (architecture.md 10.1, plan 8.2 GD-3 and GD-5). Builds the four app images from a
+# chaos/* branch, the api with the build argument CHAOS_VARIANT (apps/api/src/chaos-variant.ts), and
+# pushes them to GHCR with one tag per run:
+#   ghcr.io/<owner>/flashmart-<app>:sha-xxxxxxx-oversell      GD-3, read-check-decrement checkout
+#   ghcr.io/<owner>/flashmart-<app>:sha-xxxxxxx-cardinality   GD-5, user_id label on the HTTP metric
+# Every app gets the tag because the staging host uses one IMAGE_TAG for all of them, so
+#   deploy/scripts/deploy-staging.sh sha-xxxxxxx-oversell
+# deploys the game day release like any other, and rollback-staging.sh returns to the previous tag.
+# Run by hand only, from the branch to build (the file must also be on main for GitHub to offer it):
+#   gh workflow run chaos-image.yml --ref chaos/gd3-oversell -f variant=oversell
+# Refuses main and every ref outside chaos/*: a game day image never comes from main. Not a required
+# check. The variants act only with CHAOS_ENABLED=true outside production (architecture.md section 8).
+name: chaos-image
+
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: Game day variant of the api (GD-3 oversell, GD-5 cardinality)
+        type: choice
+        required: true
+        options: [oversell, cardinality]
+      platform:
+        description: Platform of the images (the staging host is arm64)
+        type: choice
+        required: true
+        default: linux/arm64
+        options: [linux/arm64, linux/amd64]
+
+permissions: {}
+
+concurrency:
+  group: chaos-image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    name: refuse main and non-chaos refs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Only a chaos/* branch, never main
+        env:
+          REF: ${{ github.ref }}
+          VARIANT: ${{ inputs.variant }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          if [ "$REF" = refs/heads/main ] || [[ "$REF" != refs/heads/chaos/* ]]; then
+            echo "::error::chaos-image builds only from a chaos/* branch, never from main (got ${REF})"
+            exit 1
+          fi
+          case "$VARIANT" in oversell | cardinality) ;; *)
+            echo "::error::unknown variant ${VARIANT}"
+            exit 1
+            ;;
+          esac
+          case "$PLATFORM" in linux/arm64 | linux/amd64) ;; *)
+            echo "::error::unknown platform ${PLATFORM}"
+            exit 1
+            ;;
+          esac
+
+  build:
+    name: build ${{ matrix.app }} ${{ inputs.variant }}
+    needs: guard
+    # Native builds, like images.yml: arm64 runners are free for public repositories.
+    runs-on: ${{ inputs.platform == 'linux/amd64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        app: [api, worker, payment-mock, web]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Image name, tag and build arguments
+        id: image
+        env:
+          APP: ${{ matrix.app }}
+          VARIANT: ${{ inputs.variant }}
+        run: |
+          short="${GITHUB_SHA::7}"
+          {
+            echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/flashmart-${APP}"
+            echo "TAG=sha-${short}-${VARIANT}"
+            echo "VERSION=0.0.0-sha.${short}.${VARIANT}"
+          } >>"$GITHUB_ENV"
+          {
+            echo 'args<<EOF'
+            echo "VERSION=0.0.0-sha.${short}.${VARIANT}"
+            echo "GIT_SHA=${GITHUB_SHA}"
+            # Only the api has variants; the other images are the normal code of the branch.
+            if [ "$APP" = api ]; then
+              echo "CHAOS_VARIANT=${VARIANT}"
+            fi
+            echo 'EOF'
+          } >>"$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: apps/${{ matrix.app }}/Dockerfile
+          platforms: ${{ inputs.platform }}
+          build-args: ${{ steps.image.outputs.args }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ env.VERSION }}
+          tags: ${{ env.IMAGE }}:${{ env.TAG }}
+          push: true

@@ -278,3 +278,97 @@ describe('chaos switch oversell (local stand-in of the GD-3 image)', () => {
     assert.deepEqual(result, { created: FLASH_SALE_STOCK, available: 0, sold: FLASH_SALE_STOCK });
   });
 });
+
+describe('game day images (CHAOS_VARIANT, chaos-image.yml)', () => {
+  // The oversell tests above sold the flash sale stock.
+  before(() => resetOrders(on));
+
+  async function scrape(api: TestApi): Promise<string> {
+    return (await fetch(`${api.internalUrl}/metrics`)).text();
+  }
+
+  it('oversell starts with the switch on, logged and exported, and can be turned off', async () => {
+    const log = memoryLogger();
+    const api = await startApi({
+      chaos: { enabled: true, variant: 'oversell' },
+      logger: log.logger,
+      rateLimits,
+    });
+    try {
+      assert.equal(api.apiChaos.oversell(), true);
+      assert.deepEqual(
+        log.events('chaos.toggled').map((l) => [l['fault'], l['value']]),
+        [['oversell', 1]],
+      );
+      assert.match(await scrape(api), /^flashmart_chaos_fault_enabled\{fault="oversell"\} 1$/m);
+      assert.equal((await setFaults(api, { oversell: 0 })).status, 200);
+      assert.equal(api.apiChaos.oversell(), false);
+    } finally {
+      await api.close();
+    }
+  });
+
+  it('cardinality adds user_id = customer_ref to http_server_request_duration_seconds', async () => {
+    const api = await startApi({
+      chaos: { enabled: true, variant: 'cardinality' },
+      paymentBaseUrl: gateway.url,
+      rateLimits,
+    });
+    try {
+      const refs = ['gd5-ref-a', 'gd5-ref-b', 'gd5-ref-c'];
+      for (const ref of refs) {
+        const res = await fetch(`${api.url}/api/orders`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            customer_ref: ref,
+            items: [{ product_id: flash.id, quantity: 1 }],
+          }),
+        });
+        assert.equal(res.status, 201);
+      }
+      const text = await scrape(api);
+      for (const ref of refs) {
+        assert.match(
+          text,
+          new RegExp(
+            `^http_server_request_duration_seconds_count\\{.*user_id="${ref}".*\\} 1$`,
+            'm',
+          ),
+        );
+      }
+      // One more label set per customer: 3 customers, 3 times the series of the route.
+      const series = text.match(
+        /^http_server_request_duration_seconds_bucket\{.*route="\/api\/orders".*$/gm,
+      );
+      assert.equal(series?.length, refs.length * 12);
+      assert.match(
+        await scrape(api),
+        /^flashmart_chaos_fault_enabled\{fault="http_user_id_label"\} 1$/m,
+      );
+    } finally {
+      await api.close();
+      await resetOrders(on);
+    }
+  });
+
+  it('a variant is inert when chaos is disabled or APP_ENV is production', async () => {
+    for (const chaos of [
+      { enabled: false, variant: 'cardinality' as const },
+      { enabled: true, appEnv: 'production' as const, variant: 'cardinality' as const },
+      { enabled: false, variant: 'oversell' as const },
+    ]) {
+      const api = await startApi({ chaos, paymentBaseUrl: gateway.url, rateLimits });
+      try {
+        assert.equal(api.apiChaos.oversell(), false);
+        assert.equal((await order(api, flash.id)).status, 201);
+        const text = await scrape(api);
+        assert.doesNotMatch(text, /user_id=/);
+        assert.doesNotMatch(text, /^flashmart_chaos_fault_enabled\{[^}]*\} 1$/m);
+      } finally {
+        await api.close();
+      }
+    }
+    await resetOrders(on);
+  });
+});

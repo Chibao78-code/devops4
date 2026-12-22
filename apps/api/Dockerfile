@@ -17,15 +17,21 @@ RUN npm ci --omit=dev --workspace=@flashmart/api --ignore-scripts --no-audit --n
 FROM ${NODE_IMAGE}
 ARG VERSION=0.0.0-dev
 ARG GIT_SHA=unknown
+# Game day images only (.github/workflows/chaos-image.yml, apps/api/src/chaos-variant.ts): oversell
+# (GD-3) or cardinality (GD-5). Empty in every normal image, and the api reads empty as unset; a
+# variant still acts only with CHAOS_ENABLED=true outside production.
+ARG CHAOS_VARIANT=
 LABEL org.opencontainers.image.title="flashmart-api" \
       org.opencontainers.image.source="https://github.com/Chibao78-code/devops4" \
       org.opencontainers.image.version="${VERSION}" \
-      org.opencontainers.image.revision="${GIT_SHA}"
+      org.opencontainers.image.revision="${GIT_SHA}" \
+      io.flashmart.chaos-variant="${CHAOS_VARIANT}"
 # flashmart_build_info reads VERSION and GIT_SHA (architecture.md section 7.7). Inside the container
 # the service listens on every interface; Compose publishes the ports on 127.0.0.1 only.
 ENV NODE_ENV=production \
     VERSION=${VERSION} \
     GIT_SHA=${GIT_SHA} \
+    CHAOS_VARIANT=${CHAOS_VARIANT} \
     BIND_HOST=0.0.0.0 \
     PORT=4000 \
     INTERNAL_PORT=9402

@@ -18,7 +18,13 @@ import type { Pool } from 'pg';
 import { AdminAuth } from '../../src/admin-auth.ts';
 import { AdminProducts } from '../../src/admin-products.ts';
 import { createApp } from '../../src/app.ts';
-import { API_FAULTS, ApiChaos } from '../../src/chaos.ts';
+import {
+  apiFaults,
+  userIdLabel,
+  variantFaults,
+  type ChaosVariant,
+} from '../../src/chaos-variant.ts';
+import { ApiChaos } from '../../src/chaos.ts';
 import { Catalog } from '../../src/catalog.ts';
 import {
   ClientIpResolver,
@@ -131,7 +137,12 @@ export interface StartOptions {
    */
   wrapQueue?: (queue: QueueClient, name: QueueName) => QueueClient;
   /** CHAOS_ENABLED and APP_ENV of the test api; chaos is disabled by default, like in .env.example. */
-  chaos?: { enabled: boolean; appEnv?: 'local' | 'staging' | 'production' };
+  chaos?: {
+    enabled: boolean;
+    appEnv?: 'local' | 'staging' | 'production';
+    /** CHAOS_VARIANT of a game day image (src/chaos-variant.ts). */
+    variant?: ChaosVariant;
+  };
 }
 
 /** CHAOS_TOKEN of the test api: a fixture, not a real secret. */
@@ -147,8 +158,10 @@ export async function startApi(options: StartOptions = {}): Promise<TestApi> {
   }
   const apiMetrics = createApiMetrics(metrics.registry, pool);
   // The chaos switches like src/main.ts (disabled unless the test enables them).
+  const variant = options.chaos?.variant;
   const chaos = new Chaos({
-    faults: API_FAULTS,
+    faults: apiFaults(variant),
+    initial: variantFaults(variant),
     appEnv: options.chaos?.appEnv ?? 'local',
     chaosEnabled: options.chaos?.enabled ?? false,
     token: FIXTURE_CHAOS_TOKEN,
@@ -157,6 +170,7 @@ export async function startApi(options: StartOptions = {}): Promise<TestApi> {
   });
   const apiChaos = new ApiChaos({ chaos, pool, logger });
   apiChaos.wrapRedis(redis);
+  const httpLabels = userIdLabel(variant, metrics, chaos);
   // Real BullMQ queues on the test Redis, like src/main.ts: jobs land in Redis database 15.
   const { wrapQueue } = options;
   const jobs = new JobProducer({
@@ -212,6 +226,7 @@ export async function startApi(options: StartOptions = {}): Promise<TestApi> {
     adminProducts: new AdminProducts({ db, redis, metrics: apiMetrics, logger, jobs }),
     clientIp: new ClientIpResolver(trusted, options.clientIpHeader ?? 'x-forwarded-for'),
     chaos: apiChaos,
+    ...(httpLabels === undefined ? {} : { httpLabels }),
   });
   const server = createServer(app);
   const { port } = await listen(server, 0, '127.0.0.1');

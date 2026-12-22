@@ -21,6 +21,11 @@ export interface ChaosOptions {
   token: string | undefined;
   metrics: Metrics;
   logger: Logger;
+  /**
+   * Values set at start, e.g. by a game day image built with CHAOS_VARIANT. Applied (and logged as
+   * `chaos.toggled`) only when chaos is enabled; an invalid value stops the service.
+   */
+  initial?: Record<string, number>;
 }
 
 export type ChaosUpdate =
@@ -51,6 +56,12 @@ export class Chaos {
     for (const [name, fault] of Object.entries(this.#faults)) {
       this.#values.set(name, fault.off);
       this.#metrics.chaosFaultEnabled.set({ fault: name }, 0);
+    }
+    if (this.enabled && options.initial !== undefined) {
+      const result = this.update(options.initial);
+      if (!result.ok) {
+        throw new Error(`invalid initial chaos faults: ${result.problems.join('; ')}`);
+      }
     }
   }
 
