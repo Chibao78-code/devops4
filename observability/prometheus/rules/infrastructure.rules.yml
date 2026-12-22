@@ -17,12 +17,14 @@ groups:
         expr: node_load1 / count without (cpu, mode) (node_cpu_seconds_total{mode="idle"})
       - record: instance:node_memory_utilisation:ratio
         expr: 1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)
-      # Free space per mount point (0 to 1), real file systems only.
+      # Free space per mount point (0 to 1), real file systems only: no pseudo file systems and no
+      # Windows drive that Docker Desktop mounts into its VM with 9p or drvfs (BUG-010, D67). Same
+      # filter as HostDiskWillFillSoon and the node-exporter flags in deploy/compose.
       - record: instance_mountpoint:node_filesystem_avail_bytes:ratio
         expr: |
-          node_filesystem_avail_bytes{fstype!~"tmpfs|ramfs|squashfs|overlay|nsfs|fuse.*"}
+          node_filesystem_avail_bytes{fstype!~"tmpfs|ramfs|rootfs|squashfs|overlay|nsfs|9p|drvfs|fuse.*",mountpoint!~"/(mnt/host|run/desktop)(/.*)?"}
           /
-          node_filesystem_size_bytes{fstype!~"tmpfs|ramfs|squashfs|overlay|nsfs|fuse.*"}
+          node_filesystem_size_bytes{fstype!~"tmpfs|ramfs|rootfs|squashfs|overlay|nsfs|9p|drvfs|fuse.*",mountpoint!~"/(mnt/host|run/desktop)(/.*)?"}
       - record: instance:node_network_receive_bytes_excluding_lo:rate5m
         expr: sum without (device) (rate(node_network_receive_bytes_total{device!="lo"}[5m]))
       - record: instance:node_network_transmit_bytes_excluding_lo:rate5m

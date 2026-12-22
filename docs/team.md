@@ -1,6 +1,18 @@
 # Nhóm dự án FlashMart: quy tắc làm việc
 
-> Áp dụng từ 18/12/2026, thay cho mô hình ngày 17/12 (Dev team là workflow wf-coder, cùng nhiều sub-agent tạm). Cập nhật 21/12/2026: người dùng giữ vai trò PO, CEO và CTO; chuyển sang máy mới; tech lead được huy động thêm agent. Vai trò tổng quát ở [plan.md](plan.md) mục 2.1. Luật chung cho mọi agent ở [AGENTS.md](../AGENTS.md).
+> Áp dụng từ 18/12/2026, thay cho mô hình ngày 17/12 (Dev team là workflow wf-coder, cùng nhiều sub-agent tạm). Cập nhật 21/12/2026: người dùng giữ vai trò PO, CEO và CTO; chuyển sang máy mới; tech lead được huy động thêm agent. Vai trò tổng quát ở [plan.md](plan.md) mục 2.1. Luật chung cho mọi agent ở [AGENTS.md](../AGENTS.md). Cập nhật 22/12/2026: mục 0 tả cách team đã làm việc thật trong Sprint 1-7; mục 1-5 là thiết kế ban đầu, vẫn đúng về vai trò và việc được làm.
+
+## 0. Cách team đã làm việc thật (21-22/12/2026)
+
+- **Một agent mỗi lúc.** Tài khoản Kiro có giới hạn mức dùng, nên TL chạy từng thành viên một bằng sub-agent, không chạy song song nhiều dev như mục 3 dự tính. Agent làm tiết kiệm: chỉ đọc phần cần, lọc output lệnh.
+- **Lời giao việc là một brief.** Mỗi lượt có một file brief (việc, các bước, điều kiện xong) và một brief chung cho cả team (máy, cổng, luật). Brief và báo cáo bàn giao nằm ngoài repo, trong thư mục làm việc của team trên máy dev; phần cần giữ lâu dài được đưa vào repo: đặc tả (`docs/specs/`), báo cáo QA (`docs/qa/reports/`), nhật ký quyết định ([decisions.md](decisions.md)).
+- **Tên agent theo mảng việc:** `ba`, `dev-backend`, `dev-worker`, `dev-web`, `dev-infra`, `dev-obs`, `dev-alerting`, `dev-cloud`, `dev-chaos`, `dev-ext`, `dev-followups`, `tester`, `writer`. Mỗi agent có worktree `.worktrees/<agent>` và branch riêng (ví dụ `infra/sprint-5` của `dev-cloud`, `qa/sprint-1` của `tester`, `docs/sprint-7` của `writer`).
+- **Không hỏi owner.** Từ 22/12 owner giao mọi quyết định hướng đi cho TL (D40). Thành viên ghi câu hỏi vào báo cáo; TL quyết định và ghi vào [decisions.md](decisions.md) (D1-D68). Việc chỉ owner làm được nằm ở [plan.md](plan.md) mục 14.
+- **Commit sau từng bước, làm tiếp khi bị dừng (D41).** Máy khởi động lại (07:52 ngày 22/12) hoặc hết mức dùng thì agent dừng giữa chừng; lượt sau đọc log branch và báo cáo của mình rồi làm tiếp từ bước chưa commit.
+- **Cổng gộp (merge gate).** TL chỉ gộp branch của thành viên vào branch sprint sau khi tự chạy lại lint, typecheck, test, format:check và test tích hợp trên instance `tl` của riêng TL; commit gộp có dạng `merge: ... (<agent>)`. Branch sprint xếp chồng: `feat/sprint-1` (đã chứa `chore/agent-team`), rồi `feat/sprint-2` tới `feat/sprint-7`, mỗi branch tách từ branch trước; owner mở một PR cho mỗi branch sprint theo thứ tự đó (plan mục 14).
+- **Kiểm thử theo đợt.** Tester chạy 4 đợt (`docs/qa/reports/`): đợt 1-3 không có Docker (PostgreSQL, Redis, Mailpit, Prometheus, Grafana, Loki, Alloy bản portable chạy thẳng trên Windows), đợt 4 trên Docker Desktop. Bug được sửa trên branch follow-up rồi tester kiểm lại (vòng đời ở `docs/qa/test-strategy.md` mục 7.1).
+- **Branch game day không merge trước game day (D44):** `fix/gd1-redis-stock-gate`, `fix/gd2-payment-resilience`, `fix/gd3-stock-check-constraint`, `fix/gd5-forbidden-labels`.
+- **Docker đã có.** Owner cài Docker Desktop ngày 22/12/2026 (U-01); stack đầy đủ chạy theo `deploy/compose/README.md`. Cách chạy không Docker ở mục 6 vẫn dùng được cho test tích hợp.
 
 ## 1. Thành viên
 
@@ -103,7 +115,7 @@ Agent không nói chuyện trực tiếp với nhau, không nhớ gì từ lần
 
 ## 6. Môi trường dùng chung
 
-**Khi máy chưa có Docker (máy hiện tại, từ 21/12/2026).** PostgreSQL 18.7, Redis 8.12 và Mailpit chạy bằng bản portable, script `C:\Users\a\.flashmart-dev\infra.ps1` (ngoài repo, không cài gì vào hệ thống). Mỗi người chạy test tích hợp có một instance riêng, nên các lần chạy song song không xoá dữ liệu của nhau:
+**Không dùng Docker (cách team chạy từ 21/12/2026 tới đợt kiểm thử 3; máy đã có Docker Desktop từ 22/12).** PostgreSQL 18.7, Redis 8.12 và Mailpit chạy bằng bản portable, script `C:\Users\a\.flashmart-dev\infra.ps1` (ngoài repo, không cài gì vào hệ thống). Mỗi người chạy test tích hợp có một instance riêng, nên các lần chạy song song không xoá dữ liệu của nhau:
 
 | Instance | PostgreSQL | Redis | SMTP | Mailpit UI | Ai dùng |
 |---|---|---|---|---|---|
@@ -169,7 +181,7 @@ Mỗi agent kết thúc bằng một báo cáo bằng tiếng Việt (rút gọn
 
 ## 9. Giới hạn đã biết
 
-- Agent dừng khi cửa sổ chat của TL bị đóng hoặc máy khởi động lại. Vì vậy mỗi lần TL chỉ giao một task, và agent commit sau từng phần.
+- Agent dừng khi cửa sổ chat của TL bị đóng, máy khởi động lại hoặc tài khoản hết mức dùng. Vì vậy mỗi lần TL chỉ chạy một agent, và agent commit sau từng bước rồi làm tiếp theo D41 (mục 0).
 - Lớp chặn với agent, đã kiểm ngày 18/12/2026 bằng agent `ba`: hook chặn lệnh nguy hiểm có chạy cho lệnh shell của agent, và luật cấm ghi trong file agent có hiệu lực (thông báo có `Source: subagent-profile`). `AGENTS.md` được Kiro tự nạp cho mọi agent, nên file agent chỉ khai báo thêm `docs/team.md`.
 - Hook dò theo chữ trong lệnh, nên chặn cả lệnh chỉ in ra một chuỗi khớp luật, kể cả commit message trong `git commit -m`. Trong lệnh shell và commit message, không ghi tên lệnh nguy hiểm, `.kiro/hooks`, `guard-config.json` hay `permissions.yaml`; tả bằng lời thường.
 - Không chạy `/goal` hay workflow khác song song với team này, để hai bên không cùng sửa một phần code.

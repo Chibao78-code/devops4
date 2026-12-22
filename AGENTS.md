@@ -6,17 +6,19 @@ Quy tắc cho mọi AI coding agent làm việc trong dự án FlashMart Observa
 
 Người dùng yêu cầu khác trong chat thì làm theo người dùng. Riêng các mục "Không bao giờ" ở mục 6: nêu rủi ro, đưa lệnh chính xác, và chỉ làm khi người dùng xác nhận lại rõ ràng.
 
-**Agent trong team** (`ba`, `dev`, `tester` và các agent tech lead huy động thêm, xem [docs/team.md](docs/team.md)) không hỏi người dùng trực tiếp. Gặp việc thuộc mục "Hỏi trước" thì dừng việc đó và ghi vào báo cáo bàn giao cho tech lead. Tech lead tự quyết trong phạm vi plan và ADR, hỏi người dùng (PO) câu hỏi nghiệp vụ, và hỏi người dùng (CTO) việc nằm ngoài plan. Lời giao việc của tech lead có thể cho phép trước một việc cụ thể, ví dụ thêm một dependency đã có trong plan.
+**Agent trong team** (`ba`, `dev`, `tester` và các agent tech lead huy động thêm, xem [docs/team.md](docs/team.md)) không hỏi người dùng trực tiếp. Gặp việc thuộc mục "Hỏi trước" thì dừng việc đó và ghi vào báo cáo bàn giao cho tech lead. Tech lead tự quyết trong phạm vi plan và ADR. Từ 22/12/2026 người dùng giao luôn câu hỏi nghiệp vụ và việc nằm ngoài plan cho tech lead (D40); chỉ việc cần tài khoản, tiền, máy hoặc thao tác publish của người dùng mới chờ người dùng ([docs/plan.md](docs/plan.md) mục 14). Tech lead ghi mọi quyết định vào [docs/decisions.md](docs/decisions.md). Lời giao việc của tech lead (một brief cho mỗi lượt) có thể cho phép trước một việc cụ thể, ví dụ thêm một dependency đã có trong plan.
+
+Trong bản 1, team chạy từng agent một (tài khoản có giới hạn mức dùng), mỗi agent trong worktree riêng, commit sau từng bước và đọc lại log branch cùng báo cáo của mình để làm tiếp khi bị dừng (D41). Tech lead chỉ gộp branch vào branch sprint sau khi tự chạy lại các lệnh kiểm tra. Chi tiết ở [docs/team.md](docs/team.md) mục 0.
 
 ## 1. Dự án và phạm vi
 
-- **Dự án:** FlashMart là một shop flash sale nhỏ, làm hệ thống đích cho một stack observability kiểu production: Prometheus, Grafana, Loki, Alloy, Alertmanager, staging trên AWS và các game day mô phỏng sự cố. Đây là dự án cho CV ("Project 4: Build an Observability Stack"). Hiện đang ở Sprint 1 (app MVP).
+- **Dự án:** FlashMart là một shop flash sale nhỏ, làm hệ thống đích cho một stack observability kiểu production: Prometheus, Grafana, Loki, Alloy, Alertmanager, staging trên AWS và các game day mô phỏng sự cố. Đây là dự án cho CV ("Project 4: Build an Observability Stack"). Code của Sprint 1-6 và phần mở rộng (tracing, dashboard DORA) đã xong và đã kiểm ở máy local, gồm một đợt trên Docker Desktop; còn lại là chạy trên AWS, game day, kênh alert thật, video và báo cáo chi phí (plan mục 5 và 14).
 - **Người dùng:** sinh viên năm cuối ngành Kỹ thuật phần mềm, đang chuyển sang DevOps/Cloud. Đã biết code. Cần giải thích kỹ phần DevOps, cloud và observability: khái niệm, vì sao làm vậy, câu hỏi phỏng vấn liên quan.
 - **Stack:**
   - Node.js 26.15.0 (`.nvmrc`), npm 11.21.3, npm workspaces. TypeScript 6.0.3 chạy trực tiếp bằng `node`, không có bước build.
   - Express 5.3.0, zod 4.6.7, Drizzle ORM 0.45.4 với `pg` 8.23.1, ioredis 6.2.0, pino 10.4.0, `@prometheus-io/client` 0.16.1.
   - PostgreSQL 18.7, Redis 8.8.6, Mailpit 1.35.1 chạy bằng Docker Compose (`deploy/compose/compose.yaml`).
-  - Sắp thêm theo plan: BullMQ (worker), Next.js (web), Caddy, k6, rồi Prometheus, Grafana, Loki, Alloy, Alertmanager và Terraform trên AWS `ap-southeast-1`. Phiên bản image và công cụ đã chốt ở [docs/versions.md](docs/versions.md).
+  - Đã có: BullMQ (worker), Next.js (web), Caddy, k6, Prometheus, Grafana, Loki, Alloy, Alertmanager, Tempo, và Terraform cho AWS `ap-southeast-1`. Phiên bản image và công cụ đã chốt ở [docs/versions.md](docs/versions.md).
 - **Tài liệu đọc trước khi làm:** [docs/plan.md](docs/plan.md) (task và acceptance criteria), [docs/architecture.md](docs/architecture.md), [docs/adr/](docs/adr/), đặc tả trong `docs/specs/`, [docs/team.md](docs/team.md), [CONTRIBUTING.md](CONTRIBUTING.md).
 - **Thư mục thuộc dự án:** chỉ thư mục gốc của repo này (repo GitHub `Chibao78-code/devops4`; trên máy hiện tại là `C:\Users\a\Downloads\New folder\devops4`), gồm `apps/`, `packages/`, `deploy/`, `docs/`, `.github/`, `.kiro/` và worktree của team trong `.worktrees/`.
 - **Ngoài phạm vi, không đọc, không ghi, không chạy lệnh:**

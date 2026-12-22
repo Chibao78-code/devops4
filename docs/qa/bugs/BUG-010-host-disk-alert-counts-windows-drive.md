@@ -2,7 +2,7 @@
 
 | Trường | Giá trị |
 |---|---|
-| Trạng thái | Mới (xem test-strategy.md mục 7.1) |
+| Trạng thái | Đã sửa (D67, branch `docs/sprint-7`: lọc `fstype` 9p, drvfs, rootfs và mountpoint `/mnt/host`, `/run/desktop` ở cờ node-exporter, `HostDiskWillFillSoon` và recording rule; case promtool mới trong `infrastructure.alerts.test.yml`); chờ tester chạy lại trên Docker Desktop |
 | Severity | S4: chỉ ở local (Docker Desktop); staging và monitoring host là EC2, không có mount 9p. Alert nhân 5 và đo một ổ đĩa mà README nói không đo |
 | Priority đề xuất | P3 (TL chốt) |
 | Task, AC | S2-02 (node_exporter), S4 (alert hạ tầng), `deploy/compose/README.md` bảng observability: node-exporter "Measures Docker Desktop's Linux VM, not Windows" |

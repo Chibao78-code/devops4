@@ -1,4 +1,6 @@
-# Sprint 0: theo dõi task
+# Sprint 0: theo dõi task (lịch sử)
+
+> **Tài liệu lịch sử, không còn cập nhật.** Đây là bản theo dõi Sprint 0 ngày 17/12/2026, giữ lại để tra cứu. Trạng thái hiện tại của mọi task (Sprint 0 tới Sprint 7) nằm ở cột "Trạng thái" trong [plan.md](plan.md) mục 5; việc còn lại của owner ở [plan.md](plan.md) mục 14.
 
 > Cập nhật: 17/12/2026. Danh sách task và acceptance criteria lấy từ [plan.md](plan.md) mục 5, Sprint 0.
 > Một task chỉ được đánh dấu `[x]` khi acceptance criteria đã được kiểm chứng bằng lệnh chạy thật. Phần đã làm nhưng chưa kiểm chứng được ghi ở cột "Còn lại".

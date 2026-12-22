@@ -733,6 +733,9 @@ services:
 
   # The host. On Docker Desktop that is its Linux VM, not Windows (architecture.md section 13). Not
   # in the host network, so network metrics are the container's own; staging can use host mode.
+  # The file system flags leave out pseudo file systems and the Windows drives Docker Desktop
+  # mounts into its VM (9p, drvfs, /mnt/host, /run/desktop; BUG-010). fs-types-exclude replaces
+  # the default list of node_exporter v1.13.1, so it repeats that list and adds to it.
   node-exporter:
     <<: *observability-service
     image: prom/node-exporter:v1.13.1
@@ -740,7 +743,8 @@ services:
       - --path.procfs=/host/proc
       - --path.sysfs=/host/sys
       - --path.rootfs=/rootfs
-      - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)
+      - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc|mnt/host|run/desktop)($$|/)
+      - --collector.filesystem.fs-types-exclude=^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|erofs|sysfs|tracefs|tmpfs|ramfs|rootfs|9p|drvfs|fuse.*)$$
     volumes:
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro

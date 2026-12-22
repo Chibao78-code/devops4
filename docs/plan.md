@@ -166,24 +166,26 @@ Sprint 0 bắt đầu ngay khi bạn duyệt plan.
 
 ## 5. Chi tiết từng sprint
 
+Cột "Trạng thái" cập nhật ngày 22/12/2026 theo các báo cáo kiểm thử trong `docs/qa/reports/`: "Xong" là đã làm và đã kiểm ở máy local (có Docker từ đợt 4); "Xong, chờ chạy trên AWS" là code, script và tài liệu đã có, việc nghiệm thu cần staging hoặc monitoring host; "Việc của PO" là cần tài khoản, tiền hoặc thao tác của bạn (thứ tự ở mục 14).
+
 ### Sprint 0: Nền móng (3 ngày)
 
 Mục tiêu: repo và quy trình sẵn sàng để làm việc như ở công ty.
 
-| ID | Việc | Acceptance criteria | Trạng thái (17/12/2026) |
+| ID | Việc | Acceptance criteria | Trạng thái (22/12/2026) |
 |---|---|---|---|
-| S0-01 | Tạo repo GitHub public `flashmart-observability`, bật branch protection cho `main` | Không push thẳng vào `main` được | **Chưa làm xong.** Đã có repo Git ở máy và script tạo repo (chạy thử `--dry-run` được). Lý do: cần bạn đăng nhập `gh` và đồng ý tạo repo public, push, bật branch protection; bạn chưa có thời gian |
-| S0-02 | Tạo GitHub Project, label, issue cho Sprint 0 và Sprint 1 | Board đủ cột, issue có acceptance criteria | **Chưa làm xong.** Đã có sẵn 10 label, 5 cột và 24 issue (chạy thử được). Lý do: cần đăng nhập `gh` và bạn đồng ý tạo trên GitHub |
-| S0-03 | Khung monorepo: npm workspaces, TypeScript, ESLint, Prettier, `.editorconfig`, `.gitattributes`, `.gitignore`, `.env.example` | `npm run lint` và `npm run typecheck` chạy được | **Xong.** Lint và typecheck chạy được (commit `ecfa76a`) |
-| S0-04 | `CONTRIBUTING.md`, PR template, issue template, `CODEOWNERS`, LICENSE | PR đầu tiên dùng template | **Chưa làm xong.** Đã đủ file (commit `f11254d`). Lý do: `CODEOWNERS` chưa có username GitHub; chưa mở được PR đầu tiên vì repo chưa có trên GitHub |
-| S0-05 | Viết ADR 0001 đến 0005 (mục 11) | ADR được merge | **Chưa làm xong.** Đã viết đủ 5 ADR (commit `eca7e78`). Lý do: tiêu chí là "ADR được merge", mà chưa có PR để merge |
-| S0-06 | Compose cho PostgreSQL, Redis, Mailpit: healthcheck, volume, giới hạn RAM, chỉ bind `127.0.0.1` | Mọi container ở trạng thái `healthy` | **Xong.** Cả 3 container `healthy` (commit `ae2b8e1`) |
-| S0-07 | CI khung: lint, typecheck, quét secret bằng gitleaks | PR đầu tiên có check pass | **Chưa làm xong.** Đã có workflow CI, mọi bước chạy pass ở máy (commit `aa3c674`). Lý do: tiêu chí cần check pass trên một PR thật ở GitHub, mà repo chưa có |
-| S0-08 | Chốt phiên bản cụ thể cho mọi image và công cụ; kiểm tra image nào có bản arm64 | Không image nào dùng tag `latest` | **Xong.** Cả 5 image đều chốt phiên bản, không dùng `latest` (commit `8e68f65`) |
-| S0-09 | Cài Ubuntu WSL, bật WSL integration; xử lý execution policy | `docker version` chạy được trong Ubuntu | **Chưa làm xong.** Đã cài Ubuntu 24.04.5 và đặt làm distro mặc định. Lý do: còn ba việc bạn phải tự làm: tạo user Linux; bật WSL integration (Docker Desktop có thể khởi động lại, làm dừng các container Splitly đang chạy); chọn cách xử lý execution policy |
-| S0-10 | Tạo Telegram bot (qua BotFather) và group nhận alert; tạo tài khoản healthchecks.io | Có bot token và chat ID, lưu ngoài Git | **Chưa làm.** Đã có hướng dẫn và lệnh kiểm tra (commit `f6099ea`). Lý do: bot, group và tài khoản healthchecks.io phải tạo bằng tài khoản của bạn, token không được gửi qua chat; bạn chưa có thời gian |
+| S0-01 | Tạo repo GitHub public `flashmart-observability`, bật branch protection cho `main` | Không push thẳng vào `main` được | Việc của PO: repo đã public (`Chibao78-code/devops4`); còn bật branch protection (mục 14) |
+| S0-02 | Tạo GitHub Project, label, issue cho Sprint 0 và Sprint 1 | Board đủ cột, issue có acceptance criteria | Việc của PO: script `npm run github:bootstrap` có sẵn 10 label, 5 cột, 24 issue và chạy `--dry-run` được; cần `gh` đăng nhập (mục 14) |
+| S0-03 | Khung monorepo: npm workspaces, TypeScript, ESLint, Prettier, `.editorconfig`, `.gitattributes`, `.gitignore`, `.env.example` | `npm run lint` và `npm run typecheck` chạy được | Xong (commit `ecfa76a`) |
+| S0-04 | `CONTRIBUTING.md`, PR template, issue template, `CODEOWNERS`, LICENSE | PR đầu tiên dùng template | Việc của PO: đủ file (commit `f11254d`), `CODEOWNERS` là `@Chibao78-code`; PR của các branch sprint dùng template (mục 14) |
+| S0-05 | Viết ADR 0001 đến 0005 (mục 11) | ADR được merge | Xong: 5 ADR merge qua PR #1 (17/12) |
+| S0-06 | Compose cho PostgreSQL, Redis, Mailpit: healthcheck, volume, giới hạn RAM, chỉ bind `127.0.0.1` | Mọi container ở trạng thái `healthy` | Xong (commit `ae2b8e1`) |
+| S0-07 | CI khung: lint, typecheck, quét secret bằng gitleaks | PR đầu tiên có check pass | Xong: CI của PR #1 xanh |
+| S0-08 | Chốt phiên bản cụ thể cho mọi image và công cụ; kiểm tra image nào có bản arm64 | Không image nào dùng tag `latest` | Xong (commit `8e68f65`) |
+| S0-09 | Cài Ubuntu WSL, bật WSL integration; xử lý execution policy | `docker version` chạy được trong Ubuntu | Việc của PO: Docker Desktop đã cài (U-01, đợt kiểm thử 4 chạy cả stack bằng Docker); còn tạo user Linux và bật WSL integration nếu muốn gọi `docker` trong Ubuntu |
+| S0-10 | Tạo Telegram bot (qua BotFather) và group nhận alert; tạo tài khoản healthchecks.io | Có bot token và chat ID, lưu ngoài Git | Việc của PO: hướng dẫn ở `docs/setup/alert-channels.md` (mục 14) |
 
-**Tình trạng Sprint 0 (cập nhật 21/12/2026):** xong 5/10 (S0-03, S0-05, S0-06, S0-07, S0-08). Repo đã public trên GitHub (`Chibao78-code/devops4`), PR #1 đã merge ngày 17/12, CI của PR #1 xanh. Năm task còn lại đều cần tài khoản hoặc thao tác của bạn; danh sách và cách làm ở mục 14. [tasks.md](tasks.md) là bản theo dõi ngày 17/12, giữ lại để tra cứu.
+**Tình trạng Sprint 0 (cập nhật 22/12/2026):** xong 5/10 (S0-03, S0-05, S0-06, S0-07, S0-08). Repo đã public trên GitHub (`Chibao78-code/devops4`), PR #1 đã merge ngày 17/12, CI của PR #1 xanh, Docker Desktop đã cài (U-01). Năm task còn lại đều cần tài khoản hoặc thao tác của bạn; thứ tự làm ở mục 14. [tasks.md](tasks.md) là bản theo dõi ngày 17/12, chỉ còn giá trị lịch sử.
 
 Quyết định còn chờ bạn:
 
@@ -200,113 +202,113 @@ Bạn sẽ học: Git flow, Conventional Commits, Docker Compose (service, volum
 
 Mục tiêu: luồng mua hàng chạy đủ trên local, app được viết đúng các quy ước vận hành.
 
-| ID | Việc | Acceptance criteria |
-|---|---|---|
-| S1-01 | `packages/telemetry`: logger pino có redact, `request_id` bằng AsyncLocalStorage, middleware metrics HTTP, `flashmart_build_info`, health check, tắt máy an toàn, đọc cấu hình bằng zod, cờ chaos | Có unit test; mọi service dùng chung |
-| S1-02 | Schema, migration, seed: 50 sản phẩm, 1 sản phẩm flash sale có 100 cái | Chạy lại migrate và seed nhiều lần không lỗi |
-| S1-03 | api: xem sản phẩm, cache-aside bằng Redis, header `Cache-Control` theo bảng cache | Test kiểm tra đúng header cho từng route |
-| S1-04 | api: đặt hàng, giữ tồn kho trong transaction bằng `UPDATE` có điều kiện | Test 200 request đồng thời không làm tồn kho âm |
-| S1-05 | payment-mock: tạo phiên, trang thanh toán, callback có chữ ký HMAC, endpoint chaos | Callback sai chữ ký bị từ chối |
-| S1-06 | api: nhận callback idempotent nhờ ràng buộc unique `provider_txn_id` | Gửi cùng callback 2 lần chỉ xử lý 1 lần, metric duplicate tăng |
-| S1-07 | worker: huỷ đơn hết hạn (delayed job), email xác nhận, xoá cache CDN (ở local chỉ ghi log), job tính metric nghiệp vụ | Đơn không thanh toán tự huỷ sau 15 phút và trả lại tồn kho |
-| S1-08 | api: admin đăng nhập JWT, đổi giá và tồn kho, tạo flash sale; rate limit đặt hàng | Đổi giá tạo job xoá cache; vượt rate limit trả 429 |
-| S1-09 | web: trang chủ, trang sản phẩm, checkout, trạng thái đơn, admin tối thiểu | Mua được một đơn bằng trình duyệt |
-| S1-10 | Caddy làm cổng vào: `/api/*` tới api, `/pay/*` tới payment-mock, còn lại tới web; sinh `x-request-id` | Trình duyệt chỉ gọi một origin, không cần CORS |
-| S1-11 | Dockerfile multi-stage cho mọi service: user không phải root, có healthcheck | `docker compose --profile app up --build` chạy đủ |
-| S1-12 | k6: kịch bản `smoke`, `baseline`, `flash-sale` | Smoke pass trên local |
-| S1-13 | Test tích hợp trong CI với PostgreSQL và Redis thật | CI pass |
-| S1-14 | Audit log cho thao tác admin: ai đổi giá hoặc tồn kho, giá trị cũ và mới (sự kiện `admin.product.updated`) | Tra được ai đổi giá lúc nào bằng một câu LogQL |
+| ID | Việc | Acceptance criteria | Trạng thái |
+|---|---|---|---|
+| S1-01 | `packages/telemetry`: logger pino có redact, `request_id` bằng AsyncLocalStorage, middleware metrics HTTP, `flashmart_build_info`, health check, tắt máy an toàn, đọc cấu hình bằng zod, cờ chaos | Có unit test; mọi service dùng chung | Xong |
+| S1-02 | Schema, migration, seed: 50 sản phẩm, 1 sản phẩm flash sale có 100 cái | Chạy lại migrate và seed nhiều lần không lỗi | Xong |
+| S1-03 | api: xem sản phẩm, cache-aside bằng Redis, header `Cache-Control` theo bảng cache | Test kiểm tra đúng header cho từng route | Xong |
+| S1-04 | api: đặt hàng, giữ tồn kho trong transaction bằng `UPDATE` có điều kiện | Test 200 request đồng thời không làm tồn kho âm | Xong |
+| S1-05 | payment-mock: tạo phiên, trang thanh toán, callback có chữ ký HMAC, endpoint chaos | Callback sai chữ ký bị từ chối | Xong |
+| S1-06 | api: nhận callback idempotent nhờ ràng buộc unique `provider_txn_id` | Gửi cùng callback 2 lần chỉ xử lý 1 lần, metric duplicate tăng | Xong |
+| S1-07 | worker: huỷ đơn hết hạn (delayed job), email xác nhận, xoá cache CDN (ở local chỉ ghi log), job tính metric nghiệp vụ | Đơn không thanh toán tự huỷ sau 15 phút và trả lại tồn kho | Xong |
+| S1-08 | api: admin đăng nhập JWT, đổi giá và tồn kho, tạo flash sale; rate limit đặt hàng | Đổi giá tạo job xoá cache; vượt rate limit trả 429 | Xong |
+| S1-09 | web: trang chủ, trang sản phẩm, checkout, trạng thái đơn, admin tối thiểu | Mua được một đơn bằng trình duyệt | Xong |
+| S1-10 | Caddy làm cổng vào: `/api/*` tới api, `/pay/*` tới payment-mock, còn lại tới web; sinh `x-request-id` | Trình duyệt chỉ gọi một origin, không cần CORS | Xong |
+| S1-11 | Dockerfile multi-stage cho mọi service: user không phải root, có healthcheck | `docker compose --profile app up --build` chạy đủ | Xong |
+| S1-12 | k6: kịch bản `smoke`, `baseline`, `flash-sale` | Smoke pass trên local | Xong |
+| S1-13 | Test tích hợp trong CI với PostgreSQL và Redis thật | CI pass | Xong: mọi lệnh của CI pass ở máy (đợt 4); lượt CI thật trên GitHub chờ owner publish branch (mục 14) |
+| S1-14 | Audit log cho thao tác admin: ai đổi giá hoặc tồn kho, giá trị cũ và mới (sự kiện `admin.product.updated`) | Tra được ai đổi giá lúc nào bằng một câu LogQL | Xong |
 
 Bạn sẽ học: transaction và khoá dữ liệu trong PostgreSQL, idempotency, chữ ký HMAC, hàng đợi BullMQ, health check, tắt máy an toàn, Docker multi-stage.
 
 ### Sprint 2: Metrics và dashboard (4 ngày)
 
-| ID | Việc | Acceptance criteria |
-|---|---|---|
-| S2-01 | Prometheus: cấu hình scrape cho 2 chế độ chạy local, relabel thêm `env` và `service` | Mọi target `up == 1` |
-| S2-02 | Exporter: node_exporter, cAdvisor, postgres_exporter, redis_exporter, metrics của Caddy | Có dữ liệu trong Prometheus |
-| S2-03 | Recording rule cho RED và SLI | Dashboard dùng recording rule thay vì query thô |
-| S2-04 | Grafana provisioning: datasource và dashboard JSON trong Git | Xoá volume Grafana, khởi động lại vẫn đủ dashboard |
-| S2-05 | Dashboard: Service overview (RED), Business, Dependencies, Infrastructure, Meta-monitoring | Chạy k6 baseline thấy số liệu hợp lý |
-| S2-06 | Rà soát cardinality | Ghi lại tổng số series, giải thích được 5 metric có nhiều series nhất |
-| S2-07 | Bài tập PromQL trong `docs/learning/promql.md` | Bạn tự viết được các truy vấn |
-| S2-08 | Giới hạn bảo vệ Prometheus: `sample_limit` và `label_limit` cho từng scrape job | Một target vượt giới hạn chỉ làm hỏng chính target đó, Prometheus vẫn chạy |
+| ID | Việc | Acceptance criteria | Trạng thái |
+|---|---|---|---|
+| S2-01 | Prometheus: cấu hình scrape cho 2 chế độ chạy local, relabel thêm `env` và `service` | Mọi target `up == 1` | Xong |
+| S2-02 | Exporter: node_exporter, cAdvisor, postgres_exporter, redis_exporter, metrics của Caddy | Có dữ liệu trong Prometheus | Xong |
+| S2-03 | Recording rule cho RED và SLI | Dashboard dùng recording rule thay vì query thô | Xong |
+| S2-04 | Grafana provisioning: datasource và dashboard JSON trong Git | Xoá volume Grafana, khởi động lại vẫn đủ dashboard | Xong |
+| S2-05 | Dashboard: Service overview (RED), Business, Dependencies, Infrastructure, Meta-monitoring | Chạy k6 baseline thấy số liệu hợp lý | Xong |
+| S2-06 | Rà soát cardinality | Ghi lại tổng số series, giải thích được 5 metric có nhiều series nhất | Xong |
+| S2-07 | Bài tập PromQL trong `docs/learning/promql.md` | Bạn tự viết được các truy vấn | Xong (tài liệu); tự viết được truy vấn là việc của PO |
+| S2-08 | Giới hạn bảo vệ Prometheus: `sample_limit` và `label_limit` cho từng scrape job | Một target vượt giới hạn chỉ làm hỏng chính target đó, Prometheus vẫn chạy | Xong |
 
 Bạn sẽ học: mô hình dữ liệu của Prometheus, counter, gauge, histogram, PromQL (`rate`, `sum by`, `histogram_quantile`), recording rule, cardinality, dashboard có biến.
 
 ### Sprint 3: Logging tập trung (3 ngày)
 
-| ID | Việc | Acceptance criteria |
-|---|---|---|
-| S3-01 | Loki chế độ monolithic, lưu filesystem, giữ log 7 ngày | Loki báo `ready` |
-| S3-02 | Alloy: thu log mọi container qua Docker socket, parse JSON, gắn label `env`, `service`, `container` | Log của mọi service hiện trong Grafana |
-| S3-03 | Không dùng `request_id`, `order_id` làm label | Số stream không tăng khi traffic tăng |
-| S3-04 | Che dữ liệu nhạy cảm ở 2 lớp: redact của pino và bộ lọc trong Alloy | Test: log chứa email giả bị che ở cả hai lớp |
-| S3-05 | Giới hạn kích thước log của Docker (`max-size`, `max-file`) | Chạy k6 lâu, disk không tăng mãi |
-| S3-06 | Dashboard Logs; link từ panel metrics sang Loki theo service và khoảng thời gian | Từ đỉnh lỗi trên dashboard mở được log liên quan |
-| S3-07 | Bài tập LogQL trong `docs/learning/logql.md` | Bạn tự viết được các truy vấn |
-| S3-08 | Giới hạn ingest của Loki (tốc độ ghi, số label); dashboard mức dùng telemetry: số series, GB log mỗi ngày theo service | Biết service nào sinh nhiều dữ liệu nhất |
-| S3-09 | `docs/telemetry-policy.md`: thời gian lưu từng tín hiệu theo môi trường, quy tắc dùng log level, ngân sách series cho mỗi service | Được review |
+| ID | Việc | Acceptance criteria | Trạng thái |
+|---|---|---|---|
+| S3-01 | Loki chế độ monolithic, lưu filesystem, giữ log 7 ngày | Loki báo `ready` | Xong |
+| S3-02 | Alloy: thu log mọi container qua Docker socket, parse JSON, gắn label `env`, `service`, `container` | Log của mọi service hiện trong Grafana | Xong |
+| S3-03 | Không dùng `request_id`, `order_id` làm label | Số stream không tăng khi traffic tăng | Xong |
+| S3-04 | Che dữ liệu nhạy cảm ở 2 lớp: redact của pino và bộ lọc trong Alloy | Test: log chứa email giả bị che ở cả hai lớp | Xong |
+| S3-05 | Giới hạn kích thước log của Docker (`max-size`, `max-file`) | Chạy k6 lâu, disk không tăng mãi | Xong |
+| S3-06 | Dashboard Logs; link từ panel metrics sang Loki theo service và khoảng thời gian | Từ đỉnh lỗi trên dashboard mở được log liên quan | Xong |
+| S3-07 | Bài tập LogQL trong `docs/learning/logql.md` | Bạn tự viết được các truy vấn | Xong (tài liệu); tự viết được truy vấn là việc của PO |
+| S3-08 | Giới hạn ingest của Loki (tốc độ ghi, số label); dashboard mức dùng telemetry: số series, GB log mỗi ngày theo service | Biết service nào sinh nhiều dữ liệu nhất | Xong |
+| S3-09 | `docs/telemetry-policy.md`: thời gian lưu từng tín hiệu theo môi trường, quy tắc dùng log level, ngân sách series cho mỗi service | Được review | Xong |
 
 Bạn sẽ học: kiến trúc Loki, label và structured metadata, LogQL, pipeline của Alloy, xử lý dữ liệu cá nhân trong log.
 
 ### Sprint 4: Alerting và SLO (1 tuần)
 
-| ID | Việc | Acceptance criteria |
-|---|---|---|
-| S4-01 | `docs/slo.md`: SLI, SLO, error budget (mục 7) | Được review |
-| S4-02 | Recording rule cho SLI; alert burn-rate nhiều cửa sổ theo Google SRE Workbook | Có unit test |
-| S4-03 | Các alert ở mục 6, gắn `severity`, `runbook_url`, `dashboard_url` | `promtool check rules` pass |
-| S4-04 | Unit test alert bằng `promtool test rules`, chạy trong CI | CI fail khi alert bị viết sai |
-| S4-05 | Alertmanager: route theo severity, grouping, inhibition, template tin nhắn Telegram | Alert thử tới Telegram đúng định dạng |
-| S4-06 | Watchdog gửi heartbeat tới healthchecks.io, healthchecks.io báo Telegram | Tắt Alertmanager, vài phút sau Telegram báo mất heartbeat |
-| S4-07 | Runbook cho từng alert theo mẫu | Mọi link runbook trong alert đều mở được |
-| S4-08 | blackbox_exporter probe các URL chính | Tắt web thì probe fail và alert bắn |
-| S4-09 | Dashboard SLO: error budget còn lại, burn rate | Thấy budget giảm khi chạy game day |
-| S4-10 | Diễn tập nhỏ trên local: tắt PostgreSQL | Chỉ nhận alert gốc, các alert hệ quả bị inhibition chặn |
-| S4-11 | Synthetic check: k6 chạy hành trình mua hàng (xem, đặt, thanh toán) mỗi 5 phút, đẩy kết quả vào Prometheus. Chạy ở local trước; Sprint 5 chuyển lên monitoring host, gọi qua CloudFront | Hỏng một bước bất kỳ thì alert SyntheticCheckoutFailing bắn. Traffic nền này cũng giúp số liệu SLO có ý nghĩa |
-| S4-12 | `docs/incident-policy.md`: mức độ SEV1–SEV3, vai trò (incident commander, ops, comms), leo thang khi alert critical không ai nhận sau 15 phút, kênh Telegram riêng cho sự cố, mẫu thông báo nội bộ và cho khách hàng | Dùng được ngay trong Sprint 6 |
-| S4-13 | Alert bảo mật: đăng nhập admin sai nhiều lần, chữ ký callback sai tăng đột biến | Có unit test và runbook |
+| ID | Việc | Acceptance criteria | Trạng thái |
+|---|---|---|---|
+| S4-01 | `docs/slo.md`: SLI, SLO, error budget (mục 7) | Được review | Xong |
+| S4-02 | Recording rule cho SLI; alert burn-rate nhiều cửa sổ theo Google SRE Workbook | Có unit test | Xong |
+| S4-03 | Các alert ở mục 6, gắn `severity`, `runbook_url`, `dashboard_url` | `promtool check rules` pass | Xong |
+| S4-04 | Unit test alert bằng `promtool test rules`, chạy trong CI | CI fail khi alert bị viết sai | Xong |
+| S4-05 | Alertmanager: route theo severity, grouping, inhibition, template tin nhắn Telegram | Alert thử tới Telegram đúng định dạng | Xong với receiver giả (đợt 3); tin thật tới Telegram là việc của PO (mục 14) |
+| S4-06 | Watchdog gửi heartbeat tới healthchecks.io, healthchecks.io báo Telegram | Tắt Alertmanager, vài phút sau Telegram báo mất heartbeat | Xong với receiver giả (đợt 3); healthchecks.io báo Telegram là việc của PO (mục 14) |
+| S4-07 | Runbook cho từng alert theo mẫu | Mọi link runbook trong alert đều mở được | Xong: 34 runbook, `check:alerts` pass; link mở được trên GitHub sau khi merge vào `main` |
+| S4-08 | blackbox_exporter probe các URL chính | Tắt web thì probe fail và alert bắn | Xong |
+| S4-09 | Dashboard SLO: error budget còn lại, burn rate | Thấy budget giảm khi chạy game day | Xong |
+| S4-10 | Diễn tập nhỏ trên local: tắt PostgreSQL | Chỉ nhận alert gốc, các alert hệ quả bị inhibition chặn | Xong |
+| S4-11 | Synthetic check: k6 chạy hành trình mua hàng (xem, đặt, thanh toán) mỗi 5 phút, đẩy kết quả vào Prometheus. Chạy ở local trước; Sprint 5 chuyển lên monitoring host, gọi qua CloudFront | Hỏng một bước bất kỳ thì alert SyntheticCheckoutFailing bắn. Traffic nền này cũng giúp số liệu SLO có ý nghĩa | Xong, chờ chạy trên AWS (ở local đã chạy, đợt 3) |
+| S4-12 | `docs/incident-policy.md`: mức độ SEV1–SEV3, vai trò (incident commander, ops, comms), leo thang khi alert critical không ai nhận sau 15 phút, kênh Telegram riêng cho sự cố, mẫu thông báo nội bộ và cho khách hàng | Dùng được ngay trong Sprint 6 | Xong |
+| S4-13 | Alert bảo mật: đăng nhập admin sai nhiều lần, chữ ký callback sai tăng đột biến | Có unit test và runbook | Xong |
 
 Bạn sẽ học: SLI, SLO, error budget, burn rate, vòng đời alert (pending, firing, resolved), routing, grouping, inhibition, silence, viết runbook.
 
 ### Sprint 5: AWS bằng Terraform (1,5 tuần)
 
-| ID | Việc | Acceptance criteria |
-|---|---|---|
-| S5-01 | Bảo mật tài khoản: MFA cho root rồi không dùng root nữa; tạo IAM user quản trị có MFA; CLI đăng nhập bằng `aws login` (AWS CLI ≥ 2.32), không tạo access key dài hạn | `aws login` rồi `aws sts get-caller-identity` chạy được trong Ubuntu WSL |
-| S5-02 | AWS Budgets 40 USD/tháng (báo ở 50%, 80%, 100% và theo dự báo) với tuỳ chọn **không tính credit**, Cost Anomaly Detection, tag `Project=flashmart` | Hạ ngưỡng tạm thời xuống 1 USD và nhận được email cảnh báo |
-| S5-03 | Tạo S3 bucket chứa Terraform state: versioning, mã hoá, chặn public, khoá bằng `use_lockfile` | `terraform init` dùng backend S3 |
-| S5-04 | Module network: VPC, public subnet, internet gateway; tách security group của staging làm hai (xem architecture.md mục 9.1) | `terraform apply` không báo vượt quota rule; không SG nào mở cổng 22 hay mở cổng quản trị ra Internet |
-| S5-05 | Module host: EC2 `t4g.medium` Ubuntu 24.04, EBS gp3 mã hoá, bắt buộc IMDSv2, IAM role, cloud-init cài Docker | Vào được máy bằng SSM Session Manager |
-| S5-06 | Secret ứng dụng lưu trong SSM Parameter Store (tạo bằng CLI), máy đọc lúc khởi động | Không secret nào nằm trong code. Trong Terraform state chỉ có header bí mật của CloudFront (architecture.md mục 9.4) |
-| S5-07 | CloudFront: origin là Caddy trên staging, header bí mật, behavior cache và không cache, TTL cache lỗi 5xx bằng 0 | Lần gọi thứ hai vào trang sản phẩm trả `x-cache: Hit from cloudfront` |
-| S5-08 | CI build image multi-arch (amd64, arm64) và đẩy lên GHCR khi merge `main`; đặt package GHCR ở chế độ public (mặc định là private) | Máy staging kéo được image mà không cần token |
-| S5-09 | Script deploy và rollback staging qua SSM theo tag image | Deploy hoặc rollback xong trong dưới 5 phút |
-| S5-10 | Monitoring host: Prometheus dùng `ec2_sd_configs`, Loki nhận log từ staging, Grafana truy cập qua SSM port forwarding | Dashboard staging có dữ liệu |
-| S5-11 | freshness-exporter chạy trên monitoring host | Đổi giá xong, metric độ cũ về 0 khi invalidation hoàn tất |
-| S5-12 | EventBridge Scheduler tắt 2 máy lúc 23:00 hằng ngày theo múi giờ `Asia/Ho_Chi_Minh` | Máy tự tắt đúng giờ |
-| S5-13 | Chạy `terraform destroy` rồi `apply` lại từ đầu | Dựng lại xong trong dưới 20 phút; ghi lại thời gian thật |
-| S5-14 | Grafana đăng nhập bằng GitHub OAuth, phân quyền Viewer, Editor, Admin; tắt truy cập ẩn danh | Không còn dùng chung tài khoản admin |
-| S5-15 | Loki lưu dữ liệu trên S3 qua IAM role, lifecycle xoá sau 7 ngày | Xoá máy monitoring rồi dựng lại vẫn còn log cũ |
-| S5-16 | Backup: snapshot EBS hằng ngày (Data Lifecycle Manager, giữ 3 bản), `pg_dump` hằng ngày lên S3; job backup gửi heartbeat tới healthchecks.io; ghi RPO và RTO vào `docs/runbooks/restore.md` | Khôi phục thử được database từ backup; bỏ một lần backup thì Telegram báo |
+| ID | Việc | Acceptance criteria | Trạng thái |
+|---|---|---|---|
+| S5-01 | Bảo mật tài khoản: MFA cho root rồi không dùng root nữa; tạo IAM user quản trị có MFA; CLI đăng nhập bằng `aws login` (AWS CLI ≥ 2.32), không tạo access key dài hạn | `aws login` rồi `aws sts get-caller-identity` chạy được trong Ubuntu WSL | Việc của PO (`docs/setup/aws.md`) |
+| S5-02 | AWS Budgets 40 USD/tháng (báo ở 50%, 80%, 100% và theo dự báo) với tuỳ chọn **không tính credit**, Cost Anomaly Detection, tag `Project=flashmart` | Hạ ngưỡng tạm thời xuống 1 USD và nhận được email cảnh báo | Xong, chờ chạy trên AWS |
+| S5-03 | Tạo S3 bucket chứa Terraform state: versioning, mã hoá, chặn public, khoá bằng `use_lockfile` | `terraform init` dùng backend S3 | Xong, chờ chạy trên AWS |
+| S5-04 | Module network: VPC, public subnet, internet gateway; tách security group của staging làm hai (xem architecture.md mục 9.1) | `terraform apply` không báo vượt quota rule; không SG nào mở cổng 22 hay mở cổng quản trị ra Internet | Xong, chờ chạy trên AWS |
+| S5-05 | Module host: EC2 `t4g.medium` Ubuntu 24.04, EBS gp3 mã hoá, bắt buộc IMDSv2, IAM role, cloud-init cài Docker | Vào được máy bằng SSM Session Manager | Xong, chờ chạy trên AWS |
+| S5-06 | Secret ứng dụng lưu trong SSM Parameter Store (tạo bằng CLI), máy đọc lúc khởi động | Không secret nào nằm trong code. Trong Terraform state chỉ có header bí mật của CloudFront (architecture.md mục 9.4) | Xong, chờ chạy trên AWS |
+| S5-07 | CloudFront: origin là Caddy trên staging, header bí mật, behavior cache và không cache, TTL cache lỗi 5xx bằng 0 | Lần gọi thứ hai vào trang sản phẩm trả `x-cache: Hit from cloudfront` | Xong, chờ chạy trên AWS |
+| S5-08 | CI build image multi-arch (amd64, arm64) và đẩy lên GHCR khi merge `main`; đặt package GHCR ở chế độ public (mặc định là private) | Máy staging kéo được image mà không cần token | Xong, chờ chạy trên AWS |
+| S5-09 | Script deploy và rollback staging qua SSM theo tag image | Deploy hoặc rollback xong trong dưới 5 phút | Xong, chờ chạy trên AWS |
+| S5-10 | Monitoring host: Prometheus dùng `ec2_sd_configs`, Loki nhận log từ staging, Grafana truy cập qua SSM port forwarding | Dashboard staging có dữ liệu | Xong, chờ chạy trên AWS |
+| S5-11 | freshness-exporter chạy trên monitoring host | Đổi giá xong, metric độ cũ về 0 khi invalidation hoàn tất | Xong, chờ chạy trên AWS (ở local đã chạy, đợt 4) |
+| S5-12 | EventBridge Scheduler tắt 2 máy lúc 23:00 hằng ngày theo múi giờ `Asia/Ho_Chi_Minh` | Máy tự tắt đúng giờ | Xong, chờ chạy trên AWS |
+| S5-13 | Chạy `terraform destroy` rồi `apply` lại từ đầu | Dựng lại xong trong dưới 20 phút; ghi lại thời gian thật | Xong, chờ chạy trên AWS: owner đo thời gian thật |
+| S5-14 | Grafana đăng nhập bằng GitHub OAuth, phân quyền Viewer, Editor, Admin; tắt truy cập ẩn danh | Không còn dùng chung tài khoản admin | Xong, chờ chạy trên AWS |
+| S5-15 | Loki lưu dữ liệu trên S3 qua IAM role, lifecycle xoá sau 7 ngày | Xoá máy monitoring rồi dựng lại vẫn còn log cũ | Xong, chờ chạy trên AWS |
+| S5-16 | Backup: snapshot EBS hằng ngày (Data Lifecycle Manager, giữ 3 bản), `pg_dump` hằng ngày lên S3; job backup gửi heartbeat tới healthchecks.io; ghi RPO và RTO vào `docs/runbooks/restore.md` | Khôi phục thử được database từ backup; bỏ một lần backup thì Telegram báo | Xong, chờ chạy trên AWS |
 
 Bạn sẽ học: VPC, subnet, security group, IAM role và least privilege, EC2, EBS, SSM, CloudFront, Budgets, Terraform (state, module, plan, apply), cloud-init, GHCR.
 
 ### Sprint 6: Game day (1 tuần)
 
-| ID | Việc | Acceptance criteria |
-|---|---|---|
-| S6-01 | GD-1 Flash sale quá tải | Làm đủ các bước ở mục 8.1 |
-| S6-02 | GD-2 Cổng thanh toán chậm | Làm đủ các bước ở mục 8.1 |
-| S6-03 | GD-3 Bản release bán vượt tồn kho, xử lý bằng rollback | Làm đủ các bước ở mục 8.1 |
-| S6-04 | GD-4 CDN hiển thị giá cũ do mất quyền invalidation | Làm đủ các bước ở mục 8.1 |
-| S6-05 | Postmortem tiếng Anh cho từng game day | Đủ các mục trong mẫu ở mục 8.3 |
-| S6-06 | Làm ít nhất 1 action item rồi chạy lại game day tương ứng | Có số liệu trước và sau khi sửa |
-| S6-07 | (Tuỳ chọn) Game day "mù": tôi gây một sự cố mà bạn không biết trước | Bạn tự tìm ra nguyên nhân bằng dashboard và log |
-| S6-08 | Báo cáo capacity sau GD-1: tải tối đa trước khi vi phạm SLO, nút thắt đầu tiên, khoảng dư | Có số request/giây và tên thành phần nghẽn đầu tiên |
-| S6-09 | GD-5 Bùng nổ cardinality: một release thêm label `user_id` vào metric HTTP | `sample_limit` bảo vệ được Prometheus; alert PrometheusTooManySeries hoặc ScrapeSampleLimitHit bắn |
-| S6-10 | Ops review hằng tuần: SLO còn bao nhiêu budget, alert tuần qua (số lượng, tỉ lệ cần hành động, thời gian từ lúc alert tới lúc có người nhận) | Ghi vào `docs/reports/ops-review-YYYY-WW.md` |
+| ID | Việc | Acceptance criteria | Trạng thái |
+|---|---|---|---|
+| S6-01 | GD-1 Flash sale quá tải | Làm đủ các bước ở mục 8.1 | Xong, chờ chạy trên AWS (kịch bản `docs/gamedays/GD-1.md`) |
+| S6-02 | GD-2 Cổng thanh toán chậm | Làm đủ các bước ở mục 8.1 | Xong, chờ chạy trên AWS (kịch bản `docs/gamedays/GD-2.md`) |
+| S6-03 | GD-3 Bản release bán vượt tồn kho, xử lý bằng rollback | Làm đủ các bước ở mục 8.1 | Xong, chờ chạy trên AWS (image `...-oversell` đã chạy trên stack local, đợt 4) |
+| S6-04 | GD-4 CDN hiển thị giá cũ do mất quyền invalidation | Làm đủ các bước ở mục 8.1 | Xong, chờ chạy trên AWS (kịch bản `docs/gamedays/GD-4.md`) |
+| S6-05 | Postmortem tiếng Anh cho từng game day | Đủ các mục trong mẫu ở mục 8.3 | Xong, chờ chạy trên AWS (mẫu `docs/postmortems/TEMPLATE.md`) |
+| S6-06 | Làm ít nhất 1 action item rồi chạy lại game day tương ứng | Có số liệu trước và sau khi sửa | Xong, chờ chạy trên AWS (action item trên các branch `fix/gdN-*`, D44) |
+| S6-07 | (Tuỳ chọn) Game day "mù": tôi gây một sự cố mà bạn không biết trước | Bạn tự tìm ra nguyên nhân bằng dashboard và log | Việc của PO (tuỳ chọn, cần staging) |
+| S6-08 | Báo cáo capacity sau GD-1: tải tối đa trước khi vi phạm SLO, nút thắt đầu tiên, khoảng dư | Có số request/giây và tên thành phần nghẽn đầu tiên | Xong, chờ chạy trên AWS (mẫu `docs/reports/capacity-TEMPLATE.md`) |
+| S6-09 | GD-5 Bùng nổ cardinality: một release thêm label `user_id` vào metric HTTP | `sample_limit` bảo vệ được Prometheus; alert PrometheusTooManySeries hoặc ScrapeSampleLimitHit bắn | Xong, chờ chạy trên AWS (image `...-cardinality`, `docs/gamedays/GD-5.md`) |
+| S6-10 | Ops review hằng tuần: SLO còn bao nhiêu budget, alert tuần qua (số lượng, tỉ lệ cần hành động, thời gian từ lúc alert tới lúc có người nhận) | Ghi vào `docs/reports/ops-review-YYYY-WW.md` | Xong, chờ chạy trên AWS (mẫu `docs/reports/ops-review-TEMPLATE.md`) |
 
 Bạn sẽ học: quy trình xử lý sự cố, vai trò incident commander, ghi timeline, đo MTTD và MTTR, viết postmortem không đổ lỗi.
 
@@ -334,7 +336,7 @@ Bạn sẽ học: quy trình xử lý sự cố, vai trò incident commander, gh
 | CheckoutLatencyHigh | warning | p95 của `POST /api/orders` > 1 giây trong 10 phút, khi traffic ≥ 0.5 request/giây |
 | InventoryOversold | critical | Số đã bán của một sản phẩm (đơn chờ thanh toán và đã thanh toán) lớn hơn tồn kho ban đầu |
 | OrdersStuckPendingPayment | warning | Có đơn "chờ thanh toán" quá 20 phút, kéo dài 10 phút |
-| CheckoutSuccessRateLow | warning | Đơn được thanh toán / đơn tạo < 80% trong 30 phút, khi có đủ số đơn |
+| CheckoutSuccessRateLow | warning | Đơn được thanh toán / phiên thanh toán đã hoàn tất ở cổng (payment-mock) < 80% trong 30 phút, khi có ít nhất 20 phiên hoàn tất trong cửa sổ; đơn bỏ dở trước khi tới cổng không tính (D59, D62) |
 | PaymentProviderDegraded | warning | Lỗi tạo phiên thanh toán > 20% hoặc p95 > 3 giây trong 5 phút |
 | PaymentCallbackDuplicates | info | Có callback trùng (cho thấy idempotency đang hoạt động) |
 | QueueBacklog | warning | Job chờ lâu nhất > 5 phút |
@@ -362,6 +364,7 @@ Backup bị bỏ lỡ không cần alert trong Prometheus: job backup gửi hear
 Inhibition:
 - `ServiceDown` của một service chặn các alert error rate và latency của chính service đó.
 - `PostgresDown` chặn các alert lỗi database ở tầng app.
+- `RedisDown` chặn các alert tầng app cùng env, giống `PostgresDown` (D61).
 - Máy staging không phản hồi (node_exporter down) chặn mọi alert container trên máy đó.
 
 Routing:
@@ -547,10 +550,120 @@ Mỗi ADR là một file ngắn trong `docs/adr/NNNN-<ten>.md`, gồm: bối c�
 
 ## 14. Việc của bạn (PO, CEO, CTO)
 
-> Tech lead cập nhật mục này mỗi khi team gặp việc cần bạn. Cập nhật lần cuối: 21/12/2026, trong lúc team làm Sprint 1.
-> Team không chờ các việc dưới đây: chỗ nào cần quyết định thì tạm dùng phương án ghi ở cột "Đang dùng", bạn đổi lại được.
+> Cập nhật 22/12/2026, sau đợt kiểm thử 4 (code của Sprint 1-6 và phần mở rộng đã xong ở local). Đây là danh sách
+> duy nhất, theo thứ tự, những việc chỉ bạn làm được: tài khoản, tiền, máy, publish. Từ 22/12 bạn giao mọi quyết định
+> hướng đi cho tech lead (D40); team không chờ các việc dưới đây. Mã `U-xx` giữ như các bản trước để tra trong báo
+> cáo cũ.
 
-### 14.1 Quyết định nghiệp vụ (PO)
+### 14.1 Danh sách việc theo thứ tự
+
+**A. Máy và công cụ**
+
+1. **U-01 Docker Desktop (kèm WSL 2): đã xong** (22/12/2026). Đợt kiểm thử 4 đã chạy cả stack bằng Docker.
+2. **Chỗ trống ổ C:.** Ngày 22/12 ổ C: chỉ còn khoảng 8 GB trống, và build image làm ổ giảm khoảng 2,3 GB trong 45
+   phút (BUG-010). Ổ đĩa ảo của Docker Desktop nằm trên C:, nên giải phóng thêm chỗ trước khi build lại hoặc chạy
+   stack lâu. Chỉ dọn của FlashMart (`docker system df` để xem); không xoá image hay volume của dự án khác.
+3. **U-02 Git for Windows và GitHub CLI `gh`.** Cài cả hai (hiện git chỉ có bản đi kèm GitHub Desktop), rồi
+   `gh auth login --scopes project,workflow`.
+
+**B. Publish code lên GitHub**
+
+4. **U-03 Một PR cho mỗi branch sprint, theo thứ tự.** `chore/agent-team` đã nằm trong `feat/sprint-1`, không cần PR
+   riêng. Thứ tự: `feat/sprint-1`, `feat/sprint-2`, ..., `feat/sprint-7`; mỗi branch tách từ branch trước, nên mỗi PR
+   chỉ mở sau khi PR trước đã merge:
+   - `git push -u origin feat/sprint-N`, rồi `gh pr create --base main --head feat/sprint-N` (hoặc GitHub Desktop:
+     Publish branch, Create Pull Request). Điền PR template (tiêu chí của S0-04).
+   - Chờ CI xanh: `lint`, `typecheck`, `test`, `integration`, `gitleaks`, `images` (build không push) và các job của
+     workflow observability, kể cả `alertmanager-config`. Lượt CI đầu tiên trên GitHub cũng là nghiệm thu S1-13 và
+     S0-07; job `stack` xanh lần đầu là nghiệm thu S1-11 trên CI.
+   - Merge bằng **Create a merge commit** cho chuỗi này (bật tạm trong Settings, mục Pull Requests, nếu đang tắt).
+     Squash làm PR sau hiện lại thay đổi của các sprint trước và dễ xung đột ở file sửa qua nhiều sprint (plan.md,
+     compose.yaml), vì branch sau vẫn chứa commit gốc của branch trước.
+   - Branch `docs/sprint-7` và các branch nội bộ khác đã được gộp vào branch sprint; không mở PR cho chúng.
+5. **U-04 Branch protection cho `main`**, sau khi `feat/sprint-7` đã merge:
+   `npm run github:bootstrap -- --dry-run`, rồi `npm run github:bootstrap -- --only protection`. Check bắt buộc theo
+   D42 và D49 (lint, typecheck, test, integration, gitleaks, images, alertmanager-config và các job observability);
+   `stack` thêm vào sau lần xanh đầu; `terraform` không bắt buộc. Từ đó `main` cần lịch sử thẳng (linear history): các PR về sau dùng Squash and merge như CONTRIBUTING.md mục 3.
+   Thử push thẳng vào `main` để thấy bị từ chối (nghiệm thu S0-01).
+6. **U-05 Label, board và issue:** `npm run github:bootstrap -- --only labels,project,issues` (chạy `--dry-run`
+   trước). Nghiệm thu S0-02.
+7. **GHCR public.** Merge vào `main` làm workflow `images` đẩy image multi-arch lên
+   `ghcr.io/chibao78-code/flashmart-<app>` cho `api`, `worker`, `payment-mock`, `web`, `freshness-exporter`. Trên
+   GitHub đặt cả 5 package ở chế độ Public (mặc định là Private), để máy staging kéo image không cần token
+   (S5-08). Ghi lại tag `sha-xxxxxxx` để deploy.
+
+**C. Kênh alert thật**
+
+8. **U-06 Telegram và healthchecks.io** theo [setup/alert-channels.md](setup/alert-channels.md): tạo bot bằng
+   BotFather, tạo group **`FlashMart Incidents`**, thêm bot vào group, lấy chat ID; tạo tài khoản healthchecks.io với
+   check `alertmanager-watchdog` (heartbeat của Watchdog) và `backup-postgres` (job backup); bật **tích hợp Telegram
+   của healthchecks.io** vào cùng group, để mất heartbeat thì Telegram báo. Token và URL ping chỉ để trong `.env` và
+   SSM, không gửi qua chat.
+9. **U-08 Leo thang:** alert critical không ai nhận sau 15 phút được nhắc lại trong chính group
+   `FlashMart Incidents` có @mention tên bạn (D52, `docs/incident-policy.md`); kiểm tra bạn nhận được thông báo của
+   mention trên điện thoại.
+10. **Kiểm kênh thật ở local** (nghiệm thu S0-10, S4-05, S4-06): điền `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`,
+    `HEALTHCHECKS_PING_URL`, `GRAFANA_ADMIN_PASSWORD` vào `.env`, chạy stack theo
+    [deploy/compose/README.md](../deploy/compose/README.md) với `--profile app --profile observability`.
+    - **Volume cũ của tester:** volume `flashmart_postgres-data` còn từ lượt chạy của tester, với mật khẩu khác
+      `POSTGRES_PASSWORD` trong `.env` của bạn, nên api không đăng nhập được PostgreSQL. Hoặc dùng lại đúng mật khẩu
+      đó, hoặc xoá riêng volume này (mất dữ liệu thử, seed tạo lại):
+      `docker compose -f deploy/compose/compose.yaml --env-file .env --profile app --profile observability down`
+      rồi `docker volume rm flashmart_postgres-data`. Không dùng `down -v` (xoá mọi volume).
+    - Gửi một alert thử tới Telegram, rồi dừng Alertmanager và chờ khoảng 6 phút: healthchecks.io phải báo "down"
+      trong group.
+
+**D. AWS (Sprint 5)**, chi tiết từng lệnh ở [setup/aws.md](setup/aws.md)
+
+11. **S5-01 Tài khoản:** MFA cho root rồi thôi dùng root; IAM user quản trị có MFA, không access key dài hạn; bật
+    quyền IAM xem Billing; `aws configure set region ap-southeast-1`; `aws login`; `aws sts get-caller-identity`.
+12. **Bootstrap và ngân sách:** `deploy/terraform/bootstrap`: `terraform init`, `plan -out`, `apply` (bucket state,
+    Budgets 40 USD không tính credit, Cost Anomaly Detection). Nghiệm thu S5-02: hạ budget xuống 1 USD, chờ e-mail,
+    đặt lại 40. Bật tag `Project` làm cost allocation tag trong Billing (cần cho báo cáo chi phí).
+13. **Secret:** `deploy/scripts/put-secrets.sh` ghi mọi tham số của architecture 9.5, gồm token Telegram,
+    URL healthchecks.io (cả check `backup-postgres`), hash mật khẩu admin và `/flashmart/staging/chaos_enabled=false`
+    (D63).
+14. **Dựng môi trường:** `deploy/terraform/envs/lab`: `terraform.tfvars` (`repo_ref`, `image_tag`),
+    `terraform init -backend-config="bucket=flashmart-tfstate-<account id>"`, `plan -out`, `apply`. Theo dõi
+    cloud-init qua `aws ssm start-session`; mở URL CloudFront; gọi thẳng origin phải bị chặn.
+15. **Deploy và rollback:** `deploy/scripts/deploy-staging.sh sha-xxxxxxx`, rồi thử `rollback-staging.sh`; ghi thời
+    gian (S5-09, dưới 5 phút).
+16. **Monitoring:** port forwarding Grafana, Prometheus, Alertmanager qua SSM; dashboard staging có dữ liệu (S5-10);
+    GitHub OAuth cho Grafana (S5-14); tuỳ chọn `probe_product_path`.
+17. **Drill dựng lại và backup:** `time terraform destroy` rồi `time terraform apply`, deploy lại, khôi phục database
+    theo [runbooks/restore.md](runbooks/restore.md); ghi thời gian thật (S5-13, S5-16). Hằng ngày bật máy bằng
+    `aws ec2 start-instances`; máy tự tắt lúc 23:00.
+
+**E. Game day (Sprint 6)**, mỗi game day theo `docs/gamedays/GD-N.md` và quy trình ở mục 8.1
+
+18. **Bật chaos cho buổi diễn tập:** `aws ssm put-parameter --name /flashmart/staging/chaos_enabled --value true
+    --type String --overwrite` rồi deploy lại; tắt lại (`false`) khi xong. GD-3 và GD-5 cần image riêng:
+    `gh workflow run chaos-image.yml -f variant=oversell` (GD-3) hoặc `-f variant=cardinality` (GD-5).
+19. **Chạy GD-1 tới GD-5**, mỗi buổi viết postmortem tiếng Anh từ [postmortems/TEMPLATE.md](postmortems/TEMPLATE.md)
+    (S6-05). Sau GD-1 viết báo cáo capacity từ `docs/reports/capacity-TEMPLATE.md` (S6-08). GD-4 tắt quyền
+    invalidation bằng `terraform apply -var allow_cdn_invalidation=false`, rồi apply lại.
+20. **Branch sửa của game day, chỉ sau game day tương ứng** (D44): mở PR và merge `fix/gd1-redis-stock-gate` sau
+    GD-1, `fix/gd2-payment-resilience` sau GD-2, `fix/gd3-stock-check-constraint` sau GD-3,
+    `fix/gd5-forbidden-labels` sau GD-5 (GD-4 sửa bằng Terraform, không có branch). Merge sớm sẽ xoá điểm yếu cố ý
+    trước buổi diễn tập. Chạy lại ít nhất một game day sau bản sửa để có số trước và sau (S6-06).
+21. **Ops review hằng tuần** trong lúc staging chạy, từ `docs/reports/ops-review-TEMPLATE.md` (S6-10). Tuỳ chọn: game
+    day "mù" (S6-07).
+
+**F. Portfolio và đóng dự án (Sprint 7)**
+
+22. **Video demo** theo [demo-script.md](demo-script.md), chụp ảnh theo danh sách ở README mục "Screenshots", thêm
+    link vào README (S7-02).
+23. **Báo cáo chi phí** mỗi tháng từ [reports/cost-TEMPLATE.md](reports/cost-TEMPLATE.md) (S7-03); điền số thật vào
+    CV bullet ở [learning/interview.md](learning/interview.md) (S7-04).
+24. **Dọn AWS** (S7-05): `terraform destroy` staging, hoặc để chạy theo lịch tắt 23:00; kiểm Billing không còn tài
+    nguyên tốn tiền ngoài dự kiến.
+25. **U-07 Dọn máy:** dừng PostgreSQL, Redis, Mailpit bản portable của team khi không dùng nữa bằng script
+    `infra.ps1 stop -Instance <tên>` trong thư mục `.flashmart-dev` ở thư mục người dùng (instance `shared`,
+    `tester`, `web`, `infra`, `worker`, `obs`, `tl`); không có gì được cài vào hệ thống.
+
+### 14.2 Quyết định nghiệp vụ (PO)
+
+Mặc định dưới đây là chốt (D45), trừ khi bạn đổi.
 
 | Mã | Câu hỏi | Đang dùng | Nguồn |
 |---|---|---|---|
@@ -561,17 +674,3 @@ Mỗi ADR là một file ngắn trong `docs/adr/NNNN-<ten>.md`, gồm: bối c�
 | PO-05 | Phiên đăng nhập admin | Mất khi đóng tab, không dùng chung giữa các tab | S1-09 |
 | PO-06 | Callback báo thanh toán `failed` nhưng sai số tiền | Đơn giữ tồn kho tới khi hết hạn (15 phút), rồi worker trả lại | Báo cáo S1-06 |
 | PO-07 | Người mua đã trả tiền nhưng callback tới sau khi đơn hết hạn | Chỉ ghi nhận và ghi log (sự kiện `payment.order_not_pending`), không mở lại đơn | `docs/specs/payments-and-jobs.md` Q-01 |
-
-### 14.2 Việc cần tài khoản hoặc máy của bạn
-
-Làm theo thứ tự. Các bước có dấu (*) chặn việc kiểm chứng đầy đủ của team.
-
-| Mã | Việc | Task | Ghi chú |
-|---|---|---|---|
-| U-01 (*) | Cài Docker Desktop (kèm WSL 2) | S0-09, S1-11 | Cần quyền admin và có thể phải khởi động lại máy: làm khi team đã dừng việc, vì agent dừng khi máy khởi động lại. Có Docker thì build được image và chạy `docker compose --profile app up --build` (tiêu chí của S1-11) |
-| U-02 | Cài Git for Windows và GitHub CLI `gh` | S0-01, S0-02 | Hiện git chỉ có bản đi kèm GitHub Desktop |
-| U-03 (*) | Publish các branch và mở PR theo thứ tự tech lead đưa trong báo cáo, chờ CI xanh rồi merge | S0-04, S0-07, S1-13 | CI có thêm job `integration` (PostgreSQL và Redis thật) và `images` (build Dockerfile). Điền PR template (tiêu chí của S0-04) |
-| U-04 | Bật branch protection cho `main`: chỉ merge qua PR, check bắt buộc `lint`, `typecheck`, `test`, `integration`, `gitleaks` | S0-01 | Repo đang public nên bật được. Thử push thẳng vào `main` để thấy bị từ chối |
-| U-05 | Tạo label, board và issue bằng `npm.cmd run github:bootstrap -- --dry-run` rồi chạy thật | S0-02 | Cần `gh auth login --scopes project,workflow` |
-| U-06 | Tạo bot Telegram, group nhận alert, tài khoản healthchecks.io; điền `.env` | S0-10, S4-05, S4-06 | Hướng dẫn: [setup/alert-channels.md](setup/alert-channels.md). Không gửi token qua chat |
-| U-07 | Dọn các tiến trình test trên máy khi không dùng nữa | | PostgreSQL, Redis, Mailpit portable trong `C:\Users\a\.flashmart-dev\` (không cài vào hệ thống). Dừng: `powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\a\.flashmart-dev\infra.ps1 stop -Instance shared` (tương tự cho `tester`, `web`, `infra`, `worker`) |
