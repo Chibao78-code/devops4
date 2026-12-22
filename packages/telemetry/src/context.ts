@@ -2,6 +2,7 @@
 // Every log line written while handling a request gets its request_id without passing it around.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
+import { setActiveSpanAttribute } from './tracing.ts';
 
 export interface RequestContext {
   requestId: string;
@@ -9,7 +10,12 @@ export interface RequestContext {
 
 const storage = new AsyncLocalStorage<RequestContext>();
 
+/**
+ * Runs `fn` with `context`. With tracing on, the active span (the HTTP server span of a request, the
+ * consumer span of a job) also gets the attribute `request_id`, so Tempo finds a trace by request id.
+ */
 export function runWithRequestContext<T>(context: RequestContext, fn: () => T): T {
+  setActiveSpanAttribute('request_id', context.requestId);
   return storage.run(context, fn);
 }
 

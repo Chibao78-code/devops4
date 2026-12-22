@@ -14,7 +14,9 @@ thấy target api vượt giới hạn."
 - [ ] Image game day: owner tạo nhánh `chaos/gd5-cardinality` từ `main`, rồi
       `gh workflow run chaos-image.yml --ref chaos/gd5-cardinality -f variant=cardinality` (ghi tag
       `sha-xxxxxxx-cardinality`). Ghi tag đang chạy để rollback.
-- [ ] Staging chạy với `CHAOS_ENABLED=true` (biến thể chỉ có tác dụng khi chaos bật và không phải production).
+- [ ] Staging chạy với `CHAOS_ENABLED=true` (biến thể chỉ có tác dụng khi chaos bật và không phải production):
+      `/flashmart/staging/chaos_enabled` = `true`, xem [GD-2 mục "Bật chaos trên staging"](GD-2.md#bật-chaos-trên-staging-tl-quyết-định-d63).
+      Lần deploy image game day ở mục 3 đọc giá trị này, nên đặt tham số trước khi deploy.
 - [ ] Ghi số "trước": `prometheus_tsdb_head_series`, `scrape_samples_scraped{job="api"}`.
 - [ ] Mở sẵn: `flashmart-meta-monitoring`, `flashmart-telemetry-usage`, `flashmart-service-overview`.
 

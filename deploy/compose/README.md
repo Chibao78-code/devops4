@@ -5,7 +5,7 @@
 | `compose.yaml` | PostgreSQL, Redis, Mailpit (always); with `--profile app` the whole app: migrate, api, worker, payment-mock, web, Caddy; with `--profile dev` only the gateway (`caddy-dev`) in front of the apps on the host; with `--profile observability` Prometheus, Grafana, Loki, node_exporter, cAdvisor, postgres_exporter, redis_exporter |
 | `tools.yaml` | One-off tools with pinned versions: gitleaks, actionlint, k6 |
 | `hosts/staging.yaml` | AWS staging host (S5-10), an override of `compose.yaml` with `--profile app`: GHCR images at `IMAGE_TAG`, Caddy on host port 80, scrape ports open to the monitoring host, exporters and Alloy started with the app, Alloy pushing to Loki on the monitoring host. Run by `flashmart-compose` on the host |
-| `hosts/monitoring.yaml` | AWS monitoring host (S5-10), an override of `compose.yaml` with `--profile observability`: `prometheus.aws.yml` (ec2_sd_configs, 30 days), Loki on S3, synthetic check against CloudFront; no data services. Neither host file is valid alone, so CI checks them on top of `compose.yaml` |
+| `hosts/monitoring.yaml` | AWS monitoring host (S5-10), an override of `compose.yaml` with `--profile observability`: `prometheus.aws.yml` (ec2_sd_configs, 30 days), Loki on S3, synthetic check and freshness-exporter against CloudFront; no data services. Neither host file is valid alone, so CI checks them on top of `compose.yaml` |
 
 ## The dev profile: the gateway in Docker (architecture.md section 13, D39)
 
@@ -51,6 +51,7 @@ docker compose -f deploy/compose/compose.yaml --env-file .env --profile app --pr
 | postgres-exporter | `quay.io/prometheuscommunity/postgres-exporter:v0.21.1` | 9187 | Connects as `POSTGRES_USER` |
 | redis-exporter | `oliver006/redis_exporter:v1.100.0` | 9121 | No healthcheck: the image has no shell |
 | loki | `grafana/loki:3.7.11` | 3100 | Monolithic, `observability/loki/loki.yaml`; logs in volume `loki-data`, kept 7 days (S3-01). No healthcheck: the image is distroless; `/ready` answers `ready` |
+| freshness-exporter | built from `apps/freshness-exporter` (GHCR on the monitoring host) | 9405 | Profile `freshness` only (S5-11): compares the prices of `/api/public/products` and one product through the CDN (`FRESHNESS_CDN_BASE_URL`, default Caddy of dev mode) with the api (`FRESHNESS_ORIGIN_BASE_URL`). On the monitoring host it starts with `observability` against CloudFront |
 
 Every service has a memory and CPU limit, restarts unless stopped and keeps at most 3 Docker log
 files of 10 MB, like the app profile. Deleting the `grafana-data` volume loses no dashboard: they

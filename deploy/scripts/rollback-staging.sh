@@ -16,4 +16,5 @@ if [ -z "$PREVIOUS" ] || [ "$PREVIOUS" = "None" ]; then
 fi
 
 printf 'rollback-staging: rolling back to %s\n' "$PREVIOUS" >&2
-exec "$(dirname "$0")/deploy-staging.sh" "$PREVIOUS"
+# Counted as a rollback in the DORA metrics (change failure rate, plan 13.1).
+DEPLOY_KIND=rollback exec "$(dirname "$0")/deploy-staging.sh" "$PREVIOUS"

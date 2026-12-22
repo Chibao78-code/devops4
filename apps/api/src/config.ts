@@ -1,5 +1,5 @@
 // api configuration from environment variables (.env locally, SSM Parameter Store on AWS).
-import { baseEnv } from '@flashmart/telemetry';
+import { baseEnv, tracingEnv } from '@flashmart/telemetry';
 import { z } from 'zod';
 import { CHAOS_VARIANTS } from './chaos-variant.ts';
 import { CLIENT_IP_HEADERS, DEFAULT_TRUSTED_PROXY_CIDRS, parseCidrList } from './client-ip.ts';
@@ -10,6 +10,7 @@ const count = (min: number, max: number) => z.coerce.number().int().min(min).max
 
 export const apiEnv = baseEnv.extend({
   ...databaseEnv.shape,
+  ...tracingEnv,
   PORT: port.default(4000),
   /** /metrics, /healthz, /readyz (architecture.md section 3.4). */
   INTERNAL_PORT: port.default(9402),

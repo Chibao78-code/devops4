@@ -143,3 +143,16 @@ variable "required_parameters" {
   type        = list(string)
   default     = []
 }
+
+variable "parameter_defaults" {
+  description = "Values for names under /flashmart/<ssm_scope>/ that may be missing: the first boot writes the default to the .env when Parameter Store has no such parameter (D63: chaos_enabled = \"false\")."
+  type        = map(string)
+  default     = {}
+
+  validation {
+    condition = alltrue([
+      for k, v in var.parameter_defaults : can(regex("^[a-z0-9_]+$", k)) && can(regex("^[A-Za-z0-9._:/-]*$", v))
+    ])
+    error_message = "parameter_defaults: names are lower-case words with underscores; values have no spaces or quotes."
+  }
+}

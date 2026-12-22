@@ -141,6 +141,16 @@ resource "aws_vpc_security_group_ingress_rule" "loki_from_staging" {
   referenced_security_group_id = aws_security_group.staging_internal.id
 }
 
+# Plan 13.1: spans of api, worker and payment-mock over OTLP/HTTP to Tempo on the monitoring host.
+resource "aws_vpc_security_group_ingress_rule" "tempo_from_staging" {
+  security_group_id            = aws_security_group.monitoring.id
+  description                  = "Tempo OTLP/HTTP from the staging services"
+  ip_protocol                  = "tcp"
+  from_port                    = 4318
+  to_port                      = 4318
+  referenced_security_group_id = aws_security_group.staging_internal.id
+}
+
 resource "aws_vpc_security_group_egress_rule" "monitoring_all" {
   security_group_id = aws_security_group.monitoring.id
   description       = "All outbound: scrape staging, CloudFront probes, Telegram, healthchecks.io, AWS APIs"

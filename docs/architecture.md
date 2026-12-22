@@ -88,9 +88,11 @@ CloudFront (dxxxx.cloudfront.net)
 | Grafana 13.x | Dashboard, Explore |
 | Loki 3.x (monolithic) | Lưu log; ở local lưu disk, trên AWS lưu S3 |
 | Grafana Alloy | Thu log container |
-| node_exporter, cAdvisor | Metrics của máy và container |
+| Tempo 3.x (monolithic) | Lưu trace nhận qua OTLP HTTP (cổng 4318), Grafana truy vấn bằng TraceQL; chỉ nhận dữ liệu khi service bật tracing (mục 7.8) |
+| node_exporter, cAdvisor | Metrics của máy và container. Trên máy staging, node_exporter đọc thêm file metric deploy (textfile collector) cho dashboard DORA (mục 7.2) |
 | postgres_exporter, redis_exporter | Metrics của PostgreSQL và Redis |
 | blackbox_exporter | Probe HTTP từ bên ngoài |
+| freshness-exporter (tự viết, S5-11) | Chạy trên monitoring host, so giá trên CloudFront với origin và xuất độ cũ (mục 3.1, 7.2) |
 | k6 synthetic | Chạy hành trình mua hàng mỗi 5 phút từ monitoring host, đẩy kết quả vào Prometheus |
 | healthchecks.io | Dead man's switch cho Watchdog và job backup |
 
@@ -108,7 +110,7 @@ Mọi cổng chỉ bind `127.0.0.1`.
 | api | 4000 | Metrics ở 9402 |
 | worker | | Metrics và health ở 9403 |
 | payment-mock | 4002 | Metrics ở 9404 |
-| freshness-exporter | 9405 | Chỉ chạy trên monitoring host |
+| freshness-exporter | 9405 | Chạy trên monitoring host; ở local chỉ khi bật profile Compose `freshness` |
 | PostgreSQL | 5432 | postgres_exporter ở 9187 |
 | Redis | 6379 | redis_exporter ở 9121 |
 | Mailpit | 8025 (giao diện), 1025 (SMTP) | |
@@ -116,6 +118,7 @@ Mọi cổng chỉ bind `127.0.0.1`.
 | Alertmanager | 9093 | |
 | Grafana | 3001 | Cổng 3000 trong container |
 | Loki | 3100 | |
+| Tempo | 3200 (API truy vấn), 4318 (OTLP HTTP) | |
 | Alloy | 12345 | Giao diện debug |
 | blackbox_exporter | 9115 | |
 | node_exporter | 9100 | |
@@ -252,7 +255,7 @@ Cache của Next.js ở Sprint 1:
 
 | Metric | Loại | Label | Nguồn |
 |---|---|---|---|
-| `http_server_request_duration_seconds` | histogram | method, route, status_code | web, api, payment-mock (cổng app; không đo cổng nội bộ 94xx) |
+| `http_server_request_duration_seconds` | histogram | method, route, status_code | web, api, payment-mock (cổng app; không đo cổng nội bộ 94xx). Khi tracing bật (mục 7.8), api và payment-mock gắn exemplar `trace_id` |
 | `http_server_active_requests` | gauge | | web, api, payment-mock |
 | `flashmart_http_client_request_duration_seconds` | histogram | target, operation, outcome (success, error, timeout) | web (`target="api"`, `operation="get_product"`), api (`payment-mock`, `create_session`), payment-mock (`api`, `payment_callback`), worker (`web`, `revalidate`) |
 | `flashmart_db_query_duration_seconds` | histogram | query (tên truy vấn cố định) | api, worker |
@@ -279,10 +282,15 @@ Cache của Next.js ở Sprint 1:
 | `flashmart_queue_jobs` | gauge | queue, state (waiting, active, delayed, failed) | worker (đọc Redis lúc scrape) |
 | `flashmart_queue_job_duration_seconds` | histogram | queue, status (completed, retried, failed) | worker |
 | `flashmart_queue_oldest_waiting_seconds` | gauge | queue | worker (job cũ nhất trong danh sách `wait`, tính từ lúc job sẵn sàng chạy; job delayed và job đang chờ retry không tính) |
-| `flashmart_cdn_stale_seconds` | gauge | object | freshness-exporter (S5-11, chưa có code) |
-| `flashmart_cdn_probe_success` | gauge | object | freshness-exporter (S5-11, chưa có code) |
+| `flashmart_cdn_stale_seconds` | gauge | object (`product_list`, `product_flash`) | freshness-exporter (S5-11): số giây kể từ lần đầu thấy giá trên CDN khác origin; bằng 0 khi khớp. Chỉ so giá và flash sale, không so tồn kho (tồn kho đổi theo đơn mà không invalidate) |
+| `flashmart_cdn_probe_success` | gauge | object | freshness-exporter: 1 khi lần so gần nhất đọc được cả bản CDN và bản origin, 0 khi một bên lỗi (độ cũ đang đếm thì vẫn đếm tiếp) |
 | `flashmart_build_info` | gauge (luôn bằng 1) | version, commit | mọi service |
 | `flashmart_chaos_fault_enabled` | gauge | fault | mọi service (Sprint 1 chỉ payment-mock có công tắc, nên chỉ payment-mock có series) |
+| `flashmart_deploys_total` | counter | kind (deploy, rollback) | `deploy-staging.sh` (rollback qua `rollback-staging.sh`), xem đoạn DORA bên dưới |
+| `flashmart_deploy_info` | gauge (luôn bằng 1) | kind, tag, commit | `deploy-staging.sh`: lần deploy hoặc rollback gần nhất |
+| `flashmart_deploy_timestamp_seconds` | gauge | | `deploy-staging.sh`: lúc lần gần nhất xong (Unix giây) |
+| `flashmart_deploy_commit_timestamp_seconds` | gauge | | `deploy-staging.sh`: thời điểm commit của image vừa deploy; không có series khi không biết |
+| `flashmart_deploy_lead_time_seconds` | summary (`_sum`, `_count`) | | `deploy-staging.sh`: từ commit tới lúc deploy xong, cộng dồn mọi lần deploy (rollback không tính) |
 | Metrics mặc định của Node.js (event loop lag, heap, GC) | nhiều loại | | mọi service |
 
 Metric của k6 vào Prometheus qua remote write (S4-11, output `experimental-prometheus-rw`; Prometheus bật `--web.enable-remote-write-receiver`). Output này tự thêm tiền tố `k6_`, thêm `_total` cho counter, thêm tên phép thống kê cho trend (`_p95`, `_max`) và đổi trend thời gian sang giây; nên tên trong k6 đặt sao cho tên trong Prometheus theo mục 7.1, chỉ khác tiền tố `k6_` (không tắt được). Label `env`, `service` do kịch bản gắn (tag của test), vì remote write không qua scrape. Tag `url` bị tắt (`systemTags`) vì chứa id.
@@ -295,6 +303,15 @@ Metric của k6 vào Prometheus qua remote write (S4-11, output `experimental-pr
 | `k6_flashmart_synthetic_step_failures_total` | counter | step (products, product, order, payment_page, pay, paid, ...) | `synthetic-checkout.js` |
 | `k6_flashmart_synthetic_checkout_consecutive_failures` | gauge | | `synthetic-checkout.js` (số lần chạy liền nhau thất bại, tính cả lần này; alert SyntheticCheckoutFailing ở 2) |
 | `k6_flashmart_synthetic_checkout_duration_seconds_p95`, `_max` | gauge (trend) | | `synthetic-checkout.js` (cả hành trình) |
+
+Metric deploy cho dashboard DORA (plan 13.1, uid `flashmart-dora`) không do app xuất. Sau khi mọi service trên máy staging trả lời `/readyz`, `deploy-staging.sh` chạy `write_deploy_metrics` (`deploy/scripts/lib/deploy-metrics.sh`) ngay trên máy đó và ghi `/var/lib/flashmart/textfile/flashmart_deploy.prom`; node_exporter đọc file này bằng textfile collector, nên Prometheus lấy chúng qua job `node`. Team chọn textfile vì stack không có Pushgateway; remote write thì cần đường từ máy owner tới Prometheus và mất số liệu khi đẩy lỗi; còn file nằm trên ổ EBS nên counter không mất khi Prometheus hay máy khởi động lại. Recording rule ở `observability/prometheus/rules/dora.rules.yml`:
+
+| Chỉ số DORA | Cách tính |
+|---|---|
+| Tần suất deploy | `env_kind:flashmart_deploys:increase1d`, `increase30d` (`kind="deploy"`); đối chiếu với số version khác nhau của `flashmart_build_info` |
+| Thời gian từ commit tới deploy | `env:flashmart_deploy_lead_time_seconds:mean30d`. Thời điểm commit lấy từ git clone của owner theo tag `sha-<commit>`, hoặc biến `COMMIT_TIMESTAMP`; không có thì lần deploy đó không tính |
+| Tỉ lệ deploy lỗi | `env:flashmart_change_failure:ratio30d` = số rollback / số deploy trong 30 ngày. Sửa lỗi bằng một deploy mới (fix forward) thì dashboard không thấy, chỉ postmortem ghi |
+| Thời gian khôi phục | Prometheus không đo được. Sau mỗi postmortem (mục DORA của `docs/postmortems/TEMPLATE.md`), người chỉ huy sự cố thêm tay một annotation vùng từ T0 tới T3, tag `incident`, trên dashboard DORA |
 
 ### 7.3 Log
 
@@ -315,6 +332,7 @@ Mỗi dòng log là một JSON object ghi ra stdout:
 ```
 
 - `level` ghi dạng chữ (`info`, `warn`, `error`), không dùng số mặc định của pino.
+- `trace_id`: chỉ có khi tracing bật và dòng log được ghi bên trong một span (mục 7.8). Đây là field JSON, không bao giờ là label của Loki; Grafana biến nó thành link sang Tempo.
 - Mỗi request ghi đúng một dòng khi kết thúc. Sự kiện nghiệp vụ ghi riêng: `order.created`, `order.paid`, `chaos.toggled`...
 - Thao tác admin ghi sự kiện audit (`admin.product.updated`, `admin.flash_sale.created`) gồm người thực hiện, giá trị cũ và mới. Khi giá sai, đây là nơi đầu tiên để biết ai đổi và lúc nào.
 - Lỗi ghi `err.type`, `err.message`, `err.stack`.
@@ -351,6 +369,15 @@ Nhận SIGTERM → `/readyz` trả 503 → ngừng nhận kết nối mới → 
 ### 7.7 Phiên bản
 
 Lúc build, `VERSION` và `GIT_SHA` được truyền vào image. Nhờ `flashmart_build_info`, dashboard vẽ annotation mỗi khi version đổi, nên thời điểm deploy hiện trên mọi biểu đồ.
+
+### 7.8 Tracing (plan 13.1, D43)
+
+- Chỉ bật khi có biến `OTEL_EXPORTER_OTLP_ENDPOINT`: `http://tempo:4318` ở chế độ full, `http://127.0.0.1:4318` cho app chạy trực tiếp trên máy, tham số `/flashmart/staging/otel_exporter_otlp_endpoint` ở staging (Tempo trên monitoring host). Không có biến thì không nạp thêm gì, test và chạy local giữ nguyên như trước.
+- `node --import @flashmart/telemetry/register-tracing` (script `dev`, `start` và CMD của Dockerfile) đăng ký hook ESM của OpenTelemetry rồi chạy `NodeSDK` trước app. Instrumentation: http, express (không tạo span cho middleware), pg (ghi câu lệnh, không ghi giá trị), ioredis, undici (`fetch`). `/metrics`, `/healthz`, `/readyz` của cổng nội bộ không có span.
+- Service có trace: api, worker, payment-mock. web không có trace trong bản 1 (TL quyết định D66): trace phía server bắt đầu ở span server của api. Request của web vẫn nối được với trace qua `request_id` (mục 7.4).
+- BullMQ: producer bọc `add` trong span PRODUCER và lưu context W3C vào field `trace_context` của job; worker chạy job trong span CONSUMER có parent đó. Nhờ vậy callback thanh toán, job `order-paid` và job `email` nằm trong cùng một trace.
+- Nối ba tín hiệu: span của request hoặc job có thuộc tính `request_id` (TraceQL `{ span.request_id = "<id>" }`); log có field `trace_id` (mục 7.3) và Grafana link sang Tempo; histogram HTTP có exemplar `trace_id` (mục 7.2). Khi tracing bật, `/metrics` trả định dạng OpenMetrics; Prometheus lưu exemplar nhờ cờ `--enable-feature=exemplar-storage`.
+- Vấn đề đã biết (TL quyết định D65): khi tracing bật, Node 26 in một dòng `[DEP0205] DeprecationWarning: module.register() is deprecated. Use module.registerHooks() instead.` ra stderr lúc khởi động. Nguyên nhân là hook ESM theo tài liệu của OpenTelemetry vẫn đăng ký qua `module.register()`. Team giữ cách nạp này và chấp nhận cảnh báo; app vẫn chạy bình thường. Bỏ hook thì chỉ còn span http và pg (mất express, ioredis). Muốn đổi sang `module.registerHooks()` thì được pin trực tiếp `import-in-the-middle` (vốn đã là dependency gián tiếp của các gói instrumentation), với điều kiện thay đổi nhỏ và có test.
 
 ## 8. Công tắc sự cố (chaos)
 
@@ -444,10 +471,13 @@ Tham số không bí mật (String), Terraform hoặc script deploy ghi (TL quy�
 | `/flashmart/staging/cloudfront_distribution_id` | Worker invalidate CloudFront | Terraform |
 | `/flashmart/staging/backup_bucket` | Bucket S3 của `pg_dump` | Terraform |
 | `/flashmart/staging/loki_push_url` | Alloy của staging đẩy log tới Loki trên monitoring host | Terraform |
+| `/flashmart/staging/otel_exporter_otlp_endpoint` | `OTEL_EXPORTER_OTLP_ENDPOINT` của staging: api, worker, payment-mock gửi trace tới Tempo trên monitoring host, cổng 4318 (mục 7.8) | Terraform |
 | `/flashmart/staging/deployed_tag`, `/flashmart/staging/previous_tag` | Tag image đang chạy và bản trước để rollback | `deploy-staging.sh` |
+| `/flashmart/staging/chaos_enabled` | `CHAOS_ENABLED` của staging, `true` hoặc `false` (TL quyết định D63). Thiếu thì cloud-init ghi `false`; `deploy-staging.sh` đọc lại ở mỗi lần deploy | Owner (`put-secrets.sh chaos_enabled` hoặc `aws ssm put-parameter`, xem `docs/gamedays/GD-2.md`) |
 | `/flashmart/monitoring/cloudfront_domain` | Target probe blackbox qua CloudFront | Terraform |
 | `/flashmart/monitoring/synthetic_base_url` | Synthetic checkout chạy qua CloudFront | Terraform |
 | `/flashmart/monitoring/loki_s3_bucket` | Loki lưu log trên S3 | Terraform |
+| `/flashmart/monitoring/freshness_origin_base_url` | freshness-exporter đọc giá gốc từ api của staging (`http://<IP private của staging>:4000`, S5-11) | Terraform |
 | `/flashmart/monitoring/probe_product_path` | Probe thêm một trang sản phẩm, tuỳ chọn | Owner (`aws ssm put-parameter`) |
 
 Secret do `deploy/scripts/put-secrets.sh` ghi (SecureString, `--list` để xem); cloud-init của mỗi máy chỉ đọc `/flashmart/<máy>/*` và đổi tên tham số thành biến `.env` (`jwt_secret` thành `JWT_SECRET`, `deployed_tag` thành `IMAGE_TAG`). Tham số bắt buộc của từng máy: `required_parameters` trong `deploy/terraform/envs/lab/main.tf`.
@@ -457,7 +487,7 @@ Secret do `deploy/scripts/put-secrets.sh` ghi (SecureString, `--list` để xem)
 ### 9.6 Prometheus trên monitoring host
 
 - Tìm máy staging bằng `ec2_sd_configs` theo tag `Role=app` và `Env=staging`. Mỗi job dùng relabel để chọn cổng.
-- Job: `prometheus`, `alertmanager`, `grafana`, `loki`, `alloy`, `node`, `cadvisor`, `postgres`, `redis`, `caddy`, `web`, `api`, `worker`, `payment-mock`, `blackbox-gateway`, `blackbox-healthz`, `node-monitoring` (node_exporter của chính monitoring host), `freshness` (`freshness-exporter:9405`; exporter chưa có nên target đang bị drop bằng relabel, xem comment trong `prometheus.aws.yml`).
+- Job: `prometheus`, `alertmanager`, `grafana`, `loki`, `alloy`, `node`, `cadvisor`, `postgres`, `redis`, `caddy`, `web`, `api`, `worker`, `payment-mock`, `blackbox-gateway`, `blackbox-healthz`, `node-monitoring` (node_exporter của chính monitoring host), `freshness` (`freshness-exporter:9405`, service cùng Compose của monitoring host, S5-11).
 - `prometheus.aws.yml` không được lệch khỏi `prometheus.yml` (TL quyết định D55): `packages/dev-tools/test/prometheus-drift.test.ts` (chạy trong `npm test`) so global, rule files, alerting, limit và relabel `env`/`service` của mọi job chung; job chỉ có ở một file phải ghi lý do trong test đó.
 - blackbox probe: URL CloudFront của trang chủ, trang sản phẩm, `/api/public/products`; `/healthz` của từng service qua cổng nội bộ 94xx.
 - Giữ dữ liệu 30 ngày, tối đa 20 GB (TL quyết định D50: bằng cửa sổ SLO 30 ngày); Prometheus local giữ 7 ngày.
@@ -493,11 +523,11 @@ Lưu ý: workflow có bộ lọc path mà bị bỏ qua thì GitHub coi check đ
 
 1. Merge vào `main`, `images.yml` đẩy image với tag `sha-xxxxxxx`.
 2. Chạy `deploy/scripts/deploy-staging.sh <tag>` từ Ubuntu WSL. Trước khi đổi gì, script đọc `/flashmart/staging/origin_verify_secret` và dừng nếu giá trị rỗng hoặc ngắn hơn 32 ký tự: Caddy chỉ kiểm `X-Origin-Verify` khi `ORIGIN_VERIFY_SECRET` khác rỗng, nên thiếu biến sẽ tắt việc kiểm mà không báo lỗi ([S1-10-gateway.md](specs/S1-10-gateway.md) BR-G33).
-3. Script dùng `aws ssm send-command` để máy staging chạy migration, đổi `IMAGE_TAG`, chạy `docker compose pull` và `docker compose up -d`, rồi chờ `/readyz` của mọi service.
+3. Script dùng `aws ssm send-command` để máy staging chạy migration, đổi `IMAGE_TAG` và `CHAOS_ENABLED` (đọc lại từ `/flashmart/staging/chaos_enabled`, D63), chạy `docker compose pull` và `docker compose up -d`, rồi chờ `/readyz` của mọi service. Sau đó máy staging ghi metric deploy cho dashboard DORA (mục 7.2); ghi lỗi thì chỉ báo, deploy vẫn tính là xong.
 4. Khi mọi service đã sẵn sàng, script tạo invalidation `/*` trên CloudFront. HTML đang cache (trang sản phẩm tới 600 giây, trang chủ tới 30 giây, cộng thời gian `stale-while-revalidate`) trỏ tới `/_next/static/<hash>` của bản build cũ, mà origin mới không còn các file đó ([S1-09-web.md](specs/S1-09-web.md) I-05). Một path có `*` chỉ tính là một path trong 1.000 path miễn phí mỗi tháng ([AWS](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/PayingForInvalidation.html)).
 5. Script lưu tag đang chạy và tag trước đó vào Parameter Store (`/flashmart/staging/deployed_tag`, `/flashmart/staging/previous_tag`).
 6. Rollback: `deploy/scripts/rollback-staging.sh` deploy lại `previous_tag` qua cùng các bước, kể cả invalidation `/*`.
-7. Annotation deploy trên Grafana sinh tự động từ `flashmart_build_info`.
+7. Annotation deploy trên Grafana sinh tự động từ `flashmart_build_info`; dashboard DORA còn có annotation từ `flashmart_deploy_info`, phân biệt deploy và rollback.
 
 Migration chỉ được thêm (thêm bảng, thêm cột có giá trị mặc định), không xoá hay đổi tên trong cùng một lần deploy. Nhờ vậy rollback image không làm hỏng database.
 
@@ -552,21 +582,22 @@ flashmart-observability/
 │   ├── api/                  # Express
 │   ├── worker/               # BullMQ
 │   ├── payment-mock/         # cổng thanh toán giả lập
-│   └── freshness-exporter/   # exporter tự viết (S5-11, chưa có; job Prometheus `freshness` đã chờ sẵn)
+│   └── freshness-exporter/   # exporter tự viết: so giá trên CDN với origin, cổng 9405 (S5-11)
 ├── packages/
-│   ├── telemetry/            # logger, metrics, request_id, health, shutdown, config, chaos
-│   ├── jobs/                 # tên queue, payload job, JobProducer của api (BullMQ), dùng chung api và worker
+│   ├── telemetry/            # logger, metrics, request_id, health, shutdown, config, chaos, tracing (mục 7.8)
+│   ├── jobs/                 # tên queue, payload job (kể cả `trace_context`), JobProducer của api (BullMQ), dùng chung api và worker
 │   └── dev-tools/            # công cụ cho repo: kiểm tra pin image, bootstrap GitHub, kiểm tra kênh alert
 ├── deploy/
 │   ├── compose/              # compose.yaml và override cho local, staging, monitoring
 │   ├── caddy/                # Caddyfile
 │   ├── terraform/            # bootstrap/, modules/, envs/lab/
-│   └── scripts/              # deploy, rollback, chaos, port-forward
+│   └── scripts/              # deploy, rollback, chaos, port-forward; lib/ (metric deploy cho DORA)
 ├── observability/
 │   ├── prometheus/           # prometheus.yml, rules/, tests/
 │   ├── alertmanager/         # alertmanager.yml, templates/
-│   ├── grafana/              # provisioning/, dashboards/
+│   ├── grafana/              # provisioning/, dashboards/ (kể cả DORA)
 │   ├── loki/
+│   ├── tempo/                # tempo.yaml (mục 7.8)
 │   ├── alloy/
 │   └── blackbox/
 ├── loadtest/                 # kịch bản k6

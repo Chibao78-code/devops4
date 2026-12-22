@@ -6,15 +6,29 @@
   "license": "MIT",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./register-tracing": "./src/register-tracing.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node --test \"test/**/*.test.ts\""
   },
   "dependencies": {
+    "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/exporter-trace-otlp-http": "0.303.0",
+    "@opentelemetry/instrumentation": "0.303.0",
+    "@opentelemetry/instrumentation-express": "0.75.0",
+    "@opentelemetry/instrumentation-http": "0.303.0",
+    "@opentelemetry/instrumentation-ioredis": "0.75.0",
+    "@opentelemetry/instrumentation-pg": "0.80.0",
+    "@opentelemetry/instrumentation-undici": "0.37.0",
+    "@opentelemetry/resources": "3.2.0",
+    "@opentelemetry/sdk-node": "0.303.0",
     "@prometheus-io/client": "0.16.1",
     "pino": "10.4.0",
     "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@opentelemetry/sdk-trace": "3.2.0"
   }
 }

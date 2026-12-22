@@ -7,8 +7,10 @@
 #   - Prometheus reads observability/prometheus/prometheus.aws.yml (ec2_sd_configs for staging,
 #     30 days of retention, D50) and writes the CloudFront probe targets from CLOUDFRONT_DOMAIN;
 #   - Loki stores in S3 (observability/loki/loki.s3.yaml) and accepts pushes from the staging Alloy on
-#     port 3100 (security group monitoring admits staging-internal only);
+#     port 3100 (security group monitoring admits staging-internal only); Tempo takes spans of the
+#     staging services on 4318 the same way (plan 13.1);
 #   - the synthetic check runs here against CloudFront (D51, SYNTHETIC_BASE_URL);
+#   - the freshness-exporter runs here (S5-11): CloudFront against the api of the staging host;
 #   - the data services, exporters and Alloy run on the staging host instead (hosts/staging.yaml),
 #     except node_exporter: it also runs here for the host's own disk and memory (job node-monitoring,
 #     D55; port 9100 stays on 127.0.0.1, Prometheus reaches it on the Compose network).
@@ -39,6 +41,7 @@ services:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
       - --web.enable-remote-write-receiver
+      - --enable-feature=exemplar-storage
     environment:
       CLOUDFRONT_DOMAIN: ${CLOUDFRONT_DOMAIN:-}
       PROBE_PRODUCT_PATH: ${PROBE_PRODUCT_PATH:-}
@@ -72,6 +75,14 @@ services:
           cpus: '1.0'
           memory: 768M
 
+  # Plan 13.1: the staging services send spans here (OTEL_EXPORTER_OTLP_ENDPOINT from Parameter Store
+  # /flashmart/staging/otel_exporter_otlp_endpoint, written by Terraform). 4318 is open to
+  # staging-internal only (security group monitoring); the query port 3200 stays on 127.0.0.1.
+  tempo:
+    ports: !override
+      - '127.0.0.1:3200:3200'
+      - '4318:4318'
+
   # S5-14: sign-in with GitHub (env driven). Enabled when GRAFANA_GITHUB_CLIENT_ID is set; the GitHub
   # OAuth app has the callback http://localhost:3001/login/github (SSM port forwarding, docs/setup/aws.md).
   # Roles come from JSON lists of GitHub logins, for example GRAFANA_GITHUB_ADMINS='["owner"]'.
@@ -98,6 +109,19 @@ services:
   synthetic-checkout:
     environment:
       APP_ENV: staging
+
+  # S5-11: CloudFront against the api of the staging host (staging-internal port 4000, architecture.md
+  # 9.1). FRESHNESS_ORIGIN_BASE_URL is in .env from Parameter Store
+  # /flashmart/monitoring/freshness_origin_base_url (Terraform writes the private address of the
+  # staging host; first boot waits for it). An empty CLOUDFRONT_DOMAIN makes the exporter stop at
+  # start (config.invalid), like Prometheus above. Prometheus job freshness scrapes
+  # freshness-exporter:9405 on the Compose network; 9405 stays on 127.0.0.1.
+  freshness-exporter:
+    profiles: !override [observability]
+    image: ghcr.io/chibao78-code/flashmart-freshness-exporter:${IMAGE_TAG:?set IMAGE_TAG}
+    build: !reset null
+    environment:
+      FRESHNESS_CDN_BASE_URL: https://${CLOUDFRONT_DOMAIN:-}
 
   # Run on the staging host instead.
   postgres:

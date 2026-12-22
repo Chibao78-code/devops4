@@ -87,9 +87,8 @@ scrape_configs:
     label_limit: 30
 
   # freshness-exporter (S5-11, D55): compares CloudFront with the origin (flashmart_cdn_stale_seconds,
-  # alert CdnContentStale). The exporter is not built yet, so the last rule drops the target: the job
-  # exists and is checked, but nothing is scraped and no up == 0 series appears. When the exporter
-  # runs in deploy/compose/hosts/monitoring.yaml, delete that rule (and nothing else).
+  # flashmart_cdn_probe_success, alert CdnContentStale). It runs in deploy/compose/hosts/monitoring.yaml
+  # on this host, so the target is its Compose service name.
   - job_name: freshness
     static_configs:
       - targets: [freshness-exporter:9405]
@@ -98,9 +97,6 @@ scrape_configs:
         replacement: staging
       - source_labels: [job]
         target_label: service
-      - source_labels: [__address__]
-        regex: 'freshness-exporter:9405'
-        action: drop
     sample_limit: 500
     label_limit: 20
 

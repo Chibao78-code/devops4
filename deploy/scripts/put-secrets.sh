@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# S5-06: write the lab secrets to SSM Parameter Store as SecureString (architecture.md 9.5).
+# S5-06: write the lab secrets to SSM Parameter Store as SecureString (architecture.md 9.5), and the
+# chaos switch of staging as a String (D63).
 # The owner runs it from Ubuntu WSL after `aws login` (docs/setup/aws.md). Values are read from stdin
 # without echo and are never printed, logged or passed on a command line.
 #
@@ -11,6 +12,12 @@
 #
 # An empty answer for a machine secret (marked "generated") stores a random 48-character value; for an
 # optional one (Grafana GitHub sign-in) it leaves the parameter unchanged.
+# /flashmart/staging/chaos_enabled (D63) is the game day chaos switch, not a secret: a String, "true"
+# or "false", empty answer "false". Flip it for a game day with one command and a redeploy
+# (deploy-staging.sh reads it at every deploy; docs/gamedays/GD-2.md):
+#   aws ssm put-parameter --region ap-southeast-1 --name /flashmart/staging/chaos_enabled \
+#     --type String --value true --overwrite
+#   deploy/scripts/deploy-staging.sh <tag running now>
 # /flashmart/staging/origin_verify_secret is created by Terraform (CloudFront, S5-07), and
 # deployed_tag / previous_tag by deploy-staging.sh, so they are not asked here.
 # Needs: AWS CLI v2, jq, openssl. Region: AWS_REGION (default ap-southeast-1).
@@ -19,7 +26,8 @@ set -euo pipefail
 REGION="${AWS_REGION:-ap-southeast-1}"
 
 # name|description|mode   mode: generate = empty answer generates a value, required = must be typed,
-#                        optional = empty answer skips the parameter
+#                        optional = empty answer skips the parameter, flag = true or false (String,
+#                        not encrypted), empty answer false
 PARAMETERS=(
   "/flashmart/staging/postgres_password|PostgreSQL password|generate"
   "/flashmart/staging/jwt_secret|JWT secret for admin login (at least 32 characters)|generate"
@@ -28,6 +36,7 @@ PARAMETERS=(
   "/flashmart/staging/chaos_token|Token of the chaos endpoints|generate"
   "/flashmart/staging/revalidate_token|Token of the web revalidate endpoint (I-08)|generate"
   "/flashmart/staging/backup_healthchecks_ping_url|healthchecks.io ping URL of the daily pg_dump (S5-16)|required"
+  "/flashmart/staging/chaos_enabled|Chaos switches for game days, true or false (D63)|flag"
   "/flashmart/monitoring/telegram_bot_token|Telegram bot token of Alertmanager|required"
   "/flashmart/monitoring/telegram_chat_id|Telegram chat id of Alertmanager|required"
   "/flashmart/monitoring/grafana_admin_password|Grafana admin password|generate"
@@ -88,6 +97,7 @@ for entry in "${selected[@]}"; do
   hint=""
   [ "$mode" = "generate" ] && hint=" [empty = generated]"
   [ "$mode" = "optional" ] && hint=" [empty = skip]"
+  [ "$mode" = "flag" ] && hint=" [true or false, empty = false]"
   [ -n "$interactive" ] && printf '%s\n  %s%s: ' "$name" "$description" "$hint" >&2
 
   value=""
@@ -99,9 +109,18 @@ for entry in "${selected[@]}"; do
       printf 'skipped %s\n' "$name" >&2
       continue
     fi
-    [ "$mode" = "generate" ] || die "$name is required"
-    value=$(random_secret)
+    if [ "$mode" = "flag" ]; then
+      value=false
+    else
+      [ "$mode" = "generate" ] || die "$name is required"
+      value=$(random_secret)
+    fi
   fi
+  if [ "$mode" = "flag" ] && [ "$value" != "true" ] && [ "$value" != "false" ]; then
+    die "$name must be true or false"
+  fi
+  type=SecureString
+  [ "$mode" = "flag" ] && type=String
   # The host bootstrap writes values as KEY='value' (modules/host/bootstrap.sh.tftpl).
   case "$value" in
     *"'"* | *$'\n'* | *$'\r'*) die "$name must not contain a single quote or a line break" ;;
@@ -111,7 +130,7 @@ for entry in "${selected[@]}"; do
   fi
 
   # The value goes through the environment of jq and stdin of the AWS CLI, never through argv.
-  NAME="$name" VALUE="$value" jq -n '{Name: env.NAME, Value: env.VALUE, Type: "SecureString", Overwrite: true}' |
+  NAME="$name" VALUE="$value" TYPE="$type" jq -n '{Name: env.NAME, Value: env.VALUE, Type: env.TYPE, Overwrite: true}' |
     aws ssm put-parameter --region "$REGION" --cli-input-json file:///dev/stdin --output text --query Version >/dev/null
   unset value
   written=$((written + 1))

@@ -177,6 +177,8 @@ services:
       <<: [*app-env, *database-env]
       PORT: '4000'
       INTERNAL_PORT: '9402'
+      # Tracing (plan 13.1): off while empty; http://tempo:4318 sends spans to the tempo service.
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       REDIS_URL: redis://redis:6379
       # Straight to payment-mock on the Compose network, not through Caddy.
       PAYMENT_BASE_URL: http://payment-mock:4002
@@ -216,6 +218,8 @@ services:
     environment:
       <<: [*app-env, *database-env]
       INTERNAL_PORT: '9403'
+      # Tracing (plan 13.1): off while empty; http://tempo:4318 sends spans to the tempo service.
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       REDIS_URL: redis://redis:6379
       SMTP_HOST: mailpit
       SMTP_PORT: '1025'
@@ -253,6 +257,8 @@ services:
       <<: *app-env
       PORT: '4002'
       INTERNAL_PORT: '9404'
+      # Tracing (plan 13.1): off while empty; http://tempo:4318 sends spans to the tempo service.
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       PAYMENT_HMAC_SECRET: ${PAYMENT_HMAC_SECRET:-}
       # Straight to the api on the Compose network, not through Caddy (payments spec section 2).
       API_CALLBACK_URL: http://api:4000/api/payments/callback
@@ -428,6 +434,8 @@ services:
       - --storage.tsdb.path=/prometheus
       # The synthetic checkout pushes its results here (architecture.md section 9.6, plan S4-11).
       - --web.enable-remote-write-receiver
+      # trace_id exemplars of the HTTP histogram, scraped while tracing is on (plan 13.2).
+      - --enable-feature=exemplar-storage
     volumes:
       - ../../observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ../../observability/prometheus/rules:/etc/prometheus/rules:ro
@@ -482,6 +490,7 @@ services:
       # Read by the provisioning files.
       PROMETHEUS_URL: http://prometheus:9090
       LOKI_URL: http://loki:3100
+      TEMPO_URL: http://tempo:3200
       GRAFANA_DASHBOARDS_PATH: /etc/grafana/dashboards
     volumes:
       - ../../observability/grafana/provisioning:/etc/grafana/provisioning:ro
@@ -499,6 +508,29 @@ services:
     depends_on:
       prometheus:
         condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+
+  # Tempo, monolithic (plan 13.1, D43; observability/tempo/tempo.yaml): spans over OTLP/HTTP on 4318,
+  # queries on 3200, local storage in the volume tempo-data, kept 7 days. The services send spans only
+  # when OTEL_EXPORTER_OTLP_ENDPOINT is set: http://tempo:4318 in full mode, http://127.0.0.1:4318 for
+  # the apps on the host. No healthcheck, like Loki: http://127.0.0.1:3200/ready answers "ready".
+  tempo:
+    <<: *observability-service
+    image: grafana/tempo:3.1.2
+    command:
+      - -config.file=/etc/tempo/tempo.yaml
+      - -config.expand-env=true
+    volumes:
+      - ../../observability/tempo/tempo.yaml:/etc/tempo/tempo.yaml:ro
+      - tempo-data:/var/tempo
+    ports:
+      - '127.0.0.1:3200:3200'
+      - '127.0.0.1:4318:4318'
+    networks: [default, app]
     deploy:
       resources:
         limits:
@@ -665,6 +697,40 @@ services:
           cpus: '0.5'
           memory: 256M
 
+  # freshness-exporter (plan S5-11, architecture.md 5.5): compares the product prices the CDN serves
+  # with the api. It belongs on the monitoring host (hosts/monitoring.yaml: CloudFront against the
+  # api on staging-internal port 4000, Prometheus job freshness). Locally it starts only with the
+  # profile freshness, against Caddy and the api of dev mode; Caddy does not cache, so the metric
+  # stays 0 unless the two answers really differ. Full mode: FRESHNESS_CDN_BASE_URL=http://caddy:8080
+  # and FRESHNESS_ORIGIN_BASE_URL=http://api:4000.
+  freshness-exporter:
+    <<: *observability-service
+    profiles: [freshness]
+    build:
+      context: ../..
+      dockerfile: apps/freshness-exporter/Dockerfile
+      args: *build-args
+    environment:
+      APP_ENV: ${APP_ENV:-local}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      BIND_HOST: 0.0.0.0
+      INTERNAL_PORT: '9405'
+      FRESHNESS_CDN_BASE_URL: ${FRESHNESS_CDN_BASE_URL:-http://host.docker.internal:8080}
+      FRESHNESS_ORIGIN_BASE_URL: ${FRESHNESS_ORIGIN_BASE_URL:-http://host.docker.internal:4000}
+      FRESHNESS_INTERVAL_SECONDS: ${FRESHNESS_INTERVAL_SECONDS:-}
+      FRESHNESS_TIMEOUT_MS: ${FRESHNESS_TIMEOUT_MS:-}
+      FRESHNESS_PRODUCT_ID: ${FRESHNESS_PRODUCT_ID:-}
+    ports:
+      - '127.0.0.1:9405:9405' # metrics, health
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    networks: [default, app]
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 128M
+
   # The host. On Docker Desktop that is its Linux VM, not Windows (architecture.md section 13). Not
   # in the host network, so network metrics are the container's own; staging can use host mode.
   node-exporter:
@@ -784,5 +850,6 @@ volumes:
   prometheus-data:
   grafana-data:
   loki-data:
+  tempo-data:
   alloy-data:
   alertmanager-data:

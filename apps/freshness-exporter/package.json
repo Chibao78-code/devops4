@@ -1,0 +1,21 @@
+{
+  "name": "@flashmart/freshness-exporter",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Compares product prices served by the CDN with the origin api and exports how long the CDN copy has been stale (plan S5-11).",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/freshness.ts"
+  },
+  "scripts": {
+    "dev": "node --env-file-if-exists=../../.env --watch src/main.ts",
+    "start": "node src/main.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --test \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@flashmart/telemetry": "0.0.0",
+    "zod": "4.6.7"
+  }
+}

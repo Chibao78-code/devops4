@@ -1,5 +1,5 @@
 // Worker configuration from environment variables (.env locally, SSM Parameter Store on AWS).
-import { baseEnv } from '@flashmart/telemetry';
+import { baseEnv, tracingEnv } from '@flashmart/telemetry';
 import { z } from 'zod';
 
 const port = z.coerce.number().int().min(1).max(65535);
@@ -12,6 +12,7 @@ export const MIN_REVALIDATE_TOKEN_LENGTH = 16;
 
 export const workerEnv = baseEnv
   .extend({
+    ...tracingEnv,
     // The same variables and defaults as the api (apps/api/src/db/client.ts).
     POSTGRES_HOST: z.string().min(1).default('127.0.0.1'),
     POSTGRES_PORT: port.default(5432),

@@ -213,8 +213,9 @@ groups:
 
   - name: cdn-alerts
     rules:
-      # flashmart_cdn_stale_seconds comes from the freshness-exporter (S5-11, not built yet): the
-      # alert is ready and unit-tested, and fires once the exporter runs on the monitoring host.
+      # flashmart_cdn_stale_seconds{object} comes from the freshness-exporter on the monitoring host
+      # (S5-11, job freshness): seconds since the CloudFront copy of the object (product_list,
+      # product_flash) was first seen with other prices than the origin api; 0 while they agree.
       - alert: CdnContentStale
         expr: |
           flashmart_cdn_stale_seconds > 300

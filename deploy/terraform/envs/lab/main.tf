@@ -41,6 +41,10 @@ module "staging" {
     "backup_bucket", "loki_push_url",
   ]
 
+  # D63: the chaos switch of the game days. Owner flips it with aws ssm put-parameter and a redeploy
+  # (docs/gamedays/GD-2.md, staging chaos section); missing means off.
+  parameter_defaults = { chaos_enabled = "false" }
+
   # S5-16: 22:00 Vietnam time, before the 23:00 stop; Persistent=true runs a missed backup at next boot.
   timers = [{
     name        = "backup-postgres"
@@ -75,7 +79,7 @@ module "monitoring" {
 
   required_parameters = [
     "telegram_bot_token", "telegram_chat_id", "grafana_admin_password", "healthchecks_ping_url",
-    "cloudfront_domain", "synthetic_base_url", "loki_s3_bucket",
+    "cloudfront_domain", "synthetic_base_url", "loki_s3_bucket", "freshness_origin_base_url",
   ]
 
   # S5-16: the DLM policy in storage.tf snapshots volumes with this tag (Prometheus data, D50).
@@ -103,4 +107,20 @@ resource "aws_ssm_parameter" "loki_push_url" {
   name  = "/flashmart/staging/loki_push_url"
   type  = "String"
   value = "http://${module.monitoring.private_ip}:3100"
+}
+
+# Plan 13.1: the staging services send spans to Tempo on the monitoring host (security group monitoring,
+# TCP 4318). Not required: without it tracing stays off (OTEL_EXPORTER_OTLP_ENDPOINT unset).
+resource "aws_ssm_parameter" "otel_exporter_otlp_endpoint" {
+  name  = "/flashmart/staging/otel_exporter_otlp_endpoint"
+  type  = "String"
+  value = "http://${module.monitoring.private_ip}:4318"
+}
+
+# S5-11: the freshness-exporter on the monitoring host reads origin prices from the api of the staging host
+# (security group staging-internal, TCP 4000; architecture.md 9.1). FRESHNESS_ORIGIN_BASE_URL in its .env.
+resource "aws_ssm_parameter" "freshness_origin_base_url" {
+  name  = "/flashmart/monitoring/freshness_origin_base_url"
+  type  = "String"
+  value = "http://${module.staging.private_ip}:4000"
 }

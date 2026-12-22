@@ -61,6 +61,21 @@ wrong. Every time is Vietnam time (ICT, UTC+7) in HH:MM:SS. Delete these comment
 - MTTR = T3 - T0 = <mm:ss>.
 - How stability was confirmed (which SLIs, for how long).
 
+## DORA (plan 13.1, dashboard `flashmart-dora`)
+
+<!--
+Prometheus cannot see these, so they are recorded by hand. Real incidents and game days both count;
+mark game days so the yearly numbers can leave them out.
+-->
+
+| Field | Value |
+|---|---|
+| Time to restore (T3 - T0) | <minutes> |
+| Caused by a change (change failure) | yes / no / game day (fault injected) |
+| Change that caused it | <image tag, e.g. sha-1a2b3c4> or none |
+| Remediated by | rollback (counted by `rollback-staging.sh`) / fix forward (deploy <tag>, not counted by the dashboard) / switch off |
+| Annotation added | yes: region T0 to T3, tags `incident`, `GD-<n>` (command in the dashboard's "How time to restore gets here" panel) |
+
 ## What went well
 
 -

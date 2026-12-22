@@ -53,6 +53,7 @@ describe('compose.yaml of this repository', () => {
       api: ['JWT_SECRET', 'PAYMENT_HMAC_SECRET', 'POSTGRES_PASSWORD'],
       worker: ['POSTGRES_PASSWORD', 'REVALIDATE_TOKEN'],
       'payment-mock': ['PAYMENT_HMAC_SECRET'],
+      'freshness-exporter': [],
       web: ['REVALIDATE_TOKEN'],
     });
   });
@@ -100,12 +101,13 @@ describe('compose.yaml of this repository', () => {
       ),
     );
     assert.deepEqual(required, {
-      // The provisioning files read GRAFANA_DASHBOARDS_PATH, LOKI_URL and PROMETHEUS_URL.
+      // The provisioning files read GRAFANA_DASHBOARDS_PATH, LOKI_URL, PROMETHEUS_URL and TEMPO_URL.
       grafana: [
         'GF_SECURITY_ADMIN_PASSWORD',
         'GRAFANA_DASHBOARDS_PATH',
         'LOKI_URL',
         'PROMETHEUS_URL',
+        'TEMPO_URL',
       ],
       prometheus: [],
       'node-exporter': [],

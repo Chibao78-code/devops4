@@ -1,0 +1,54 @@
+# promtool test rules for dora.rules.yml (plan 13.1): three deploys and one rollback over two days, as
+# deploy/scripts/lib/deploy-metrics.sh writes them (counters start at 0 with the first deploy).
+rule_files:
+  - ../rules/dora.rules.yml
+
+evaluation_interval: 1h
+
+tests:
+  - name: Deployment frequency, change failure rate and lead time of two days
+    interval: 1h
+    input_series:
+      # Deploys at 11h, 22h and 33h; a rollback at 22h (after the second deploy).
+      - series: 'flashmart_deploys_total{env="staging",service="node",job="node",instance="staging:9100",kind="deploy"}'
+        values: '0x10 1x10 2x10 3x10'
+      - series: 'flashmart_deploys_total{env="staging",service="node",job="node",instance="staging:9100",kind="rollback"}'
+        values: '0x21 1x21'
+      # Lead times 7200 s, 1800 s and 3600 s: mean 4200 s.
+      - series: 'flashmart_deploy_lead_time_seconds_sum{env="staging",service="node",job="node",instance="staging:9100"}'
+        values: '0x10 7200x10 9000x10 12600x10'
+      - series: 'flashmart_deploy_lead_time_seconds_count{env="staging",service="node",job="node",instance="staging:9100"}'
+        values: '0x10 1x10 2x10 3x10'
+    promql_expr_test:
+      - expr: env_kind:flashmart_deploys:increase30d
+        eval_time: 43h
+        exp_samples:
+          - labels: 'env_kind:flashmart_deploys:increase30d{env="staging",kind="deploy"}'
+            value: 3
+          - labels: 'env_kind:flashmart_deploys:increase30d{env="staging",kind="rollback"}'
+            value: 1
+      - expr: env:flashmart_change_failure:ratio30d
+        eval_time: 43h
+        exp_samples:
+          - labels: 'env:flashmart_change_failure:ratio30d{env="staging"}'
+            value: 0.3333333333333333
+      - expr: env:flashmart_deploy_lead_time_seconds:mean30d
+        eval_time: 43h
+        exp_samples:
+          - labels: 'env:flashmart_deploy_lead_time_seconds:mean30d{env="staging"}'
+            value: 4200
+      # Window (19h, 43h]: the deploys of 22h and 33h, extrapolated by 1h to the window start (24/23).
+      - expr: env_kind:flashmart_deploys:increase1d{kind="deploy"}
+        eval_time: 43h
+        exp_samples:
+          - labels: 'env_kind:flashmart_deploys:increase1d{env="staging",kind="deploy"}'
+            value: 2.0869565217391304
+      # Before the first deploy: no rollback, no division by zero, no lead time series.
+      - expr: env:flashmart_change_failure:ratio30d
+        eval_time: 5h
+        exp_samples:
+          - labels: 'env:flashmart_change_failure:ratio30d{env="staging"}'
+            value: 0
+      - expr: env:flashmart_deploy_lead_time_seconds:mean30d
+        eval_time: 5h
+        exp_samples: []
