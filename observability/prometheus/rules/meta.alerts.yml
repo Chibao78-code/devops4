@@ -1,0 +1,70 @@
+# Alerts on the monitoring itself (plan S4-03, S4-06, section 6): Alertmanager, the log pipeline,
+# Prometheus and its scrape limits, and the Watchdog heartbeat.
+# Tests: observability/prometheus/tests/meta.alerts.test.yml.
+groups:
+  - name: meta-alerts
+    rules:
+      # Routed to the /fail URL of healthchecks.io instead of Telegram (alertmanager.yml): Telegram may
+      # be the integration that fails.
+      - alert: AlertmanagerNotificationsFailing
+        expr: sum by (env, integration) (rate(alertmanager_notifications_failed_total[5m])) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Alertmanager cannot deliver {{ $labels.integration }} notifications'
+          description: 'Notifications through {{ $labels.integration }} have failed for 5 minutes ({{ $value | printf "%.3f" }} failures per second): alerts may not reach anyone.'
+          runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/AlertmanagerNotificationsFailing.md
+          dashboard_url: 'http://localhost:3001/d/flashmart-meta-monitoring?var-env={{ $labels.env }}'
+
+      # Loki refused lines (limits, labels, age), Alloy dropped entries or got a non-2xx answer
+      # (status_code -1: no answer at all), or one of them cannot be scraped. Self-metrics of the
+      # jobs loki and alloy (TL decision D46).
+      - alert: LogPipelineErrors
+        expr: |
+          sum by (env, service, reason) (rate(loki_discarded_samples_total[5m])) > 0
+          or
+          sum by (env, service, reason) (rate(loki_write_dropped_entries_total[5m])) > 0
+          or
+          label_replace(
+            sum by (env, service, status_code) (
+              rate(loki_write_request_duration_seconds_count{status_code!~"2.."}[5m])
+            ) > 0,
+            "reason", "http_$1", "status_code", "(.*)"
+          )
+          or
+          label_replace(up{job=~"loki|alloy"} == 0, "reason", "down", "", "")
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Log pipeline errors in {{ $labels.service }} ({{ $labels.reason }})'
+          description: '{{ $labels.service }} loses or cannot ship log lines (reason {{ $labels.reason }}) for 5 minutes: logs of the services are missing in Loki.'
+          runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/LogPipelineErrors.md
+          dashboard_url: 'http://localhost:3001/d/flashmart-telemetry-usage?var-env={{ $labels.env }}'
+
+      # 50% more head series than an hour ago, for 10 minutes. Nothing fires in the first hour of a
+      # new Prometheus (no value an hour ago).
+      - alert: PrometheusTooManySeries
+        expr: |
+          prometheus_tsdb_head_series > 1.5 * (prometheus_tsdb_head_series offset 1h)
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Prometheus has {{ $value }} series, 50% more than an hour ago'
+          description: 'The number of series in the head grew by more than half within an hour: a new label with many values (game day GD-5) or many new targets.'
+          runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/PrometheusTooManySeries.md
+          dashboard_url: 'http://localhost:3001/d/flashmart-meta-monitoring?var-env={{ $labels.env }}'
+
+      # The target exposed more samples than its sample_limit: the scrape was refused (up == 0) and
+      # nothing of it stored (S2-08).
+      - alert: ScrapeSampleLimitHit
+        expr: instance:scrape_samples_per_sample_limit:ratio > 1
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Target {{ $labels.instance }} of job {{ $labels.job }} is over its sample_limit'
+          description: '{{ $labels.instance }} exposed {{ $value | humanizePercentage }} of its sample_limit: Prometheus refuses its scrapes, so its metrics are missing.'
+          runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/ScrapeSampleLimitHit.md
+          dashboard_url: 'http://localhost:3001/d/flashmart-meta-monitoring?var-env={{ $labels.env }}'

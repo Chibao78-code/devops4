@@ -1,0 +1,62 @@
+# promtool test rules observability/prometheus/tests/security.alerts.test.yml (plan S4-13, S4-04)
+# Positive and negative cases of security.alerts.yml. One step is 1 minute.
+rule_files:
+  - ../rules/security.alerts.yml
+
+evaluation_interval: 30s
+
+tests:
+  - name: AdminLoginFailuresHigh counts failure and rate_limited
+    interval: 1m
+    input_series:
+      # local: 2 failures and 1 rate limited a minute (15 in 5 minutes). staging: 1 failure a
+      # minute and many successes and invalid bodies, which do not count.
+      - series: 'flashmart_admin_login_attempts_total{env="local",service="api",job="api",instance="api:9402",result="failure"}'
+        values: '0+2x10'
+      - series: 'flashmart_admin_login_attempts_total{env="local",service="api",job="api",instance="api:9402",result="rate_limited"}'
+        values: '0+1x10'
+      - series: 'flashmart_admin_login_attempts_total{env="staging",service="api",job="api",instance="api:9402",result="failure"}'
+        values: '0+1x10'
+      - series: 'flashmart_admin_login_attempts_total{env="staging",service="api",job="api",instance="api:9402",result="success"}'
+        values: '0+20x10'
+      - series: 'flashmart_admin_login_attempts_total{env="staging",service="api",job="api",instance="api:9402",result="invalid"}'
+        values: '0+20x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: AdminLoginFailuresHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              category: security
+              env: local
+              service: api
+            exp_annotations:
+              summary: '15 failed admin logins in 5 minutes'
+              description: 'More than 10 admin logins failed or were rate limited within 5 minutes: someone may be guessing the password.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/AdminLoginFailuresHigh.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-business?var-env=local'
+
+  - name: PaymentSignatureInvalidSpike above 5 in 5 minutes
+    interval: 1m
+    input_series:
+      # local: 2 forged callbacks a minute; staging: 1 every 2 minutes (2.5 in 5 minutes).
+      - series: 'flashmart_payment_callbacks_total{env="local",service="api",job="api",instance="api:9402",result="invalid_signature"}'
+        values: '0+2x10'
+      - series: 'flashmart_payment_callbacks_total{env="staging",service="api",job="api",instance="api:9402",result="invalid_signature"}'
+        values: '0+0.5x10'
+      - series: 'flashmart_payment_callbacks_total{env="staging",service="api",job="api",instance="api:9402",result="processed"}'
+        values: '0+50x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: PaymentSignatureInvalidSpike
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              category: security
+              env: local
+              service: api
+            exp_annotations:
+              summary: '10 payment callbacks with an invalid signature in 5 minutes'
+              description: 'The api refused more than 5 payment callbacks for their signature or timestamp within 5 minutes: forged callbacks, or the api and the provider use different secrets.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/PaymentSignatureInvalidSpike.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-business?var-env=local'

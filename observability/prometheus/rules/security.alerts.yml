@@ -1,0 +1,37 @@
+# Security alerts (plan S4-13, section 6). Not layer="app": an attack is not explained by a
+# database outage, so nothing inhibits them.
+# Tests: observability/prometheus/tests/security.alerts.test.yml.
+groups:
+  - name: security-alerts
+    rules:
+      # failure and rate_limited both count (TL decision D24): a guesser that hits the login rate
+      # limit is still guessing.
+      - alert: AdminLoginFailuresHigh
+        expr: |
+          sum by (env, service) (
+            increase(flashmart_admin_login_attempts_total{result=~"failure|rate_limited"}[5m])
+          ) > 10
+        labels:
+          severity: warning
+          category: security
+        annotations:
+          summary: '{{ $value | printf "%.0f" }} failed admin logins in 5 minutes'
+          description: 'More than 10 admin logins failed or were rate limited within 5 minutes: someone may be guessing the password.'
+          runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/AdminLoginFailuresHigh.md
+          dashboard_url: 'http://localhost:3001/d/flashmart-business?var-env={{ $labels.env }}'
+
+      # Normal is 0: only a forged callback or a wrong PAYMENT_HMAC_SECRET produces invalid
+      # signatures. More than 5 in 5 minutes leaves room for a stray retry of an old secret.
+      - alert: PaymentSignatureInvalidSpike
+        expr: |
+          sum by (env, service) (
+            increase(flashmart_payment_callbacks_total{result="invalid_signature"}[5m])
+          ) > 5
+        labels:
+          severity: warning
+          category: security
+        annotations:
+          summary: '{{ $value | printf "%.0f" }} payment callbacks with an invalid signature in 5 minutes'
+          description: 'The api refused more than 5 payment callbacks for their signature or timestamp within 5 minutes: forged callbacks, or the api and the provider use different secrets.'
+          runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/PaymentSignatureInvalidSpike.md
+          dashboard_url: 'http://localhost:3001/d/flashmart-business?var-env={{ $labels.env }}'

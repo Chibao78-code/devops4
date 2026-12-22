@@ -1,0 +1,39 @@
+# Alerts on PostgreSQL and Redis (plan S4-03, section 6), from postgres_exporter and redis_exporter.
+# PostgresDown is a root cause: alertmanager.yml inhibits the layer="app" alerts of the same env
+# while it fires (plan section 6, inhibition; drill S4-10).
+# Tests: observability/prometheus/tests/dependencies.alerts.test.yml.
+groups:
+  - name: dependency-alerts
+    rules:
+      - alert: PostgresDown
+        expr: pg_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'PostgreSQL is down ({{ $labels.env }})'
+          description: 'postgres_exporter on {{ $labels.instance }} cannot reach PostgreSQL for 1 minute. Orders, payments and admin changes fail; alerts of the application layer are inhibited while this fires.'
+          runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/PostgresDown.md
+          dashboard_url: 'http://localhost:3001/d/flashmart-dependencies?var-env={{ $labels.env }}'
+
+      - alert: PostgresConnectionsNearLimit
+        expr: env:pg_connections_per_max_connections:ratio > 0.8
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'PostgreSQL uses {{ $value | humanizePercentage }} of max_connections'
+          description: 'More than 80% of max_connections are in use for 5 minutes; new connections of the api and the worker will soon be refused.'
+          runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/PostgresConnectionsNearLimit.md
+          dashboard_url: 'http://localhost:3001/d/flashmart-dependencies?var-env={{ $labels.env }}'
+
+      - alert: RedisDown
+        expr: redis_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Redis is down ({{ $labels.env }})'
+          description: 'redis_exporter on {{ $labels.instance }} cannot reach Redis for 1 minute. The queue stops, the product cache falls back to PostgreSQL and the rate limiter fails open.'
+          runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/RedisDown.md
+          dashboard_url: 'http://localhost:3001/d/flashmart-dependencies?var-env={{ $labels.env }}'

@@ -131,6 +131,63 @@
         "container_spec_memory_limit_bytes",
         "container_start_time_seconds"
       ]
+    },
+    {
+      "name": "Loki",
+      "version": "3.7.11",
+      "seen": "scrape of the Windows binary /metrics with observability/loki/loki.yaml after a refused push (6 labels: reasons max_label_names_per_series, invalid_labels), native run 2026-12-22 (dev-alerting)",
+      "metrics": [
+        "loki_build_info",
+        "loki_discarded_bytes_total",
+        "loki_discarded_samples_total",
+        "loki_distributor_bytes_received_total",
+        "loki_distributor_lines_received_total",
+        "loki_panic_total",
+        "loki_request_duration_seconds_count"
+      ]
+    },
+    {
+      "name": "Grafana Alloy",
+      "version": "1.23.0",
+      "seen": "scrape of the Windows binary /metrics running observability/alloy/files.alloy against Loki, after Loki refused a line (reason ingester_error, status_code 400), native run 2026-12-22 (dev-alerting)",
+      "metrics": [
+        "alloy_build_info",
+        "alloy_component_controller_running_components",
+        "loki_write_batch_retries_total",
+        "loki_write_dropped_entries_total",
+        "loki_write_request_duration_seconds_count",
+        "loki_write_sent_entries_total"
+      ]
+    },
+    {
+      "name": "Alertmanager",
+      "version": "0.35.1",
+      "seen": "scrape of the Windows binary /metrics, native run 2026-12-22 (dev-alerting); labels integration and reason on the failures",
+      "metrics": [
+        "alertmanager_alerts",
+        "alertmanager_build_info",
+        "alertmanager_config_last_reload_successful",
+        "alertmanager_notification_latency_seconds_count",
+        "alertmanager_notifications_failed_total",
+        "alertmanager_notifications_total"
+      ]
+    },
+    {
+      "name": "blackbox_exporter",
+      "version": "0.30.0",
+      "seen": "/probe of the Windows binary, module http_2xx, native run 2026-12-22 (dev-alerting)",
+      "metrics": [
+        "probe_duration_seconds",
+        "probe_http_duration_seconds",
+        "probe_http_status_code",
+        "probe_success"
+      ]
+    },
+    {
+      "name": "freshness-exporter (contract only)",
+      "version": "S5-11",
+      "seen": "NOT SEEN YET: names and labels from architecture.md section 7.2, the contract of the freshness-exporter that S5-11 builds. Only alert CdnContentStale uses them. Replace this entry with the real scrape when S5-11 is done.",
+      "metrics": ["flashmart_cdn_probe_success", "flashmart_cdn_stale_seconds"]
     }
   ]
 }

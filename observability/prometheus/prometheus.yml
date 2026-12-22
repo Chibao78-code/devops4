@@ -32,6 +32,12 @@ storage:
 rule_files:
   - rules/*.yml
 
+# Alertmanager (plan S4-05): its address comes from the same target file as its scrape job.
+alerting:
+  alertmanagers:
+    - file_sd_configs:
+        - files: [targets/alertmanager.json]
+
 # Limits (S2-08): sample_limit is 2 to 3 times the most a target can expose in normal use: what it
 # exposed during a k6 baseline run plus the label values its code can still produce (more routes and
 # status codes, admin queries), see docs/reports/cardinality-sprint-2.md. node and cadvisor are
@@ -144,3 +150,27 @@ scrape_configs:
     relabel_configs: *target-labels
     sample_limit: 1000
     label_limit: 20
+
+  # The monitoring stack itself (architecture.md section 9.6; TL decision D46): Alertmanager
+  # (AlertmanagerNotificationsFailing), Loki and Alloy (LogPipelineErrors). They run in Compose in
+  # both modes. Limits: 2 to 3 times the samples of the native run of 22/12/2026 (S4-10).
+  - job_name: alertmanager
+    file_sd_configs:
+      - files: [targets/alertmanager.json]
+    relabel_configs: *target-labels
+    sample_limit: 1500
+    label_limit: 20
+
+  - job_name: loki
+    file_sd_configs:
+      - files: [targets/loki.json]
+    relabel_configs: *target-labels
+    sample_limit: 8000
+    label_limit: 25
+
+  - job_name: alloy
+    file_sd_configs:
+      - files: [targets/alloy.json]
+    relabel_configs: *target-labels
+    sample_limit: 4000
+    label_limit: 25

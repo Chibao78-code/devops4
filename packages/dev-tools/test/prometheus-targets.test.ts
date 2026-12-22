@@ -200,7 +200,7 @@ describe('observability/prometheus of this repository', () => {
         ]),
     );
 
-  it('has the scrape jobs of architecture.md section 9.6 that exist in Sprint 2, once each', () => {
+  it('has the scrape jobs of architecture.md section 9.6 that exist in Sprint 4, once each', () => {
     assert.deepEqual(
       jobs.map((job) => job.name),
       [
@@ -215,6 +215,9 @@ describe('observability/prometheus of this repository', () => {
         'api',
         'worker',
         'payment-mock',
+        'alertmanager',
+        'loki',
+        'alloy',
       ],
     );
   });
@@ -275,6 +278,9 @@ describe('observability/prometheus of this repository', () => {
       api: '9402',
       worker: '9403',
       'payment-mock': '9404',
+      alertmanager: '9093',
+      loki: '3100',
+      alloy: '12345',
     });
   });
 });
