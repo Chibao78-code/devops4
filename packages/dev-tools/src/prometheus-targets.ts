@@ -107,7 +107,10 @@ export function parseTargetFile(text: string): TargetGroup[] {
 }
 
 export interface RenderOptions {
-  /** New addresses by job: they replace the targets of every group of the job (each keeps its labels). */
+  /**
+   * New addresses by job. They replace the targets of every group of the job, which keeps its labels;
+   * a job with several groups and as many addresses gives one address to each group, in order.
+   */
   set: Map<string, string[]>;
   /**
    * Labels to set on every group of a job, by job. For the probe jobs, whose groups carry the address
@@ -142,13 +145,15 @@ export function renderTargets(
     if (options.skip.has(job)) {
       files.set(job, []);
     } else if (addresses !== undefined) {
+      // As many addresses as groups: one each, in order (the /healthz probes, one group per
+      // service). Otherwise every group gets every address (one gateway, several paths).
+      const pairwise = groups.length > 1 && addresses.length === groups.length;
       files.set(
         job,
-        groups.map((group) =>
-          group.labels !== undefined
-            ? { targets: addresses, labels: group.labels }
-            : { targets: addresses },
-        ),
+        groups.map((group, index) => {
+          const targets = pairwise ? [addresses[index] as string] : addresses;
+          return group.labels !== undefined ? { targets, labels: group.labels } : { targets };
+        }),
       );
     } else {
       files.set(job, groups);

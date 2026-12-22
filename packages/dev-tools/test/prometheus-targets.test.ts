@@ -174,6 +174,26 @@ describe('renderTargets', () => {
     ]);
   });
 
+  it('gives one address to each group when there are as many addresses as groups', () => {
+    const healthz: TargetFiles = new Map([
+      [
+        'blackbox-healthz',
+        [
+          { targets: ['web:9401'], labels: { __probe_service: 'web' } },
+          { targets: ['api:9402'], labels: { __probe_service: 'api' } },
+        ],
+      ],
+    ]);
+    const { files } = renderTargets(healthz, {
+      set: new Map([['blackbox-healthz', ['127.0.0.1:9701', '127.0.0.1:9702']]]),
+      skip: new Set(),
+    });
+    assert.deepEqual(files.get('blackbox-healthz'), [
+      { targets: ['127.0.0.1:9701'], labels: { __probe_service: 'web' } },
+      { targets: ['127.0.0.1:9702'], labels: { __probe_service: 'api' } },
+    ]);
+  });
+
   it('writes JSON that parses back to the same groups', () => {
     const groups = [{ targets: ['127.0.0.1:9902'] }];
     assert.deepEqual(parseTargetFile(formatTargetFile(groups)), groups);
@@ -286,10 +306,12 @@ describe('observability/prometheus of this repository', () => {
         if (PROBE_JOBS.includes(job)) {
           // Probe jobs: the probed host:port, with the path and the exporter address per group.
           for (const group of groups) {
-            assert.deepEqual(Object.keys(group.labels ?? {}).sort(), [
-              '__blackbox_exporter',
-              '__probe_path',
-            ]);
+            assert.deepEqual(
+              Object.keys(group.labels ?? {}).sort(),
+              job === 'blackbox-healthz'
+                ? ['__blackbox_exporter', '__probe_path', '__probe_service']
+                : ['__blackbox_exporter', '__probe_path'],
+            );
             assert.equal(group.labels?.['__blackbox_exporter'], 'blackbox:9115', job);
           }
           continue;
@@ -363,6 +385,10 @@ describe('observability/prometheus of this repository', () => {
       'worker:9403/healthz',
       'payment-mock:9404/healthz',
     ]);
+    assert.deepEqual(
+      (modeFiles('full').get('blackbox-healthz') ?? []).map((g) => g.labels?.['__probe_service']),
+      ['web', 'api', 'worker', 'payment-mock'],
+    );
     assert.deepEqual(
       paths('dev', 'blackbox-healthz'),
       paths('full', 'blackbox-healthz').map((p) => p.replace(/^[a-z-]+:/, 'host.docker.internal:')),

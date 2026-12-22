@@ -1,11 +1,34 @@
 [
   {
-    "targets": [
-      "host.docker.internal:9401",
-      "host.docker.internal:9402",
-      "host.docker.internal:9403",
-      "host.docker.internal:9404"
-    ],
-    "labels": { "__probe_path": "/healthz", "__blackbox_exporter": "blackbox:9115" }
+    "targets": ["host.docker.internal:9401"],
+    "labels": {
+      "__probe_path": "/healthz",
+      "__probe_service": "web",
+      "__blackbox_exporter": "blackbox:9115"
+    }
+  },
+  {
+    "targets": ["host.docker.internal:9402"],
+    "labels": {
+      "__probe_path": "/healthz",
+      "__probe_service": "api",
+      "__blackbox_exporter": "blackbox:9115"
+    }
+  },
+  {
+    "targets": ["host.docker.internal:9403"],
+    "labels": {
+      "__probe_path": "/healthz",
+      "__probe_service": "worker",
+      "__blackbox_exporter": "blackbox:9115"
+    }
+  },
+  {
+    "targets": ["host.docker.internal:9404"],
+    "labels": {
+      "__probe_path": "/healthz",
+      "__probe_service": "payment-mock",
+      "__blackbox_exporter": "blackbox:9115"
+    }
   }
 ]

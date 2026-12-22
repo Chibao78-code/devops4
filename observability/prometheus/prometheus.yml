@@ -177,8 +177,9 @@ scrape_configs:
 
   # Probes from outside the services (plan S4-08, architecture.md section 9.6): the main URLs through
   # the gateway, and /healthz of every service on its internal port. The target file lists the
-  # probed host:port; each group carries the path (__probe_path) and the address of blackbox_exporter
-  # (__blackbox_exporter), so a native run moves both with prometheus:targets --set and --label.
+  # probed host:port; each group carries the path (__probe_path), the address of blackbox_exporter
+  # (__blackbox_exporter) and, for /healthz, the probed service (__probe_service). A native run moves
+  # the addresses with prometheus:targets --set and --label.
   # instance is the probed URL. About 25 samples per probe.
   - job_name: blackbox-gateway
     metrics_path: /probe
@@ -190,6 +191,11 @@ scrape_configs:
       - target_label: env
         replacement: local
       - source_labels: [job]
+        target_label: service
+      # A /healthz probe belongs to the service it probes, so ServiceDown of that service inhibits
+      # its ProbeFailed (alertmanager.yml).
+      - source_labels: [__probe_service]
+        regex: '(.+)'
         target_label: service
       - source_labels: [__address__, __probe_path]
         separator: ''

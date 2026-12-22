@@ -1,8 +1,8 @@
-# Observability configuration (Sprint 2, Sprint 3)
+# Observability configuration (Sprint 2 to Sprint 4)
 
 Prometheus, its recording rules and the Grafana dashboards of FlashMart, all in Git (plan S2-01 to
-S2-08, architecture.md sections 3.3, 3.4, 7, 9.6, 13), and from Sprint 3 Loki and Grafana Alloy for the logs.
-Alertmanager and the alerts come in Sprint 4.
+S2-08, architecture.md sections 3.3, 3.4, 7, 9.6, 13), from Sprint 3 Loki and Grafana Alloy for the logs,
+and from Sprint 4 the alerts, Alertmanager, blackbox_exporter and the SLO dashboard (section "Alerts").
 
 | Path | What |
 |---|---|
@@ -13,7 +13,9 @@ Alertmanager and the alerts come in Sprint 4.
 | `alloy/test/redaction.alloy` | The module with `loki.echo` as output, for the redaction test (S3-04) |
 | `prometheus/file_sd/dev/`, `prometheus/file_sd/full/` | Target addresses per mode, one file per job. dev: the apps on the host (`host.docker.internal`); full: Compose service names |
 | `prometheus/targets/` | Ignored by git: the targets of a native run, written by `npm run prometheus:targets` |
-| `prometheus/rules/` | Recording rules: RED, SLI (plan section 7), business, dependencies, infrastructure, meta-monitoring |
+| `prometheus/rules/` | Recording rules (`*.rules.yml`): RED, SLI and burn rates (plan section 7), business, dependencies, infrastructure, meta-monitoring; alerts (`*.alerts.yml`, plan section 6) |
+| `alertmanager/` | `alertmanager.yml` (routing, grouping, inhibition, receivers), `templates/telegram.tmpl`, `routes.cases` (routing tests) (S4-05) |
+| `blackbox/blackbox.yml` | blackbox_exporter module `http_2xx` (S4-08) |
 | `prometheus/tests/` | `promtool test rules` unit tests of every rule file |
 | `grafana/provisioning/` | Datasources (uid `prometheus`, and `loki` from S3-06) and the dashboard provider |
 | `grafana/dashboards/` | Service overview, Business, Dependencies, Infrastructure, Meta-monitoring, Logs (S3-06), Telemetry usage (S3-08) |
@@ -257,3 +259,40 @@ line is stored as 262144 bytes.
 costs: series in Prometheus, samples per second and series per scrape job (from the recording rules
 of `meta.rules.yml`), then log bytes and lines in the last 24 hours, bytes per second and streams
 per service (LogQL on Loki). The budgets are in `docs/telemetry-policy.md`.
+
+## Alerts (Sprint 4)
+
+Every alert of plan section 6 is in `prometheus/rules/*.alerts.yml` with the labels `severity`
+(`critical`, `warning`, `info`, `none`) and, for symptoms of the application, `layer="app"` and
+`service`; and the annotations `summary`, `description`, `runbook_url` (always
+`docs/runbooks/<alert>.md` on `main`) and `dashboard_url` (Grafana at `localhost:3001`). Burn rates
+and the error budget: `docs/slo.md`, dashboard `FlashMart / SLO`.
+
+```powershell
+promtool check rules --lint=all --lint-fatal observability/prometheus/rules/*.yml
+promtool test rules observability/prometheus/tests/*.test.yml
+npm.cmd run check:alerts        # severity, annotations, runbook file, dashboard in Git, a firing test
+amtool check-config observability/alertmanager/alertmanager.yml
+$env:AMTOOL_BIN = '<path to amtool>'; npm.cmd run check:alertmanager-routes   # routes.cases
+```
+
+Alertmanager routes `critical` and `warning` to Telegram (repeat 1 hour and 4 hours), keeps
+`info` on the dashboards, sends `Watchdog` to healthchecks.io only and
+`AlertmanagerNotificationsFailing` to its `/fail` URL. Inhibition: `ServiceDown` hides the
+`layer="app"` alerts of the same service, `PostgresDown` all `layer="app"` alerts of the env,
+`NodeExporterDown` the container alerts of the env. Secrets are files written by the entrypoint of
+the Compose service from `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `HEALTHCHECKS_PING_URL`
+(`docs/setup/alert-channels.md`).
+
+Probes (blackbox_exporter): job `blackbox-gateway` (home page and `/api/public/products` through
+Caddy) and `blackbox-healthz` (`/healthz` of each service on its internal port, labelled with that
+service). Their target files carry the path and the exporter address as group labels. For a native
+run, move them with `--set` and `--label` (as many addresses as `/healthz` groups: one each, in the
+order web, api, worker, payment-mock):
+
+```powershell
+npm.cmd run prometheus:targets -- --mode dev ... `
+  --set blackbox-gateway=127.0.0.1:8380 --set blackbox-healthz=127.0.0.1:9701,127.0.0.1:9702,127.0.0.1:9703,127.0.0.1:9704 `
+  --label blackbox-gateway:__blackbox_exporter=127.0.0.1:29115 --label blackbox-healthz:__blackbox_exporter=127.0.0.1:29115 `
+  --set alertmanager=127.0.0.1:29093 --skip loki --skip alloy
+```
