@@ -2,6 +2,7 @@
 // src/instrumentation.ts (docs/specs/S1-09-web.md BR-W70 to BR-W74): configuration, logger and
 // metrics on globalThis, the request hook of the app port, the internal port and graceful shutdown.
 import {
+  Chaos,
   closeServer,
   createInternalServer,
   createLogger,
@@ -13,6 +14,7 @@ import {
   loadConfigOrExit,
 } from '@flashmart/telemetry';
 import type { Server } from 'node:http';
+import { applyWebChaos, WEB_FAULTS } from './chaos.ts';
 import { webEnv } from './config.ts';
 import { createWebMetrics } from './metrics.ts';
 import { RenderErrors } from './render-errors.ts';
@@ -38,12 +40,23 @@ export async function startWebRuntime(): Promise<void> {
   const renderErrors = new RenderErrors({ logger, webMetrics });
   installRuntime({ config, logger, metrics, webMetrics, renderErrors, currentRequestId });
 
+  // Game day switch cache_errors (architecture.md section 8): inert unless CHAOS_ENABLED=true.
+  const chaos = new Chaos({
+    faults: WEB_FAULTS,
+    appEnv: config.APP_ENV,
+    chaosEnabled: config.CHAOS_ENABLED,
+    token: config.CHAOS_TOKEN,
+    metrics,
+    logger,
+  });
+
   // No dependency check: when the api is down, cached ISR pages are still served (BR-W71).
   const health = new Health();
   const internal = createInternalServer({
     metrics,
     health,
     logger,
+    chaos,
     routes: {
       '/internal/revalidate': revalidateEndpoint({
         token: config.REVALIDATE_TOKEN,
@@ -61,7 +74,10 @@ export async function startWebRuntime(): Promise<void> {
     metrics,
     isExcluded: (server: Server) => server === internal,
     onServer: (server) => shutdown.addServer(server),
-    around: (res, handle) => renderErrors.track(res, handle),
+    around: (res, handle) => {
+      applyWebChaos(chaos, res);
+      return renderErrors.track(res, handle);
+    },
   });
   shutdown.onCleanup('internal-server', () => closeServer(internal));
   if (config.NEXT_MANUAL_SIG_HANDLE !== undefined) {

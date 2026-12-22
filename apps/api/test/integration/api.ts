@@ -1,9 +1,12 @@
 // Starts the api in-process on a free port, wired like src/main.ts but against the test database.
 import { JobProducer, type QueueClient, type QueueName } from '@flashmart/jobs';
 import {
+  Chaos,
   closeServer,
+  createInternalServer,
   createLogger,
   createMetrics,
+  Health,
   listen,
   type Logger,
   type Metrics,
@@ -15,6 +18,7 @@ import type { Pool } from 'pg';
 import { AdminAuth } from '../../src/admin-auth.ts';
 import { AdminProducts } from '../../src/admin-products.ts';
 import { createApp } from '../../src/app.ts';
+import { API_FAULTS, ApiChaos } from '../../src/chaos.ts';
 import { Catalog } from '../../src/catalog.ts';
 import {
   ClientIpResolver,
@@ -88,9 +92,12 @@ export async function prepareDatabase(): Promise<void> {
 
 export interface TestApi {
   url: string;
+  /** The internal port (/metrics, /internal/chaos). */
+  internalUrl: string;
   metrics: Metrics;
   pool: Pool;
   redis: Redis;
+  apiChaos: ApiChaos;
   close(): Promise<void>;
 }
 
@@ -123,7 +130,12 @@ export interface StartOptions {
    * reach Redis database 15 (D12).
    */
   wrapQueue?: (queue: QueueClient, name: QueueName) => QueueClient;
+  /** CHAOS_ENABLED and APP_ENV of the test api; chaos is disabled by default, like in .env.example. */
+  chaos?: { enabled: boolean; appEnv?: 'local' | 'staging' | 'production' };
 }
+
+/** CHAOS_TOKEN of the test api: a fixture, not a real secret. */
+export const FIXTURE_CHAOS_TOKEN = 'chaos-fixture-'.repeat(2);
 
 export async function startApi(options: StartOptions = {}): Promise<TestApi> {
   const logger = options.logger ?? silentLogger;
@@ -134,6 +146,17 @@ export async function startApi(options: StartOptions = {}): Promise<TestApi> {
     await redisReady(redis);
   }
   const apiMetrics = createApiMetrics(metrics.registry, pool);
+  // The chaos switches like src/main.ts (disabled unless the test enables them).
+  const chaos = new Chaos({
+    faults: API_FAULTS,
+    appEnv: options.chaos?.appEnv ?? 'local',
+    chaosEnabled: options.chaos?.enabled ?? false,
+    token: FIXTURE_CHAOS_TOKEN,
+    metrics,
+    logger,
+  });
+  const apiChaos = new ApiChaos({ chaos, pool, logger });
+  apiChaos.wrapRedis(redis);
   // Real BullMQ queues on the test Redis, like src/main.ts: jobs land in Redis database 15.
   const { wrapQueue } = options;
   const jobs = new JobProducer({
@@ -170,6 +193,7 @@ export async function startApi(options: StartOptions = {}): Promise<TestApi> {
       }),
       jobs,
       limits,
+      chaos: apiChaos,
     }),
     payments: new Payments({
       db,
@@ -187,16 +211,23 @@ export async function startApi(options: StartOptions = {}): Promise<TestApi> {
     }),
     adminProducts: new AdminProducts({ db, redis, metrics: apiMetrics, logger, jobs }),
     clientIp: new ClientIpResolver(trusted, options.clientIpHeader ?? 'x-forwarded-for'),
+    chaos: apiChaos,
   });
   const server = createServer(app);
   const { port } = await listen(server, 0, '127.0.0.1');
+  const internal = createInternalServer({ metrics, health: new Health(), logger, chaos });
+  const internalPort = (await listen(internal, 0, '127.0.0.1')).port;
   return {
     url: `http://127.0.0.1:${port}`,
+    internalUrl: `http://127.0.0.1:${internalPort}`,
     metrics,
     pool,
     redis,
+    apiChaos,
     async close() {
       await closeServer(server);
+      await closeServer(internal);
+      apiChaos.close();
       await jobs.close();
       await closeRedis(redis);
       if (options.pool === undefined) await pool.end();

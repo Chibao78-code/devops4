@@ -3,6 +3,8 @@
 //   UPDATE inventory SET available = available - $qty WHERE product_id = $id AND available >= $qty
 // PostgreSQL locks the row for the UPDATE and re-checks the condition after a concurrent transaction
 // commits, so two buyers can never take the same unit and stock never goes below zero.
+// (The chaos switch `oversell`, local stand-in of the GD-3 image, replaces it with the unsafe
+// read-check-decrement of #reserveWithoutCondition; it is off unless chaos is enabled.)
 // After the commit the order gets its order-expiry job, delayed until expires_at (S1-07, TL D12);
 // a failure to add it is logged and counted, never returned to the buyer.
 // Before any of this, the order counts against two fixed-window rate limits (S1-08 BR-A23): one per
@@ -11,6 +13,7 @@ import type { JobProducer } from '@flashmart/jobs';
 import { currentRequestId, type Logger } from '@flashmart/telemetry';
 import { and, eq, gt, gte, inArray, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import type { ApiChaos } from './chaos.ts';
 import type { Database } from './db/client.ts';
 import { flashSales, inventory, orderItems, orders, products } from './db/schema.ts';
 import { HttpError } from './http.ts';
@@ -21,6 +24,8 @@ import { rateLimitedError, type RateLimits } from './rate-limit.ts';
 export const ORDER_TTL_MINUTES = 15;
 export const MAX_ITEMS = 10;
 export const MAX_QUANTITY = 10;
+
+type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
 
 const productId = z.guid().transform((id) => id.toLowerCase());
 
@@ -79,6 +84,8 @@ export interface OrdersDeps {
   payments: PaymentClient;
   jobs: Pick<JobProducer, 'enqueueOrderExpiry'>;
   limits: Pick<RateLimits, 'checkOrder'>;
+  /** Chaos switch `oversell` (src/chaos.ts); absent or off: the conditional UPDATE above. */
+  chaos?: Pick<ApiChaos, 'oversell'>;
 }
 
 export class Orders {
@@ -168,21 +175,24 @@ export class Orders {
       });
 
       for (const line of lines) {
-        const reserved = await metrics.timeQuery('reserve_stock', () =>
-          tx
-            .update(inventory)
-            .set({
-              available: sql`${inventory.available} - ${line.quantity}`,
-              updatedAt: sql`now()`,
-            })
-            .where(
-              and(
-                eq(inventory.productId, line.product_id),
-                gte(inventory.available, line.quantity),
-              ),
-            )
-            .returning({ productId: inventory.productId }),
-        );
+        const reserved =
+          this.#deps.chaos?.oversell() === true
+            ? await this.#reserveWithoutCondition(tx, line)
+            : await metrics.timeQuery('reserve_stock', () =>
+                tx
+                  .update(inventory)
+                  .set({
+                    available: sql`${inventory.available} - ${line.quantity}`,
+                    updatedAt: sql`now()`,
+                  })
+                  .where(
+                    and(
+                      eq(inventory.productId, line.product_id),
+                      gte(inventory.available, line.quantity),
+                    ),
+                  )
+                  .returning({ productId: inventory.productId }),
+              );
         if (reserved.length === 0) {
           // Throwing rolls back the stock already reserved for earlier lines of this order.
           throw this.reject('out_of_stock', 409, 'out_of_stock', { product_id: line.product_id });
@@ -256,6 +266,36 @@ export class Orders {
       expires_at: order.expiresAt.toISOString(),
       pay_url: payUrl,
     };
+  }
+
+  /**
+   * GD-3 (chaos switch `oversell`, the code of the `...-oversell` image): the classic
+   * check-then-act race. The SELECT takes no lock, so concurrent checkouts all see the same stock,
+   * pass the check in code, and the UPDATE without `available >= quantity` takes the stock below
+   * zero (version 1 has no CHECK constraint on purpose). InventoryOversold catches it.
+   */
+  async #reserveWithoutCondition(
+    tx: Transaction,
+    line: { product_id: string; quantity: number },
+  ): Promise<{ productId: string }[]> {
+    const { metrics } = this.#deps;
+    const [stock] = await metrics.timeQuery('read_stock', () =>
+      tx
+        .select({ available: inventory.available })
+        .from(inventory)
+        .where(eq(inventory.productId, line.product_id)),
+    );
+    if (stock === undefined || stock.available < line.quantity) return [];
+    return metrics.timeQuery('reserve_stock', () =>
+      tx
+        .update(inventory)
+        .set({
+          available: sql`${inventory.available} - ${line.quantity}`,
+          updatedAt: sql`now()`,
+        })
+        .where(eq(inventory.productId, line.product_id))
+        .returning({ productId: inventory.productId }),
+    );
   }
 
   async get(id: string): Promise<OrderView | undefined> {

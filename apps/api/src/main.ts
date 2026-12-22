@@ -2,6 +2,7 @@
 //   npm run dev -w @flashmart/api     (reads ../../.env, restarts on change)
 import { JobProducer } from '@flashmart/jobs';
 import {
+  Chaos,
   closeServer,
   createInternalServer,
   createLogger,
@@ -16,6 +17,7 @@ import { createServer } from 'node:http';
 import { AdminAuth } from './admin-auth.ts';
 import { AdminProducts } from './admin-products.ts';
 import { createApp } from './app.ts';
+import { API_FAULTS, ApiChaos } from './chaos.ts';
 import { Catalog } from './catalog.ts';
 import { ClientIpResolver } from './client-ip.ts';
 import { apiEnv } from './config.ts';
@@ -41,6 +43,18 @@ const pool = createPool(config, logger, 'flashmart-api');
 const db = createDatabase(pool);
 const redis = createRedis(config.REDIS_URL, logger);
 const apiMetrics = createApiMetrics(metrics.registry, pool);
+// Game day switches (architecture.md section 8): inert unless CHAOS_ENABLED=true outside production.
+const chaos = new Chaos({
+  faults: API_FAULTS,
+  appEnv: config.APP_ENV,
+  chaosEnabled: config.CHAOS_ENABLED,
+  token: config.CHAOS_TOKEN,
+  metrics,
+  logger,
+});
+const apiChaos = new ApiChaos({ chaos, pool, logger });
+apiChaos.wrapRedis(redis);
+apiChaos.startMemoryLeak();
 // Jobs for the worker go to the same Redis as the cache (architecture.md section 6), added after
 // each transaction commits; a failure is logged and counted, never returned (TL decision D12).
 const jobs = new JobProducer({ connection: redis, logger, registry: metrics.registry });
@@ -77,6 +91,7 @@ const app = createApp({
     }),
     jobs,
     limits,
+    chaos: apiChaos,
   }),
   payments: new Payments({
     db,
@@ -94,13 +109,15 @@ const app = createApp({
   }),
   adminProducts: new AdminProducts({ db, redis, metrics: apiMetrics, logger, jobs }),
   clientIp: new ClientIpResolver(config.TRUSTED_PROXY_CIDRS, config.CLIENT_IP_HEADER),
+  chaos: apiChaos,
 });
 const server = createServer(app);
-const internal = createInternalServer({ metrics, health, logger });
+const internal = createInternalServer({ metrics, health, logger, chaos });
 
 const shutdown = new GracefulShutdown({ logger, health });
 shutdown.addServer(server);
 // The queues share the Redis client, so they close first.
+shutdown.onCleanup('chaos', () => apiChaos.close());
 shutdown.onCleanup('jobs', () => jobs.close());
 shutdown.onCleanup('redis', () => closeRedis(redis));
 shutdown.onCleanup('postgres', () => pool.end());
@@ -110,6 +127,11 @@ shutdown.listen();
 await listen(internal, config.INTERNAL_PORT, config.BIND_HOST);
 await listen(server, config.PORT, config.BIND_HOST);
 logger.info(
-  { event: 'service.started', port: config.PORT, internal_port: config.INTERNAL_PORT },
+  {
+    event: 'service.started',
+    port: config.PORT,
+    internal_port: config.INTERNAL_PORT,
+    chaos_enabled: chaos.enabled,
+  },
   'api started',
 );
