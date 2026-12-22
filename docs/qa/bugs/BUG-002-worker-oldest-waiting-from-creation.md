@@ -2,7 +2,7 @@
 
 | Trường | Giá trị |
 |---|---|
-| Trạng thái | Đã sửa trên `feat/sprint-1` (commit `2f31c7d`, gộp ở `62910b3`, sau thời điểm tester gộp `3771c23`); tester chưa kiểm lại. Kiểm lại: gộp bản sửa vào branch QA, bỏ `todo` ở hai test dưới đây, chạy lại |
+| Trạng thái | Đã kiểm (22/12/2026, đợt 3: `qa-queue-gauges.test.ts` pass, không còn `todo`) |
 | Severity | S2: metric mà alert `QueueBacklog` (job chờ lâu nhất > 5 phút, plan.md mục 6) dựa vào đo sai, nên alert có thể bắn giả |
 | Priority đề xuất | P1 (TL decision D32 yêu cầu sửa trong worker) |
 | Task, AC | S1-07; TL D32; đặc tả payments-and-jobs.md mục 6.7; AC-S1-07-10 |

@@ -2,7 +2,7 @@
 
 | Trường | Giá trị |
 |---|---|
-| Trạng thái | Mới |
+| Trạng thái | Đã kiểm (22/12/2026, đợt 3: JSON hỏng và body 20 000 byte được đếm `reason="invalid"`) |
 | Severity | S3: metric nghiệp vụ đếm thiếu một loại đơn bị từ chối; chưa alert nào dựa vào nó; không ảnh hưởng tiền hay dữ liệu |
 | Priority đề xuất | P3 (TL có thể coi đây là đúng thiết kế) |
 | Task, AC | S1-04; architecture.md mục 7.2 (`flashmart_checkout_rejected_total{reason}`: out_of_stock, rate_limited, invalid); help text của metric trong `apps/api/src/metrics.ts`: "Checkouts refused with a 4xx, by reason" |

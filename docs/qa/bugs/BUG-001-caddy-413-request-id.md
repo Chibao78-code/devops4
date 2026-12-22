@@ -2,7 +2,7 @@
 
 | Trường | Giá trị |
 |---|---|
-| Trạng thái | Mới |
+| Trạng thái | Đã kiểm (22/12/2026, đợt 3: 413 có UUID mới ở header, body và access log; `sprint-1-wave-2.md` mục 6) |
 | Severity | S3: một loại phản hồi lỗi mất mã yêu cầu để người dùng báo lại và để nối log; không ảnh hưởng tiền, dữ liệu hay alert |
 | Priority đề xuất | P2 |
 | Task, AC | S1-10; AC-S1-10-04, AC-S1-10-08; BR-G10, BR-G12, BR-G13, BR-G50 |
