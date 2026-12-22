@@ -66,7 +66,7 @@ Quy ước khi viết test:
 
 ### 5.1 Instance portable cho từng thành viên
 
-Máy chưa có Docker (plan.md mục 14.2, U-01). PostgreSQL 18.7, Redis 8.12 và Mailpit chạy từ binary portable, mỗi thành viên một instance riêng, chỉ nghe trên `127.0.0.1`:
+Máy chưa có Docker (plan.md mục 14.1, U-01). PostgreSQL 18.7, Redis 8.12 và Mailpit chạy từ binary portable, mỗi thành viên một instance riêng, chỉ nghe trên `127.0.0.1`:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\a\.flashmart-dev\infra.ps1 start -Instance tester   # status, stop

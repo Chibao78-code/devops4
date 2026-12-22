@@ -550,10 +550,120 @@ Mỗi ADR là một file ngắn trong `docs/adr/NNNN-<ten>.md`, gồm: bối c�
 
 ## 14. Việc của bạn (PO, CEO, CTO)
 
-> Tech lead cập nhật mục này mỗi khi team gặp việc cần bạn. Cập nhật lần cuối: 21/12/2026, trong lúc team làm Sprint 1.
-> Team không chờ các việc dưới đây: chỗ nào cần quyết định thì tạm dùng phương án ghi ở cột "Đang dùng", bạn đổi lại được.
+> Cập nhật 22/12/2026, sau đợt kiểm thử 4 (code của Sprint 1-6 và phần mở rộng đã xong ở local). Đây là danh sách
+> duy nhất, theo thứ tự, những việc chỉ bạn làm được: tài khoản, tiền, máy, publish. Từ 22/12 bạn giao mọi quyết định
+> hướng đi cho tech lead (D40); team không chờ các việc dưới đây. Mã `U-xx` giữ như các bản trước để tra trong báo
+> cáo cũ.
 
-### 14.1 Quyết định nghiệp vụ (PO)
+### 14.1 Danh sách việc theo thứ tự
+
+**A. Máy và công cụ**
+
+1. **U-01 Docker Desktop (kèm WSL 2): đã xong** (22/12/2026). Đợt kiểm thử 4 đã chạy cả stack bằng Docker.
+2. **Chỗ trống ổ C:.** Ngày 22/12 ổ C: chỉ còn khoảng 8 GB trống, và build image làm ổ giảm khoảng 2,3 GB trong 45
+   phút (BUG-010). Ổ đĩa ảo của Docker Desktop nằm trên C:, nên giải phóng thêm chỗ trước khi build lại hoặc chạy
+   stack lâu. Chỉ dọn của FlashMart (`docker system df` để xem); không xoá image hay volume của dự án khác.
+3. **U-02 Git for Windows và GitHub CLI `gh`.** Cài cả hai (hiện git chỉ có bản đi kèm GitHub Desktop), rồi
+   `gh auth login --scopes project,workflow`.
+
+**B. Publish code lên GitHub**
+
+4. **U-03 Một PR cho mỗi branch sprint, theo thứ tự.** `chore/agent-team` đã nằm trong `feat/sprint-1`, không cần PR
+   riêng. Thứ tự: `feat/sprint-1`, `feat/sprint-2`, ..., `feat/sprint-7`; mỗi branch tách từ branch trước, nên mỗi PR
+   chỉ mở sau khi PR trước đã merge:
+   - `git push -u origin feat/sprint-N`, rồi `gh pr create --base main --head feat/sprint-N` (hoặc GitHub Desktop:
+     Publish branch, Create Pull Request). Điền PR template (tiêu chí của S0-04).
+   - Chờ CI xanh: `lint`, `typecheck`, `test`, `integration`, `gitleaks`, `images` (build không push) và các job của
+     workflow observability, kể cả `alertmanager-config`. Lượt CI đầu tiên trên GitHub cũng là nghiệm thu S1-13 và
+     S0-07; job `stack` xanh lần đầu là nghiệm thu S1-11 trên CI.
+   - Merge bằng **Create a merge commit** cho chuỗi này (bật tạm trong Settings, mục Pull Requests, nếu đang tắt).
+     Squash làm PR sau hiện lại thay đổi của các sprint trước và dễ xung đột ở file sửa qua nhiều sprint (plan.md,
+     compose.yaml), vì branch sau vẫn chứa commit gốc của branch trước.
+   - Branch `docs/sprint-7` và các branch nội bộ khác đã được gộp vào branch sprint; không mở PR cho chúng.
+5. **U-04 Branch protection cho `main`**, sau khi `feat/sprint-7` đã merge:
+   `npm run github:bootstrap -- --dry-run`, rồi `npm run github:bootstrap -- --only protection`. Check bắt buộc theo
+   D42 và D49 (lint, typecheck, test, integration, gitleaks, images, alertmanager-config và các job observability);
+   `stack` thêm vào sau lần xanh đầu; `terraform` không bắt buộc. Từ đó `main` cần lịch sử thẳng (linear history): các PR về sau dùng Squash and merge như CONTRIBUTING.md mục 3.
+   Thử push thẳng vào `main` để thấy bị từ chối (nghiệm thu S0-01).
+6. **U-05 Label, board và issue:** `npm run github:bootstrap -- --only labels,project,issues` (chạy `--dry-run`
+   trước). Nghiệm thu S0-02.
+7. **GHCR public.** Merge vào `main` làm workflow `images` đẩy image multi-arch lên
+   `ghcr.io/chibao78-code/flashmart-<app>` cho `api`, `worker`, `payment-mock`, `web`, `freshness-exporter`. Trên
+   GitHub đặt cả 5 package ở chế độ Public (mặc định là Private), để máy staging kéo image không cần token
+   (S5-08). Ghi lại tag `sha-xxxxxxx` để deploy.
+
+**C. Kênh alert thật**
+
+8. **U-06 Telegram và healthchecks.io** theo [setup/alert-channels.md](setup/alert-channels.md): tạo bot bằng
+   BotFather, tạo group **`FlashMart Incidents`**, thêm bot vào group, lấy chat ID; tạo tài khoản healthchecks.io với
+   check `alertmanager-watchdog` (heartbeat của Watchdog) và `backup-postgres` (job backup); bật **tích hợp Telegram
+   của healthchecks.io** vào cùng group, để mất heartbeat thì Telegram báo. Token và URL ping chỉ để trong `.env` và
+   SSM, không gửi qua chat.
+9. **U-08 Leo thang:** alert critical không ai nhận sau 15 phút được nhắc lại trong chính group
+   `FlashMart Incidents` có @mention tên bạn (D52, `docs/incident-policy.md`); kiểm tra bạn nhận được thông báo của
+   mention trên điện thoại.
+10. **Kiểm kênh thật ở local** (nghiệm thu S0-10, S4-05, S4-06): điền `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`,
+    `HEALTHCHECKS_PING_URL`, `GRAFANA_ADMIN_PASSWORD` vào `.env`, chạy stack theo
+    [deploy/compose/README.md](../deploy/compose/README.md) với `--profile app --profile observability`.
+    - **Volume cũ của tester:** volume `flashmart_postgres-data` còn từ lượt chạy của tester, với mật khẩu khác
+      `POSTGRES_PASSWORD` trong `.env` của bạn, nên api không đăng nhập được PostgreSQL. Hoặc dùng lại đúng mật khẩu
+      đó, hoặc xoá riêng volume này (mất dữ liệu thử, seed tạo lại):
+      `docker compose -f deploy/compose/compose.yaml --env-file .env --profile app --profile observability down`
+      rồi `docker volume rm flashmart_postgres-data`. Không dùng `down -v` (xoá mọi volume).
+    - Gửi một alert thử tới Telegram, rồi dừng Alertmanager và chờ khoảng 6 phút: healthchecks.io phải báo "down"
+      trong group.
+
+**D. AWS (Sprint 5)**, chi tiết từng lệnh ở [setup/aws.md](setup/aws.md)
+
+11. **S5-01 Tài khoản:** MFA cho root rồi thôi dùng root; IAM user quản trị có MFA, không access key dài hạn; bật
+    quyền IAM xem Billing; `aws configure set region ap-southeast-1`; `aws login`; `aws sts get-caller-identity`.
+12. **Bootstrap và ngân sách:** `deploy/terraform/bootstrap`: `terraform init`, `plan -out`, `apply` (bucket state,
+    Budgets 40 USD không tính credit, Cost Anomaly Detection). Nghiệm thu S5-02: hạ budget xuống 1 USD, chờ e-mail,
+    đặt lại 40. Bật tag `Project` làm cost allocation tag trong Billing (cần cho báo cáo chi phí).
+13. **Secret:** `deploy/scripts/put-secrets.sh` ghi mọi tham số của architecture 9.5, gồm token Telegram,
+    URL healthchecks.io (cả check `backup-postgres`), hash mật khẩu admin và `/flashmart/staging/chaos_enabled=false`
+    (D63).
+14. **Dựng môi trường:** `deploy/terraform/envs/lab`: `terraform.tfvars` (`repo_ref`, `image_tag`),
+    `terraform init -backend-config="bucket=flashmart-tfstate-<account id>"`, `plan -out`, `apply`. Theo dõi
+    cloud-init qua `aws ssm start-session`; mở URL CloudFront; gọi thẳng origin phải bị chặn.
+15. **Deploy và rollback:** `deploy/scripts/deploy-staging.sh sha-xxxxxxx`, rồi thử `rollback-staging.sh`; ghi thời
+    gian (S5-09, dưới 5 phút).
+16. **Monitoring:** port forwarding Grafana, Prometheus, Alertmanager qua SSM; dashboard staging có dữ liệu (S5-10);
+    GitHub OAuth cho Grafana (S5-14); tuỳ chọn `probe_product_path`.
+17. **Drill dựng lại và backup:** `time terraform destroy` rồi `time terraform apply`, deploy lại, khôi phục database
+    theo [runbooks/restore.md](runbooks/restore.md); ghi thời gian thật (S5-13, S5-16). Hằng ngày bật máy bằng
+    `aws ec2 start-instances`; máy tự tắt lúc 23:00.
+
+**E. Game day (Sprint 6)**, mỗi game day theo `docs/gamedays/GD-N.md` và quy trình ở mục 8.1
+
+18. **Bật chaos cho buổi diễn tập:** `aws ssm put-parameter --name /flashmart/staging/chaos_enabled --value true
+    --type String --overwrite` rồi deploy lại; tắt lại (`false`) khi xong. GD-3 và GD-5 cần image riêng:
+    `gh workflow run chaos-image.yml -f variant=oversell` (GD-3) hoặc `-f variant=cardinality` (GD-5).
+19. **Chạy GD-1 tới GD-5**, mỗi buổi viết postmortem tiếng Anh từ [postmortems/TEMPLATE.md](postmortems/TEMPLATE.md)
+    (S6-05). Sau GD-1 viết báo cáo capacity từ `docs/reports/capacity-TEMPLATE.md` (S6-08). GD-4 tắt quyền
+    invalidation bằng `terraform apply -var allow_cdn_invalidation=false`, rồi apply lại.
+20. **Branch sửa của game day, chỉ sau game day tương ứng** (D44): mở PR và merge `fix/gd1-redis-stock-gate` sau
+    GD-1, `fix/gd2-payment-resilience` sau GD-2, `fix/gd3-stock-check-constraint` sau GD-3,
+    `fix/gd5-forbidden-labels` sau GD-5 (GD-4 sửa bằng Terraform, không có branch). Merge sớm sẽ xoá điểm yếu cố ý
+    trước buổi diễn tập. Chạy lại ít nhất một game day sau bản sửa để có số trước và sau (S6-06).
+21. **Ops review hằng tuần** trong lúc staging chạy, từ `docs/reports/ops-review-TEMPLATE.md` (S6-10). Tuỳ chọn: game
+    day "mù" (S6-07).
+
+**F. Portfolio và đóng dự án (Sprint 7)**
+
+22. **Video demo** theo [demo-script.md](demo-script.md), chụp ảnh theo danh sách ở README mục "Screenshots", thêm
+    link vào README (S7-02).
+23. **Báo cáo chi phí** mỗi tháng từ [reports/cost-TEMPLATE.md](reports/cost-TEMPLATE.md) (S7-03); điền số thật vào
+    CV bullet ở [learning/interview.md](learning/interview.md) (S7-04).
+24. **Dọn AWS** (S7-05): `terraform destroy` staging, hoặc để chạy theo lịch tắt 23:00; kiểm Billing không còn tài
+    nguyên tốn tiền ngoài dự kiến.
+25. **U-07 Dọn máy:** dừng PostgreSQL, Redis, Mailpit bản portable của team khi không dùng nữa bằng script
+    `infra.ps1 stop -Instance <tên>` trong thư mục `.flashmart-dev` ở thư mục người dùng (instance `shared`,
+    `tester`, `web`, `infra`, `worker`, `obs`, `tl`); không có gì được cài vào hệ thống.
+
+### 14.2 Quyết định nghiệp vụ (PO)
+
+Mặc định dưới đây là chốt (D45), trừ khi bạn đổi.
 
 | Mã | Câu hỏi | Đang dùng | Nguồn |
 |---|---|---|---|
@@ -564,17 +674,3 @@ Mỗi ADR là một file ngắn trong `docs/adr/NNNN-<ten>.md`, gồm: bối c�
 | PO-05 | Phiên đăng nhập admin | Mất khi đóng tab, không dùng chung giữa các tab | S1-09 |
 | PO-06 | Callback báo thanh toán `failed` nhưng sai số tiền | Đơn giữ tồn kho tới khi hết hạn (15 phút), rồi worker trả lại | Báo cáo S1-06 |
 | PO-07 | Người mua đã trả tiền nhưng callback tới sau khi đơn hết hạn | Chỉ ghi nhận và ghi log (sự kiện `payment.order_not_pending`), không mở lại đơn | `docs/specs/payments-and-jobs.md` Q-01 |
-
-### 14.2 Việc cần tài khoản hoặc máy của bạn
-
-Làm theo thứ tự. Các bước có dấu (*) chặn việc kiểm chứng đầy đủ của team.
-
-| Mã | Việc | Task | Ghi chú |
-|---|---|---|---|
-| U-01 (*) | Cài Docker Desktop (kèm WSL 2) | S0-09, S1-11 | Cần quyền admin và có thể phải khởi động lại máy: làm khi team đã dừng việc, vì agent dừng khi máy khởi động lại. Có Docker thì build được image và chạy `docker compose --profile app up --build` (tiêu chí của S1-11) |
-| U-02 | Cài Git for Windows và GitHub CLI `gh` | S0-01, S0-02 | Hiện git chỉ có bản đi kèm GitHub Desktop |
-| U-03 (*) | Publish các branch và mở PR theo thứ tự tech lead đưa trong báo cáo, chờ CI xanh rồi merge | S0-04, S0-07, S1-13 | CI có thêm job `integration` (PostgreSQL và Redis thật) và `images` (build Dockerfile). Điền PR template (tiêu chí của S0-04) |
-| U-04 | Bật branch protection cho `main`: chỉ merge qua PR, check bắt buộc `lint`, `typecheck`, `test`, `integration`, `gitleaks` | S0-01 | Repo đang public nên bật được. Thử push thẳng vào `main` để thấy bị từ chối |
-| U-05 | Tạo label, board và issue bằng `npm.cmd run github:bootstrap -- --dry-run` rồi chạy thật | S0-02 | Cần `gh auth login --scopes project,workflow` |
-| U-06 | Tạo bot Telegram, group nhận alert, tài khoản healthchecks.io; điền `.env` | S0-10, S4-05, S4-06 | Hướng dẫn: [setup/alert-channels.md](setup/alert-channels.md). Không gửi token qua chat |
-| U-07 | Dọn các tiến trình test trên máy khi không dùng nữa | | PostgreSQL, Redis, Mailpit portable trong `C:\Users\a\.flashmart-dev\` (không cài vào hệ thống). Dừng: `powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\a\.flashmart-dev\infra.ps1 stop -Instance shared` (tương tự cho `tester`, `web`, `infra`, `worker`) |

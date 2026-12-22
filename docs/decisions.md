@@ -42,7 +42,7 @@ spec, "BUG-xxx" là bug ở `docs/qa/bugs/`.
 | D28 | 21/12 | S1-09 Q-07: thêm `flashmart_revalidations_total` và `flashmart_page_render_errors_total`. | `apps/web/src/server/metrics.ts` |
 | D29 | 21/12 | S1-09 Q-08: `REVALIDATE_TOKEN` bắt buộc ở mọi môi trường, kể cả local. | `apps/web/src/server/config.ts`, `.env.example` |
 | D30 | 21/12 | S1-10 Q-01..Q-05: lỗi của Caddy trên `/api/*` dùng dạng lỗi JSON của api; Caddy thay `x-request-id` sai dạng; api chỉ tin địa chỉ của Caddy; access log Caddy không có IP khách; `keepalive 4s` tới upstream. | `deploy/caddy/Caddyfile`, spec S1-10 |
-| D31 | 21/12 | Câu hỏi sản phẩm cho owner (số rate limit, trần giá và tồn kho, một sản phẩm mỗi đơn, khi không mở được trang thanh toán, phiên admin theo tab) dùng đề xuất của BA làm mặc định. | plan 14.1 (PO-01..PO-07) |
+| D31 | 21/12 | Câu hỏi sản phẩm cho owner (số rate limit, trần giá và tồn kho, một sản phẩm mỗi đơn, khi không mở được trang thanh toán, phiên admin theo tab) dùng đề xuất của BA làm mặc định. | plan 14.2 (PO-01..PO-07) |
 | D32 | 21/12 | `flashmart_queue_oldest_waiting_seconds` chỉ đo job ở trạng thái `wait` (tính từ lúc job sẵn sàng), để `QueueBacklog` không bắn vì backoff của retry (BUG-002). | `apps/worker/src/queue-metrics.ts` |
 | D33 | 21/12 | `CallerReference` của CloudFront = `flashmart-cdn-{product_id}-{requested_at epoch ms}`: khác nhau cho mỗi thay đổi, giữ nguyên qua các lần retry (BUG-003). | `apps/worker/src/jobs/cdn-invalidation.ts` |
 | D34 | 21/12 | Metrics mới của Sprint 1 (`flashmart_queue_enqueue_failures_total`, D3, D28, S1-08) được thêm vào architecture 7.2. | architecture 7.2 |
@@ -61,7 +61,7 @@ spec, "BUG-xxx" là bug ở `docs/qa/bugs/`.
 | D42 | 22/12 | Check bắt buộc của `main` khi bật branch protection: `lint`, `typecheck`, `test`, `integration`, `gitleaks`, `images` và các job observability; `stack` bắt buộc sau lần xanh đầu; `terraform` không. | `packages/dev-tools/src/github-bootstrap.ts`, plan 14 |
 | D43 | 22/12 | Mở rộng của plan 13.1: tracing (OpenTelemetry + Tempo) làm thành Sprint 3b, dashboard DORA ở Sprint 7; Grafana Faro ngoài phạm vi bản 1. | architecture 7.8, plan 1 và 13.1, `observability/tempo` |
 | D44 | 22/12 | Action item của game day (plan 8.2) chuẩn bị sẵn thành code trên các branch `fix/gdN-*`, chỉ merge sau game day tương ứng, để điểm yếu cố ý còn nguyên tới lúc diễn tập. | `docs/gamedays/GD-*.md`, plan 14 |
-| D45 | 22/12 | Câu hỏi sản phẩm PO-01..PO-07 (plan 14.1): mặc định team đang dùng là chốt, trừ khi owner đổi. | plan 14.1 |
+| D45 | 22/12 | Câu hỏi sản phẩm PO-01..PO-07 (plan 14.2): mặc định team đang dùng là chốt, trừ khi owner đổi. | plan 14.2 |
 | D46 | 22/12 | Job scrape self-metrics của Loki và Alloy vào `prometheus.yml` ở Sprint 4, cùng alert `LogPipelineErrors`. | `observability/prometheus/prometheus.yml`, `docs/runbooks/LogPipelineErrors.md` |
 | D47 | 22/12 | `docs/telemetry-policy.md` được TL duyệt (nghiệm thu S3-09); owner vẫn có thể đổi. | `docs/telemetry-policy.md` |
 | D48 | 22/12 | Alert vọng sau khi nguyên nhân gốc hết (BUG-009): alert tầng ứng dụng và burn SLO thêm `unless ... ALERTS{alertname=~"PostgresDown\|RedisDown"}`, im lặng một khoảng sau khi dependency hồi phục. | `observability/prometheus/rules/services.alerts.yml`, `slo.alerts.yml` |
