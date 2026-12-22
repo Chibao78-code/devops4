@@ -20,16 +20,20 @@ groups:
       # Linear forecast of the last hour: the file system is full within 4 hours. Real disks only:
       # pseudo file systems and the Windows drives of Docker Desktop (9p, drvfs, /mnt/host,
       # /run/desktop) are left out (BUG-010, D67), same filter as
-      # instance_mountpoint:node_filesystem_avail_bytes:ratio.
+      # instance_mountpoint:node_filesystem_avail_bytes:ratio. One alert per disk (D72): a device
+      # mounted at several paths (the Docker Desktop data disk at three) fires once, on the
+      # mountpoint that fills first.
       - alert: HostDiskWillFillSoon
         expr: |
-          predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|ramfs|rootfs|squashfs|overlay|nsfs|9p|drvfs|fuse.*",mountpoint!~"/(mnt/host|run/desktop)(/.*)?"}[1h], 4 * 3600) < 0
+          min by (env, instance, device) (
+            predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|ramfs|rootfs|squashfs|overlay|nsfs|9p|drvfs|fuse.*",mountpoint!~"/(mnt/host|run/desktop)(/.*)?"}[1h], 4 * 3600)
+          ) < 0
         for: 15m
         labels:
           severity: warning
         annotations:
-          summary: 'Disk {{ $labels.mountpoint }} of {{ $labels.instance }} fills up within 4 hours'
-          description: 'At the pace of the last hour, {{ $labels.mountpoint }} has no space left within 4 hours.'
+          summary: 'Disk {{ $labels.device }} of {{ $labels.instance }} fills up within 4 hours'
+          description: 'At the pace of the last hour, {{ $labels.device }} has no space left within 4 hours (one alert for all its mountpoints).'
           runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/HostDiskWillFillSoon.md
           dashboard_url: 'http://localhost:3001/d/flashmart-infrastructure?var-env={{ $labels.env }}'
 

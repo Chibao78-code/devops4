@@ -591,8 +591,10 @@ services:
 
   # Alertmanager (plan S4-05, S4-06; observability/alertmanager). alertmanager.yml reads its secrets
   # from files only (Alertmanager does not expand variables): the entrypoint writes them to a tmpfs
-  # from the variables below, then runs the image's binary. It stops when one is empty, like Grafana
-  # without a password: without them no alert reaches anyone (docs/setup/alert-channels.md).
+  # from the variables below, then runs the image's binary. When one is empty (D71, the values of
+  # .env.example), it logs one warning and runs alertmanager.null.yml instead: every alert goes to a
+  # local "null" receiver, visible in Grafana and the Alertmanager UI, sent nowhere
+  # (docs/setup/alert-channels.md).
   alertmanager:
     <<: *observability-service
     image: prom/alertmanager:v0.35.1
@@ -601,22 +603,30 @@ services:
       - -c
       - |
         set -eu
-        test -n "$${TELEGRAM_BOT_TOKEN:-}" || { echo "set TELEGRAM_BOT_TOKEN in .env" >&2; exit 1; }
-        test -n "$${TELEGRAM_CHAT_ID:-}" || { echo "set TELEGRAM_CHAT_ID in .env" >&2; exit 1; }
-        test -n "$${HEALTHCHECKS_PING_URL:-}" || { echo "set HEALTHCHECKS_PING_URL in .env" >&2; exit 1; }
-        umask 077
-        printf '%s' "$${TELEGRAM_BOT_TOKEN}" > /run/alertmanager-secrets/telegram_bot_token
-        printf '%s' "$${TELEGRAM_CHAT_ID}" > /run/alertmanager-secrets/telegram_chat_id
-        printf '%s' "$${HEALTHCHECKS_PING_URL%/}" > /run/alertmanager-secrets/healthchecks_ping_url
-        printf '%s/fail' "$${HEALTHCHECKS_PING_URL%/}" > /run/alertmanager-secrets/healthchecks_fail_url
-        exec /bin/alertmanager "$$@"
+        config=/etc/alertmanager/alertmanager.yml
+        if [ -z "$${TELEGRAM_BOT_TOKEN:-}" ] || [ -z "$${TELEGRAM_CHAT_ID:-}" ] || [ -z "$${HEALTHCHECKS_PING_URL:-}" ]; then
+          # Staging and monitoring must page: a missing channel there is a deployment error (D73).
+          if [ "$${APP_ENV:-local}" != "local" ]; then
+            echo "error: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID and HEALTHCHECKS_PING_URL are required when APP_ENV=$${APP_ENV}" >&2
+            exit 1
+          fi
+          echo "warning: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID or HEALTHCHECKS_PING_URL is empty: using alertmanager.null.yml, alerts are only visible in Grafana and the Alertmanager UI, none is sent" >&2
+          config=/etc/alertmanager/alertmanager.null.yml
+        else
+          umask 077
+          printf '%s' "$${TELEGRAM_BOT_TOKEN}" > /run/alertmanager-secrets/telegram_bot_token
+          printf '%s' "$${TELEGRAM_CHAT_ID}" > /run/alertmanager-secrets/telegram_chat_id
+          printf '%s' "$${HEALTHCHECKS_PING_URL%/}" > /run/alertmanager-secrets/healthchecks_ping_url
+          printf '%s/fail' "$${HEALTHCHECKS_PING_URL%/}" > /run/alertmanager-secrets/healthchecks_fail_url
+        fi
+        exec /bin/alertmanager --config.file="$$config" "$$@"
       - alertmanager
     command:
-      - --config.file=/etc/alertmanager/alertmanager.yml
       - --storage.path=/alertmanager
       # One instance: no gossip cluster.
       - --cluster.listen-address=
     environment:
+      APP_ENV: ${APP_ENV:-local}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
       HEALTHCHECKS_PING_URL: ${HEALTHCHECKS_PING_URL:-}

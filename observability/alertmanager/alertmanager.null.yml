@@ -1,0 +1,17 @@
+# FlashMart Alertmanager without alert channels (TL decision D71, final acceptance R1).
+#
+# The entrypoint of the Compose service alertmanager picks this file instead of alertmanager.yml
+# when TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID or HEALTHCHECKS_PING_URL is empty (a local quick start
+# with the values of .env.example), and logs one warning. Every alert goes to the receiver "null",
+# which sends nothing: alerts stay visible in Grafana, Prometheus and the Alertmanager UI only. No
+# secret file is read. With the three values set, the entrypoint uses alertmanager.yml.
+#
+# Checks (CI job alertmanager-config): amtool check-config, and amtool config routes test that a
+# critical alert and Watchdog both reach "null".
+
+route:
+  receiver: 'null'
+  group_by: [alertname, env]
+
+receivers:
+  - name: 'null'

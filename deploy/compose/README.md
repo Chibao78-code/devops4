@@ -32,15 +32,22 @@ docker compose -f deploy/compose/compose.yaml --env-file .env --profile dev up -
 
 Works with both local modes of architecture.md section 13. `PROMETHEUS_MODE` chooses the scrape
 targets: `dev` (default) while web, api, worker, payment-mock and Caddy run on the host, `full`
-with `--profile app`. Details, the native run without Docker and the checks: `observability/README.md`.
+with `--profile app`. Set it in `.env`: a `$env:PROMETHEUS_MODE` value is lost in a new shell, and
+Prometheus then quietly scrapes the host again. Details, the native run without Docker and the
+checks: `observability/README.md`.
 
 ```powershell
-# dev mode: the apps run on the host (npm run dev ...), the rest in Docker
+# dev mode (PROMETHEUS_MODE=dev in .env): the apps run on the host (npm run dev ...), the rest in Docker
 docker compose -f deploy/compose/compose.yaml --env-file .env --profile observability up -d --wait
-# full mode: everything in Docker
-$env:PROMETHEUS_MODE = 'full'
+# full mode (PROMETHEUS_MODE=full in .env): everything in Docker
 docker compose -f deploy/compose/compose.yaml --env-file .env --profile app --profile observability up --build -d --wait
 ```
+
+Alertmanager (port 9093) starts healthy with `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` and
+`HEALTHCHECKS_PING_URL` empty, as in `.env.example`: it logs one warning and uses
+`observability/alertmanager/alertmanager.null.yml`, so the alerts only show in Grafana, Prometheus
+and the Alertmanager UI and are sent nowhere (D71). With the three values set it uses
+`alertmanager.yml` and sends to Telegram and healthchecks.io (`docs/setup/alert-channels.md`).
 
 | Service | Image | Port (127.0.0.1) | Notes |
 |---|---|---|---|
@@ -58,6 +65,11 @@ files of 10 MB, like the app profile. Deleting the `grafana-data` volume loses n
 come back from Git at the next start (S2-04). Never `docker compose down -v` for that: it also
 deletes the database volumes; remove only that volume, for example
 `docker volume rm flashmart_grafana-data` after `docker compose ... rm -s grafana`.
+
+Grafana sets the `admin` password from `GRAFANA_ADMIN_PASSWORD` only when it creates its database in
+`grafana-data`. After changing the value in `.env`, the login fails with `Invalid username or
+password` until you remove that volume as above or reset the password:
+`docker exec flashmart-grafana-1 sh -c 'grafana cli --homepath /usr/share/grafana admin reset-admin-password $GF_SECURITY_ADMIN_PASSWORD'`.
 
 
 ## Run the whole stack (S1-11, "full" mode of architecture.md section 13)
@@ -83,16 +95,24 @@ Every command below runs from the repository root in PowerShell. CI runs the sam
 
    ```powershell
    Copy-Item .env.example .env
-   # A random value for each of JWT_SECRET, PAYMENT_HMAC_SECRET and REVALIDATE_TOKEN. REVALIDATE_TOKEN
-   # is read by the worker and by web (one value for both); web does not start without it (D29):
+   # A random value for each of JWT_SECRET, PAYMENT_HMAC_SECRET and REVALIDATE_TOKEN, plus
+   # GRAFANA_ADMIN_PASSWORD for the observability profile: run this once per variable and paste each
+   # value after its name in .env. REVALIDATE_TOKEN is read by the worker and by web (one value for
+   # both); web does not start without it (D29):
    node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
    ```
 
-   `POSTGRES_PASSWORD` keeps its local value. `ADMIN_PASSWORD_HASH` is only needed for `/admin`:
+   `POSTGRES_PASSWORD` keeps its local value. PostgreSQL stores it in the volume `postgres-data` when
+   the volume is created: changing it later in `.env` does not change the database, and the services
+   then fail to log in. Put the old value back, or remove only that volume after `down`
+   (`docker volume rm flashmart_postgres-data`; it deletes the orders, the next start migrates and
+   seeds again). `ADMIN_PASSWORD_HASH` is only needed for `/admin`:
    `Get-Content pw.txt | npm.cmd run admin:hash -w @flashmart/api --silent` prints it for a password
    kept in a file (12 to 128 characters).
 4. `npm.cmd ci` once, for the checks below (the images install their own dependencies), then
-   `npm.cmd run check:compose-env`: it must end with `0 problem(s)`.
+   `npm.cmd run check:compose-env`: it must end with `0 problem(s)`. It compares `compose.yaml` with
+   `.env.example` and the apps, not with `.env`: it also ends with `0 problem(s)` while the secrets
+   of step 3 are still empty.
 
 ### Start
 
@@ -186,6 +206,7 @@ Values the services read from `.env` (an empty value means the service default):
 | `CHAOS_ENABLED`, `CHAOS_TOKEN` | every service | Off by default |
 | `CADDY_HTTP_PORT`, `CADDY_METRICS_PORT`, `ORIGIN_VERIFY_SECRET` | caddy | `ORIGIN_VERIFY_SECRET` stays empty locally |
 | `GRAFANA_ADMIN_PASSWORD`, `PROMETHEUS_MODE` | grafana, prometheus (profile observability) | Grafana stops without a password; `PROMETHEUS_MODE` is `dev` or `full` |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `HEALTHCHECKS_PING_URL` | alertmanager (profile observability) | Empty: a local receiver that sends nothing, alerts only in Grafana (D71) |
 | `APP_ENV`, `LOG_LEVEL`, `PAYMENT_CALLBACK_*`, `EMAIL_*`, `CDN_INVALIDATION_MODE`, `CLOUDFRONT_DISTRIBUTION_ID`, `CLIENT_IP_HEADER` | see `.env.example` | |
 | `RATE_LIMIT_*` | api | Empty means the default (S1-08 section 2.1); tests that need other limits set them here |
 | `API_TIMEOUT_MS` | web | |
@@ -201,7 +222,8 @@ only) fail without them. A missing secret stops its service with `config.invalid
 it fails when a variable an app requires gets no value in its service, when a service gets a
 variable its process does not read, when a variable of `.env.example` that an app reads is not
 passed to it, or when `compose.yaml` interpolates a variable that `.env.example` does not list.
-Rules: `packages/dev-tools/src/compose-env.ts`.
+It never reads `.env`, so empty secrets there are not reported. Rules:
+`packages/dev-tools/src/compose-env.ts`.
 
 ## What CI checks
 

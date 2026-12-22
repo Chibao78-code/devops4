@@ -280,7 +280,7 @@ and the error budget: `docs/slo.md`, dashboard `FlashMart / SLO`.
 promtool check rules --lint=all --lint-fatal observability/prometheus/rules/*.yml
 promtool test rules observability/prometheus/tests/*.test.yml
 npm.cmd run check:alerts        # severity, annotations, runbook file, dashboard in Git, a firing test
-amtool check-config observability/alertmanager/alertmanager.yml
+amtool check-config observability/alertmanager/alertmanager.yml observability/alertmanager/alertmanager.null.yml
 $env:AMTOOL_BIN = '<path to amtool>'; npm.cmd run check:alertmanager-routes   # routes.cases
 ```
 
@@ -290,7 +290,9 @@ Alertmanager routes `critical` and `warning` to Telegram (repeat 1 hour and 4 ho
 `layer="app"` alerts of the same service, `PostgresDown` all `layer="app"` alerts of the env,
 `NodeExporterDown` the container alerts of the env. Secrets are files written by the entrypoint of
 the Compose service from `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `HEALTHCHECKS_PING_URL`
-(`docs/setup/alert-channels.md`).
+(`docs/setup/alert-channels.md`). When one of them is empty, the entrypoint logs one warning and runs
+`alertmanager.null.yml` instead: every alert goes to a local `null` receiver, visible in Grafana and
+the Alertmanager UI, sent nowhere (D71).
 
 Probes (blackbox_exporter): job `blackbox-gateway` (home page and `/api/public/products` through
 Caddy) and `blackbox-healthz` (`/healthz` of each service on its internal port, labelled with that

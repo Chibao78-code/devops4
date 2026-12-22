@@ -92,20 +92,39 @@ alert (34 runbooks), 9 provisioned dashboards with 164 queries checked by `npm r
 ## Quick start with Docker (about 10 minutes)
 
 Requirements: Docker Desktop with the WSL 2 backend (or a Linux engine with Compose v2), Node.js 26
-(`.nvmrc`) and Git. Pinned versions: [docs/versions.md](docs/versions.md). Commands are for
-PowerShell from the repository root; the full guide, ports and troubleshooting are in
+(`.nvmrc`), Git, and k6 2.4.0 for steps 3 and 5 (or its pinned image, command in step 3). Pinned
+versions: [docs/versions.md](docs/versions.md). Commands are for PowerShell from the repository
+root. They call `npm.cmd`: in Windows PowerShell 5.1 the default execution policy blocks `npm`
+(`npm.ps1 cannot be loaded because running scripts is disabled`); in PowerShell 7, Linux or macOS
+plain `npm` works too. The full guide, ports and troubleshooting are in
 [deploy/compose/README.md](deploy/compose/README.md).
 
 1. Install the tools used by the checks, then create `.env` (it is in `.gitignore`; never commit or
    print it):
 
    ```powershell
-   npm ci
+   npm.cmd ci
    Copy-Item .env.example .env
-   # One random value each for JWT_SECRET, PAYMENT_HMAC_SECRET, REVALIDATE_TOKEN and GRAFANA_ADMIN_PASSWORD:
+   # Run this 4 times and paste one value each after JWT_SECRET=, PAYMENT_HMAC_SECRET=,
+   # REVALIDATE_TOKEN= and GRAFANA_ADMIN_PASSWORD= in .env:
    node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
-   npm run check:compose-env   # must end with 0 problem(s)
+   # Also in .env: change PROMETHEUS_MODE=dev to PROMETHEUS_MODE=full (step 4 runs everything in Docker).
+   npm.cmd run check:compose-env   # must end with 0 problem(s)
    ```
+
+   `check:compose-env` compares `deploy/compose/compose.yaml` with `.env.example` and the config of
+   each app. It does not read `.env`, so it ends with `0 problem(s)` even while the 4 secrets are
+   still empty; a missing secret shows up in step 2, when its service does not start.
+
+   PostgreSQL and Grafana keep the password they were created with in their volume
+   (`flashmart_postgres-data`, `flashmart_grafana-data`): a new `.env` with other values does not
+   change it, and the old volume then refuses the new password. After changing
+   `GRAFANA_ADMIN_PASSWORD`, reset it with
+   `docker exec flashmart-grafana-1 sh -c 'grafana cli --homepath /usr/share/grafana admin reset-admin-password $GF_SECURITY_ADMIN_PASSWORD'`,
+   or remove only that volume after step 6 with `docker volume rm flashmart_grafana-data` (the
+   dashboards come back from Git). After changing `POSTGRES_PASSWORD`, put the old value back, or
+   remove only `flashmart_postgres-data` the same way, which deletes the orders (the next start
+   migrates and seeds again).
 
 2. Build and start the shop. The first build took about 5 minutes on the team's machine; later runs
    reuse the cached layers.
@@ -118,23 +137,35 @@ PowerShell from the repository root; the full guide, ports and troubleshooting a
    on <http://127.0.0.1:8025>. Check it:
 
    ```powershell
-   npm run check:gateway -- --url http://127.0.0.1:8080 --metrics-url http://127.0.0.1:9180   # 0 failed
-   k6 run -e BASE_URL=http://127.0.0.1:8080 loadtest/smoke.js                                # or the k6 image, see loadtest/README.md
+   npm.cmd run check:gateway -- --url http://127.0.0.1:8080 --metrics-url http://127.0.0.1:9180   # 0 failed
+   k6 run -e BASE_URL=http://127.0.0.1:8080 loadtest/smoke.js
+   # Without k6 on the host, the pinned image (Docker Desktop; loadtest/README.md):
+   $env:BASE_URL = 'http://host.docker.internal:8080'
+   docker compose -f deploy/compose/tools.yaml run --rm k6 run smoke.js
    ```
 
-4. Add the observability stack:
+4. Add the observability stack (`PROMETHEUS_MODE=full` from step 1 makes Prometheus scrape the
+   containers; with `dev` it scrapes services on the host):
 
    ```powershell
-   $env:PROMETHEUS_MODE = 'full'
    docker compose -f deploy/compose/compose.yaml --env-file .env --profile app --profile observability up --build -d --wait
    ```
 
    Grafana on <http://127.0.0.1:3001> (user `admin`, password `GRAFANA_ADMIN_PASSWORD`), Prometheus on
-   <http://127.0.0.1:9090>. Alertmanager starts only when `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` and
-   `HEALTHCHECKS_PING_URL` are set ([docs/setup/alert-channels.md](docs/setup/alert-channels.md));
-   without them the alerts are still visible on <http://127.0.0.1:9090/alerts>.
+   <http://127.0.0.1:9090>, Alertmanager on <http://127.0.0.1:9093>. Leaving `TELEGRAM_BOT_TOKEN`,
+   `TELEGRAM_CHAT_ID` and `HEALTHCHECKS_PING_URL` empty, as in `.env.example`, is fine: Alertmanager
+   logs one warning and sends nothing, and the alerts only show in Grafana (and on
+   <http://127.0.0.1:9090/alerts>). To receive them on Telegram, set the three values
+   ([docs/setup/alert-channels.md](docs/setup/alert-channels.md)) and run the same command again.
 
-5. Generate traffic and watch the dashboards: `k6 run -e BASE_URL=http://127.0.0.1:8080 loadtest/baseline.js`.
+5. Generate traffic and watch the dashboards for 5 minutes (without `-e DURATION` the baseline runs
+   30 minutes):
+
+   ```powershell
+   k6 run -e BASE_URL=http://127.0.0.1:8080 -e DURATION=5m loadtest/baseline.js
+   # or with the image, in the shell of step 3 (BASE_URL set):
+   docker compose -f deploy/compose/tools.yaml run --rm k6 run -e DURATION=5m baseline.js
+   ```
 
 6. Stop with `docker compose -f deploy/compose/compose.yaml --env-file .env --profile app --profile observability down`.
    The data stays in the named volumes. Never add `-v`: it deletes the database volumes.

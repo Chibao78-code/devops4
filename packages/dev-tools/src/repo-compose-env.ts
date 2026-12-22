@@ -123,10 +123,11 @@ export const IMAGE_READERS: Readonly<Record<string, EnvReader>> = {
   ),
   // Alertmanager reads no variable (flags and alertmanager.yml). The entrypoint of compose.yaml
   // writes these three to the secret files alertmanager.yml names (bot_token_file, chat_id_file,
-  // url_file) and stops when one is empty (plan S4-05).
+  // url_file). When one is empty it starts with alertmanager.null.yml locally (D71) and stops when
+  // APP_ENV is not local (D73), so staging and monitoring never run without alert channels.
   alertmanager: documentedEnv(
     'prom/alertmanager v0.35.1 and the entrypoint in compose.yaml (secret files of alertmanager.yml)',
-    [],
+    ['APP_ENV'],
     ['TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID', 'HEALTHCHECKS_PING_URL'],
   ),
 };
