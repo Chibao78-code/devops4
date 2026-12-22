@@ -157,6 +157,22 @@ groups:
           runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/JobsFailing.md
           dashboard_url: 'http://localhost:3001/d/flashmart-service-overview?var-env={{ $labels.env }}&var-service=worker'
 
+  - name: synthetic-alerts
+    rules:
+      # The synthetic checkout (S4-11, loadtest/synthetic-checkout.js) failed twice in a row. The gauge
+      # is pushed by remote write only while a run lasts, so the last value of the last 10 minutes is
+      # read: a success sets it back to 0 and resolves the alert.
+      - alert: SyntheticCheckoutFailing
+        expr: last_over_time(k6_flashmart_synthetic_checkout_consecutive_failures[10m]) >= 2
+        labels:
+          severity: critical
+          layer: app
+        annotations:
+          summary: 'The synthetic checkout failed {{ $value }} times in a row'
+          description: 'k6 could not complete the purchase journey (products, order, payment, paid) in {{ $value }} runs in a row: a real buyer fails at the same step.'
+          runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/SyntheticCheckoutFailing.md
+          dashboard_url: 'http://localhost:3001/d/flashmart-slo?var-env={{ $labels.env }}'
+
   - name: cdn-alerts
     rules:
       # flashmart_cdn_stale_seconds comes from the freshness-exporter (S5-11, not built yet): the

@@ -115,6 +115,7 @@ describe('compose.yaml of this repository', () => {
       'redis-exporter': ['REDIS_ADDR'],
       // The entrypoint writes them to the secret files of alertmanager.yml (S4-05).
       alertmanager: ['HEALTHCHECKS_PING_URL', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID'],
+      'synthetic-checkout': ['BASE_URL', 'K6_PROMETHEUS_RW_SERVER_URL'],
     });
   });
 

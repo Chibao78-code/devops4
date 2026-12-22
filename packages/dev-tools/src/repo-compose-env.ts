@@ -100,6 +100,20 @@ export const IMAGE_READERS: Readonly<Record<string, EnvReader>> = {
     ['REDIS_USER', 'REDIS_PASSWORD', 'REDIS_PASSWORD_FILE'],
     ['REDIS_ADDR'],
   ),
+  // k6 options of the pinned version (K6_*, docs of the prometheus-rw output) and the __ENV of
+  // loadtest/synthetic-checkout.js, lib/flashmart.js and synthetic-runner.sh (plan S4-11).
+  'synthetic-checkout': documentedEnv(
+    'grafana/k6 2.4.0 (K6_* options) and loadtest/synthetic-checkout.js, synthetic-runner.sh',
+    [
+      'APP_ENV',
+      'WEB_PAGES',
+      'K6_PROMETHEUS_RW_TREND_STATS',
+      'K6_PROMETHEUS_RW_PUSH_INTERVAL',
+      'SYNTHETIC_INTERVAL_SECONDS',
+      'SYNTHETIC_SCRIPT',
+    ],
+    ['BASE_URL', 'K6_PROMETHEUS_RW_SERVER_URL'],
+  ),
   // Alertmanager reads no variable (flags and alertmanager.yml). The entrypoint of compose.yaml
   // writes these three to the secret files alertmanager.yml names (bot_token_file, chat_id_file,
   // url_file) and stops when one is empty (plan S4-05).

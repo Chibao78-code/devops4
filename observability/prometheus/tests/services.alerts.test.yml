@@ -285,3 +285,34 @@ tests:
               description: 'The content at the CDN differs from the origin for more than 5 minutes: buyers see an old price or stock.'
               runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/CdnContentStale.md
               dashboard_url: 'http://localhost:3001/d/flashmart-business?var-env=staging'
+
+  - name: SyntheticCheckoutFailing on the second failure in a row, resolved by a success
+    interval: 1m
+    input_series:
+      # Runs at minutes 0, 5, 10, 15 (each pushes for about a minute): fail, fail, fail, success.
+      - series: 'k6_flashmart_synthetic_checkout_consecutive_failures{env="local",service="synthetic-checkout",scenario="synthetic"}'
+        values: '1 _ _ _ _ 2 _ _ _ _ 3 _ _ _ _ 0'
+      # staging: one failure, then successes.
+      - series: 'k6_flashmart_synthetic_checkout_consecutive_failures{env="staging",service="synthetic-checkout",scenario="synthetic"}'
+        values: '1 _ _ _ _ 0 _ _ _ _ 0'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: SyntheticCheckoutFailing
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: SyntheticCheckoutFailing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              layer: app
+              env: local
+              service: synthetic-checkout
+              scenario: synthetic
+            exp_annotations:
+              summary: 'The synthetic checkout failed 2 times in a row'
+              description: 'k6 could not complete the purchase journey (products, order, payment, paid) in 2 runs in a row: a real buyer fails at the same step.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/SyntheticCheckoutFailing.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-slo?var-env=local'
+      - eval_time: 16m
+        alertname: SyntheticCheckoutFailing
+        exp_alerts: []

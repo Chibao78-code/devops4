@@ -426,6 +426,8 @@ services:
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
+      # The synthetic checkout pushes its results here (architecture.md section 9.6, plan S4-11).
+      - --web.enable-remote-write-receiver
     volumes:
       - ../../observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ../../observability/prometheus/rules:/etc/prometheus/rules:ro
@@ -634,6 +636,34 @@ services:
         limits:
           cpus: '0.25'
           memory: 64M
+
+  # Synthetic checkout (plan S4-11, loadtest/synthetic-checkout.js): one purchase every 5 minutes
+  # through the gateway, pushed to Prometheus by remote write. SYNTHETIC_BASE_URL is the gateway as
+  # this container reaches it: dev mode http://host.docker.internal:8080 (default), full mode
+  # http://caddy:8080. On staging the same loop runs on the monitoring host against CloudFront (S5).
+  synthetic-checkout:
+    <<: *observability-service
+    image: grafana/k6:2.4.0
+    entrypoint: ['/bin/sh', '/scripts/synthetic-runner.sh']
+    environment:
+      BASE_URL: ${SYNTHETIC_BASE_URL:-http://host.docker.internal:8080}
+      APP_ENV: ${APP_ENV:-local}
+      K6_PROMETHEUS_RW_SERVER_URL: http://prometheus:9090/api/v1/write
+      K6_PROMETHEUS_RW_TREND_STATS: p(95),max
+      SYNTHETIC_INTERVAL_SECONDS: '300'
+    volumes:
+      - ../../loadtest:/scripts:ro
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    networks: [default, app]
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
 
   # The host. On Docker Desktop that is its Linux VM, not Windows (architecture.md section 13). Not
   # in the host network, so network metrics are the container's own; staging can use host mode.

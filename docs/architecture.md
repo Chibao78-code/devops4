@@ -284,7 +284,16 @@ Cache của Next.js ở Sprint 1:
 | `flashmart_chaos_fault_enabled` | gauge | fault | mọi service (Sprint 1 chỉ payment-mock có công tắc, nên chỉ payment-mock có series) |
 | Metrics mặc định của Node.js (event loop lag, heap, GC) | nhiều loại | | mọi service |
 
-k6 (S1-12) có thêm hai metric riêng, hiện chỉ nằm trong summary của k6, chưa vào Prometheus: `flashmart_journeys_completed` (counter, số lượt mua hàng đủ bước) và `flashmart_payment_confirmation` (trend, mili giây, từ lúc trả lời hoàn tất thanh toán tới lúc `GET /api/orders/:id` thấy `paid`, đo phía client). Metric thứ hai khác `flashmart_payment_confirmation_seconds` của api.
+Metric của k6 vào Prometheus qua remote write (S4-11, output `experimental-prometheus-rw`; Prometheus bật `--web.enable-remote-write-receiver`). Output này tự thêm tiền tố `k6_`, thêm `_total` cho counter, thêm tên phép thống kê cho trend (`_p95`, `_max`) và đổi trend thời gian sang giây; nên tên trong k6 đặt sao cho tên trong Prometheus theo mục 7.1, chỉ khác tiền tố `k6_` (không tắt được). Label `env`, `service` do kịch bản gắn (tag của test), vì remote write không qua scrape. Tag `url` bị tắt (`systemTags`) vì chứa id.
+
+| Metric trong Prometheus | Loại | Label | Nguồn |
+|---|---|---|---|
+| `k6_flashmart_journeys_completed_total` | counter | | `smoke.js`, `baseline.js` (số lượt mua hàng đủ bước) |
+| `k6_flashmart_client_payment_confirmation_seconds_p95` | gauge (trend) | | k6, từ lúc trả lời hoàn tất thanh toán tới lúc `GET /api/orders/:id` thấy `paid`, đo phía client (trước S4-11 tên là `flashmart_payment_confirmation`, mili giây). Khác `flashmart_payment_confirmation_seconds` của api |
+| `k6_flashmart_synthetic_checkouts_total` | counter | result (success, failure) | `synthetic-checkout.js` |
+| `k6_flashmart_synthetic_step_failures_total` | counter | step (products, product, order, payment_page, pay, paid, ...) | `synthetic-checkout.js` |
+| `k6_flashmart_synthetic_checkout_consecutive_failures` | gauge | | `synthetic-checkout.js` (số lần chạy liền nhau thất bại, tính cả lần này; alert SyntheticCheckoutFailing ở 2) |
+| `k6_flashmart_synthetic_checkout_duration_seconds_p95`, `_max` | gauge (trend) | | `synthetic-checkout.js` (cả hành trình) |
 
 ### 7.3 Log
 
