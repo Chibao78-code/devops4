@@ -79,3 +79,22 @@ describe('api configuration of S1-08 (spec section 2.1)', () => {
     assert.doesNotMatch(found.join('\n'), /192\.0\.2\.55|x-real-ip/);
   });
 });
+
+describe('STOCK_GATE_* (GD-1 action item)', () => {
+  it('keeps the Redis stock gate off unless STOCK_GATE_ENABLED=true', () => {
+    const off = loadConfig(apiEnv, required);
+    assert.equal(off.STOCK_GATE_ENABLED, false);
+    assert.equal(off.STOCK_GATE_TTL_SECONDS, 30);
+    const on = loadConfig(apiEnv, {
+      ...required,
+      STOCK_GATE_ENABLED: 'true',
+      STOCK_GATE_TTL_SECONDS: '5',
+    });
+    assert.equal(on.STOCK_GATE_ENABLED, true);
+    assert.equal(on.STOCK_GATE_TTL_SECONDS, 5);
+    assert.deepEqual(
+      problems({ STOCK_GATE_TTL_SECONDS: '0' }).map((problem) => problem.split(':')[0]),
+      ['STOCK_GATE_TTL_SECONDS'],
+    );
+  });
+});

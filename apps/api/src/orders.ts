@@ -20,6 +20,7 @@ import { HttpError } from './http.ts';
 import type { ApiMetrics } from './metrics.ts';
 import { PaymentProviderError, type PaymentClient } from './payment-client.ts';
 import { rateLimitedError, type RateLimits } from './rate-limit.ts';
+import type { StockGate } from './stock-gate.ts';
 
 export const ORDER_TTL_MINUTES = 15;
 export const MAX_ITEMS = 10;
@@ -86,6 +87,8 @@ export interface OrdersDeps {
   limits: Pick<RateLimits, 'checkOrder'>;
   /** Chaos switch `oversell` (src/chaos.ts); absent or off: the conditional UPDATE above. */
   chaos?: Pick<ApiChaos, 'oversell'>;
+  /** GD-1 action item: Redis stock pre-check (src/stock-gate.ts), set when STOCK_GATE_ENABLED=true. */
+  stockGate?: Pick<StockGate, 'reserve'>;
 }
 
 export class Orders {
@@ -139,91 +142,105 @@ export class Orders {
     const items = [...request.items].sort((a, b) => a.product_id.localeCompare(b.product_id));
     const ids = items.map((item) => item.product_id);
 
-    const order = await db.transaction(async (tx) => {
-      const prices = await metrics.timeQuery('get_order_products', () =>
-        tx
-          .select({ id: products.id, priceVnd: products.priceVnd })
-          .from(products)
-          .where(inArray(products.id, ids)),
-      );
-      if (prices.length !== ids.length) {
-        throw this.reject('invalid', 400, 'unknown_product');
-      }
-      const sales = await metrics.timeQuery('get_active_flash_sales', () =>
-        tx
-          .select()
-          .from(flashSales)
-          .where(
-            and(
-              inArray(flashSales.productId, ids),
-              lte(flashSales.startsAt, sql`now()`),
-              gt(flashSales.endsAt, sql`now()`),
+    // GD-1 action item: turn the order away before any transaction when Redis already counts no
+    // stock. The database still decides every order the gate lets through.
+    const gate = await this.#deps.stockGate?.reserve(items);
+    if (gate?.result === 'reject') {
+      throw this.reject('out_of_stock', 409, 'out_of_stock', { product_id: gate.productId });
+    }
+
+    let order: { id: string; totalVnd: number; expiresAt: Date };
+    try {
+      order = await db.transaction(async (tx) => {
+        const prices = await metrics.timeQuery('get_order_products', () =>
+          tx
+            .select({ id: products.id, priceVnd: products.priceVnd })
+            .from(products)
+            .where(inArray(products.id, ids)),
+        );
+        if (prices.length !== ids.length) {
+          throw this.reject('invalid', 400, 'unknown_product');
+        }
+        const sales = await metrics.timeQuery('get_active_flash_sales', () =>
+          tx
+            .select()
+            .from(flashSales)
+            .where(
+              and(
+                inArray(flashSales.productId, ids),
+                lte(flashSales.startsAt, sql`now()`),
+                gt(flashSales.endsAt, sql`now()`),
+              ),
             ),
+        );
+
+        const lines = items.map((item) => {
+          const sale = sales.find((s) => s.productId === item.product_id);
+          if (sale !== undefined && item.quantity > sale.perOrderLimit) {
+            throw this.reject('invalid', 400, 'quantity_over_limit', {
+              product_id: item.product_id,
+              per_order_limit: sale.perOrderLimit,
+            });
+          }
+          const price = prices.find((p) => p.id === item.product_id)?.priceVnd ?? 0;
+          return { ...item, unitPriceVnd: sale?.salePriceVnd ?? price };
+        });
+
+        for (const line of lines) {
+          const reserved =
+            this.#deps.chaos?.oversell() === true
+              ? await this.#reserveWithoutCondition(tx, line)
+              : await metrics.timeQuery('reserve_stock', () =>
+                  tx
+                    .update(inventory)
+                    .set({
+                      available: sql`${inventory.available} - ${line.quantity}`,
+                      updatedAt: sql`now()`,
+                    })
+                    .where(
+                      and(
+                        eq(inventory.productId, line.product_id),
+                        gte(inventory.available, line.quantity),
+                      ),
+                    )
+                    .returning({ productId: inventory.productId }),
+                );
+          if (reserved.length === 0) {
+            // Throwing rolls back the stock already reserved for earlier lines of this order.
+            throw this.reject('out_of_stock', 409, 'out_of_stock', { product_id: line.product_id });
+          }
+        }
+
+        const totalVnd = lines.reduce((sum, line) => sum + line.unitPriceVnd * line.quantity, 0);
+        const [created] = await metrics.timeQuery('insert_order', () =>
+          tx
+            .insert(orders)
+            .values({
+              totalVnd,
+              customerRef: request.customer_ref,
+              requestId: currentRequestId() ?? null,
+              expiresAt: sql`now() + make_interval(mins => ${ORDER_TTL_MINUTES})`,
+            })
+            .returning({ id: orders.id, totalVnd: orders.totalVnd, expiresAt: orders.expiresAt }),
+        );
+        if (created === undefined) throw new Error('INSERT INTO orders returned no row');
+        await metrics.timeQuery('insert_order_items', () =>
+          tx.insert(orderItems).values(
+            lines.map((line) => ({
+              orderId: created.id,
+              productId: line.product_id,
+              quantity: line.quantity,
+              unitPriceVnd: line.unitPriceVnd,
+            })),
           ),
-      );
-
-      const lines = items.map((item) => {
-        const sale = sales.find((s) => s.productId === item.product_id);
-        if (sale !== undefined && item.quantity > sale.perOrderLimit) {
-          throw this.reject('invalid', 400, 'quantity_over_limit', {
-            product_id: item.product_id,
-            per_order_limit: sale.perOrderLimit,
-          });
-        }
-        const price = prices.find((p) => p.id === item.product_id)?.priceVnd ?? 0;
-        return { ...item, unitPriceVnd: sale?.salePriceVnd ?? price };
+        );
+        return created;
       });
-
-      for (const line of lines) {
-        const reserved =
-          this.#deps.chaos?.oversell() === true
-            ? await this.#reserveWithoutCondition(tx, line)
-            : await metrics.timeQuery('reserve_stock', () =>
-                tx
-                  .update(inventory)
-                  .set({
-                    available: sql`${inventory.available} - ${line.quantity}`,
-                    updatedAt: sql`now()`,
-                  })
-                  .where(
-                    and(
-                      eq(inventory.productId, line.product_id),
-                      gte(inventory.available, line.quantity),
-                    ),
-                  )
-                  .returning({ productId: inventory.productId }),
-              );
-        if (reserved.length === 0) {
-          // Throwing rolls back the stock already reserved for earlier lines of this order.
-          throw this.reject('out_of_stock', 409, 'out_of_stock', { product_id: line.product_id });
-        }
-      }
-
-      const totalVnd = lines.reduce((sum, line) => sum + line.unitPriceVnd * line.quantity, 0);
-      const [created] = await metrics.timeQuery('insert_order', () =>
-        tx
-          .insert(orders)
-          .values({
-            totalVnd,
-            customerRef: request.customer_ref,
-            requestId: currentRequestId() ?? null,
-            expiresAt: sql`now() + make_interval(mins => ${ORDER_TTL_MINUTES})`,
-          })
-          .returning({ id: orders.id, totalVnd: orders.totalVnd, expiresAt: orders.expiresAt }),
-      );
-      if (created === undefined) throw new Error('INSERT INTO orders returned no row');
-      await metrics.timeQuery('insert_order_items', () =>
-        tx.insert(orderItems).values(
-          lines.map((line) => ({
-            orderId: created.id,
-            productId: line.product_id,
-            quantity: line.quantity,
-            unitPriceVnd: line.unitPriceVnd,
-          })),
-        ),
-      );
-      return created;
-    });
+    } catch (err) {
+      // Nothing was reserved in the database: give the units back to the gate.
+      if (gate?.result === 'pass') await gate.release();
+      throw err;
+    }
 
     metrics.ordersCreated.inc();
     logger.info(

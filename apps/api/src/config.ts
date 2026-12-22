@@ -51,6 +51,10 @@ export const apiEnv = baseEnv.extend({
   CLIENT_IP_HEADER: z.enum(CLIENT_IP_HEADERS).default('x-forwarded-for'),
   /** Set by the game day images only (build argument, src/chaos-variant.ts); unset everywhere else. */
   CHAOS_VARIANT: z.enum(CHAOS_VARIANTS).optional(),
+  /** GD-1 action item: Redis stock pre-check before checkout (src/stock-gate.ts). Off by default. */
+  STOCK_GATE_ENABLED: z.stringbool().default(false),
+  /** How long a gate count lives before it is seeded again from inventory.available. */
+  STOCK_GATE_TTL_SECONDS: count(1, 3_600).default(30),
 });
 
 export type ApiConfig = z.output<typeof apiEnv>;

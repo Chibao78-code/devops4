@@ -29,6 +29,7 @@ import { PaymentClient } from './payment-client.ts';
 import { Payments } from './payments.ts';
 import { RateLimits } from './rate-limit.ts';
 import { closeRedis, createRedis } from './redis.ts';
+import { StockGate } from './stock-gate.ts';
 
 const config = loadConfigOrExit(apiEnv, 'api');
 const logger = createLogger({
@@ -75,6 +76,17 @@ const limits = new RateLimits({
   },
 });
 
+// GD-1 action item: Redis stock pre-check before checkout, off unless STOCK_GATE_ENABLED=true.
+const stockGate = config.STOCK_GATE_ENABLED
+  ? new StockGate({
+      redis,
+      db,
+      metrics: apiMetrics,
+      logger,
+      ttlSeconds: config.STOCK_GATE_TTL_SECONDS,
+    })
+  : undefined;
+
 const health = new Health({
   postgres: () => pool.query('SELECT 1'),
   redis: () => redis.ping(),
@@ -96,6 +108,7 @@ const app = createApp({
     jobs,
     limits,
     chaos: apiChaos,
+    ...(stockGate === undefined ? {} : { stockGate }),
   }),
   payments: new Payments({
     db,

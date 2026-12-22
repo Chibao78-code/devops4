@@ -127,8 +127,18 @@ export function createApiMetrics(registry: Registry, pool: Pool) {
     },
   });
 
+  // GD-1 action item (src/stock-gate.ts); every result starts at 0 so rate() sees the first one.
+  const stockGateDecisions = new Counter({
+    name: 'flashmart_stock_gate_decisions_total',
+    help: 'Redis stock pre-checks before checkout: pass (on to the database), reject (409 without a transaction), bypass (unknown product) or error (Redis failed); the database decides after pass, bypass and error.',
+    labelNames: ['result'],
+    registers,
+  });
+  for (const result of ['pass', 'reject', 'bypass', 'error']) stockGateDecisions.inc({ result }, 0);
+
   return {
     cacheRequests,
+    stockGateDecisions,
     ordersCreated,
     checkoutRejected,
     paymentCallbacks,

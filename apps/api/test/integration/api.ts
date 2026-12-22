@@ -40,6 +40,7 @@ import { Orders } from '../../src/orders.ts';
 import { PaymentClient } from '../../src/payment-client.ts';
 import { Payments } from '../../src/payments.ts';
 import { RateLimits, type RateLimitConfig } from '../../src/rate-limit.ts';
+import { StockGate } from '../../src/stock-gate.ts';
 import { closeRedis, createRedis, redisReady } from '../../src/redis.ts';
 import {
   createDatabaseIfMissing,
@@ -143,6 +144,8 @@ export interface StartOptions {
     /** CHAOS_VARIANT of a game day image (src/chaos-variant.ts). */
     variant?: ChaosVariant;
   };
+  /** STOCK_GATE_ENABLED=true with this TTL (GD-1 action item, src/stock-gate.ts). */
+  stockGate?: { ttlSeconds: number };
 }
 
 /** CHAOS_TOKEN of the test api: a fixture, not a real secret. */
@@ -184,6 +187,16 @@ export async function startApi(options: StartOptions = {}): Promise<TestApi> {
         }),
   });
   const db = createDatabase(pool);
+  const stockGate =
+    options.stockGate === undefined
+      ? undefined
+      : new StockGate({
+          redis,
+          db,
+          metrics: apiMetrics,
+          logger,
+          ttlSeconds: options.stockGate.ttlSeconds,
+        });
   const limits = new RateLimits({
     redis,
     metrics: apiMetrics,
@@ -208,6 +221,7 @@ export async function startApi(options: StartOptions = {}): Promise<TestApi> {
       jobs,
       limits,
       chaos: apiChaos,
+      ...(stockGate === undefined ? {} : { stockGate }),
     }),
     payments: new Payments({
       db,
