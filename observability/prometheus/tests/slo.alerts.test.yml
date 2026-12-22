@@ -1,0 +1,173 @@
+# promtool test rules observability/prometheus/tests/slo.alerts.test.yml (plan S4-02, S4-04)
+# Burn-rate windows and alerts on synthetic api traffic. One step is 1 minute; the burn rates are
+# rounded to 0.001 because the windows add up float rates.
+rule_files:
+  - ../rules/slo.rules.yml
+  - ../rules/slo.alerts.yml
+
+evaluation_interval: 30s
+
+tests:
+  # 20% of POST /api/orders answer 500: burn rate 20 against a 1% budget, in every window.
+  - name: checkout burns fast, then slow
+    interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{env="local",service="api",job="api",instance="api:9402",method="POST",route="/api/orders",status_code="201"}'
+        values: '0+8x120'
+      - series: 'http_server_request_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",method="POST",route="/api/orders",status_code="201",le="1.0"}'
+        values: '0+8x120'
+      - series: 'http_server_request_duration_seconds_count{env="local",service="api",job="api",instance="api:9402",method="POST",route="/api/orders",status_code="500"}'
+        values: '0+2x120'
+      - series: 'http_server_request_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",method="POST",route="/api/orders",status_code="500",le="1.0"}'
+        values: '0+2x120'
+    promql_expr_test:
+      - expr: round(slo:burn_rate:ratio_rate5m, 0.001)
+        eval_time: 10m
+        exp_samples:
+          - labels: '{env="local",slo="checkout_availability"}'
+            value: 20
+          - labels: '{env="local",slo="checkout_latency"}'
+            value: 0
+      - expr: round(slo:burn_rate:ratio_rate1h{slo="checkout_availability"}, 0.001)
+        eval_time: 90m
+        exp_samples:
+          - labels: '{env="local",slo="checkout_availability"}'
+            value: 20
+      - expr: round(slo:sli_error:ratio_rate6h{slo="checkout_availability"}, 0.001)
+        eval_time: 90m
+        exp_samples:
+          - labels: '{env="local",slo="checkout_availability"}'
+            value: 0.2
+      # Budget left: 1 - 20 = -19 (19 budgets overspent). The group runs every 5 minutes.
+      - expr: round(slo:error_budget_remaining:ratio_rate30d, 0.001)
+        eval_time: 90m
+        exp_samples:
+          - labels: '{env="local",slo="checkout_availability"}'
+            value: -19
+          - labels: '{env="local",slo="checkout_latency"}'
+            value: 1
+    alert_rule_test:
+      # The fast alert needs 2 minutes of "for"; the slow one 15.
+      - eval_time: 10m
+        alertname: CheckoutErrorBudgetBurnFast
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: api
+              layer: app
+              env: local
+              slo: checkout_availability
+            exp_annotations:
+              summary: 'Checkout burns its error budget 14.4 times too fast (checkout_availability)'
+              description: 'Burn rate 20.0 over 1 hour and above 14.4 over 5 minutes for POST /api/orders: 2% of the 30 day budget of checkout_availability is gone in an hour.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/CheckoutErrorBudgetBurnFast.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-slo?var-env=local'
+      - eval_time: 10m
+        alertname: CheckoutErrorBudgetBurnSlow
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: CheckoutErrorBudgetBurnSlow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: api
+              layer: app
+              env: local
+              slo: checkout_availability
+            exp_annotations:
+              summary: 'Checkout burns its error budget 6 times too fast (checkout_availability)'
+              description: 'Burn rate 20.0 over 6 hours and above 6 over 30 minutes for POST /api/orders: 5% of the 30 day budget of checkout_availability is gone in 6 hours.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/CheckoutErrorBudgetBurnSlow.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-slo?var-env=local'
+      # Checkout traffic does not touch the browse alerts.
+      - eval_time: 30m
+        alertname: BrowseErrorBudgetBurnFast
+        exp_alerts: []
+
+  # 5% of orders fail: burn rate 5, below both thresholds (6 and 14.4).
+  - name: checkout inside its budget does not alert
+    interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{env="local",service="api",job="api",instance="api:9402",method="POST",route="/api/orders",status_code="201"}'
+        values: '0+19x120'
+      - series: 'http_server_request_duration_seconds_count{env="local",service="api",job="api",instance="api:9402",method="POST",route="/api/orders",status_code="500"}'
+        values: '0+1x120'
+    promql_expr_test:
+      - expr: round(slo:burn_rate:ratio_rate1h{slo="checkout_availability"}, 0.001)
+        eval_time: 60m
+        exp_samples:
+          - labels: '{env="local",slo="checkout_availability"}'
+            value: 5
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: CheckoutErrorBudgetBurnFast
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: CheckoutErrorBudgetBurnSlow
+        exp_alerts: []
+
+  # Half of the orders fail for 40 minutes, then none: the fast alert fires, and resolves once the
+  # 5 minute window is clean although the 1 hour window still burns at 40.
+  - name: fast burn resolves when the errors stop
+    interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{env="local",service="api",job="api",instance="api:9402",method="POST",route="/api/orders",status_code="201"}'
+        values: '0+10x80'
+      - series: 'http_server_request_duration_seconds_count{env="local",service="api",job="api",instance="api:9402",method="POST",route="/api/orders",status_code="500"}'
+        values: '0+10x40 400+0x40'
+    promql_expr_test:
+      - expr: round(slo:burn_rate:ratio_rate5m{slo="checkout_availability"}, 0.001)
+        eval_time: 50m
+        exp_samples:
+          - labels: '{env="local",slo="checkout_availability"}'
+            value: 0
+      - expr: round(slo:burn_rate:ratio_rate1h{slo="checkout_availability"})
+        eval_time: 50m
+        exp_samples:
+          - labels: '{env="local",slo="checkout_availability"}'
+            value: 45
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: CheckoutErrorBudgetBurnFast
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: api
+              layer: app
+              env: local
+              slo: checkout_availability
+            exp_annotations:
+              summary: 'Checkout burns its error budget 14.4 times too fast (checkout_availability)'
+              description: 'Burn rate 50.0 over 1 hour and above 14.4 over 5 minutes for POST /api/orders: 2% of the 30 day budget of checkout_availability is gone in an hour.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/CheckoutErrorBudgetBurnFast.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-slo?var-env=local'
+      - eval_time: 50m
+        alertname: CheckoutErrorBudgetBurnFast
+        exp_alerts: []
+
+  # 80% of product reads take longer than 250 ms (burn 16 against 5%); no 5xx at all.
+  - name: browse latency burns fast, availability does not
+    interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{env="local",service="api",job="api",instance="api:9402",method="GET",route="/api/public/products/:id",status_code="200"}'
+        values: '0+10x60'
+      - series: 'http_server_request_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",method="GET",route="/api/public/products/:id",status_code="200",le="0.25"}'
+        values: '0+2x60'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: BrowseErrorBudgetBurnFast
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: api
+              layer: app
+              env: local
+              slo: browse_latency
+            exp_annotations:
+              summary: 'Browsing burns its error budget 14.4 times too fast (browse_latency)'
+              description: 'Burn rate 16.0 over 1 hour and above 14.4 over 5 minutes: 2% of the 30 day budget of browse_latency is gone in an hour.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/BrowseErrorBudgetBurnFast.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-slo?var-env=local'
+      - eval_time: 15m
+        alertname: CheckoutErrorBudgetBurnFast
+        exp_alerts: []
