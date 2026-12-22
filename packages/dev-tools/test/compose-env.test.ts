@@ -3,15 +3,25 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import {
   caddyfileEnv,
+  combinedEnv,
   composeEnvProblems,
   dockerfileEnv,
+  documentedEnv,
   envFileKeys,
   interpolations,
+  provisioningEnv,
   schemaEnv,
   type ComposeEnvInput,
   type EnvReader,
 } from '../src/compose-env.ts';
-import { APP_READERS, COMPOSE_FILE, repoComposeEnvProblems } from '../src/repo-compose-env.ts';
+import {
+  APP_READERS,
+  COMPOSE_FILE,
+  GRAFANA_PROVISIONING,
+  IMAGE_READERS,
+  grafanaReader,
+  repoComposeEnvProblems,
+} from '../src/repo-compose-env.ts';
 import { parseYamlSubset } from '../src/yaml-subset.ts';
 
 const root = new URL('../../../', import.meta.url);
@@ -77,6 +87,66 @@ describe('compose.yaml of this repository', () => {
     );
     assert.deepEqual(problems, [
       'caddy: compose.yaml sets WEB_UPSTREAMS, which deploy/caddy/Caddyfile does not read',
+    ]);
+  });
+
+  it('knows what the configured official images require', () => {
+    const required = Object.fromEntries(
+      [['grafana', grafanaReader(root)] as const, ...Object.entries(IMAGE_READERS)].map(
+        ([service, reader]) => [service, [...reader.required].sort()],
+      ),
+    );
+    assert.deepEqual(required, {
+      // The provisioning files read GRAFANA_DASHBOARDS_PATH and PROMETHEUS_URL.
+      grafana: ['GF_SECURITY_ADMIN_PASSWORD', 'GRAFANA_DASHBOARDS_PATH', 'PROMETHEUS_URL'],
+      prometheus: [],
+      'node-exporter': [],
+      cadvisor: [],
+      'postgres-exporter': ['DATA_SOURCE_PASS', 'DATA_SOURCE_URI', 'DATA_SOURCE_USER'],
+      'redis-exporter': ['REDIS_ADDR'],
+    });
+  });
+
+  it('fails when Grafana does not get a variable of its provisioning files', () => {
+    const problems = repoComposeEnvProblems(
+      root,
+      composeVariant('      PROMETHEUS_URL: http://prometheus:9090\n', ''),
+    );
+    assert.deepEqual(problems, [
+      `grafana: Grafana 13.3.3 settings (conf/defaults.ini) and ${GRAFANA_PROVISIONING} requires ` +
+        'PROMETHEUS_URL, but compose.yaml does not set it',
+    ]);
+  });
+
+  it('fails when an image gets a variable its documentation does not list', () => {
+    const problems = repoComposeEnvProblems(
+      root,
+      composeVariant(
+        '      DATA_SOURCE_PASS: ${POSTGRES_PASSWORD',
+        '      DATA_SOURCE_PASSWORD: ${POSTGRES_PASSWORD',
+      ).replace(
+        '    image: prom/prometheus:v3.17.0\n',
+        '    image: prom/prometheus:v3.17.0\n    environment:\n      TZ: UTC\n',
+      ),
+    );
+    assert.deepEqual(problems, [
+      'prometheus: compose.yaml sets TZ, which prom/prometheus v3.17.0 (flags and prometheus.yml only) does not read',
+      'postgres-exporter: compose.yaml sets DATA_SOURCE_PASSWORD, which postgres_exporter v0.21.1 (README, --help) does not read',
+      'postgres-exporter: postgres_exporter v0.21.1 (README, --help) requires DATA_SOURCE_PASS, but compose.yaml does not set it',
+    ]);
+  });
+
+  it('fails when Grafana gets a setting that is not in the pinned defaults.ini list', () => {
+    const problems = repoComposeEnvProblems(
+      root,
+      composeVariant(
+        "      GF_USERS_ALLOW_SIGN_UP: 'false'\n",
+        "      GF_USERS_ALLOW_SIGNUP: 'false'\n",
+      ),
+    );
+    assert.deepEqual(problems, [
+      `grafana: compose.yaml sets GF_USERS_ALLOW_SIGNUP, which Grafana 13.3.3 settings ` +
+        `(conf/defaults.ini) and ${GRAFANA_PROVISIONING} does not read`,
     ]);
   });
 });
@@ -163,6 +233,30 @@ describe('envFileKeys, caddyfileEnv, dockerfileEnv, schemaEnv', () => {
     };
     const reader = schemaEnv('app', { shape: { A: accepts, B: refusesUndefined } }, ['EXTRA']);
     assert.deepEqual(reader, { name: 'app', reads: ['A', 'B', 'EXTRA'], required: ['B'] });
+  });
+
+  it('reads the placeholders of Grafana provisioning files, all required', () => {
+    const files = [
+      '# ${IN_A_COMMENT} is not read\nurl: ${PROMETHEUS_URL}\npath: $DASHBOARDS\n',
+      'password: $$literal\nurl: http://${HOST}:${PORT}/\n',
+    ];
+    const reader = provisioningEnv('provisioning', files);
+    assert.deepEqual(reader.reads, ['PROMETHEUS_URL', 'DASHBOARDS', 'HOST', 'PORT']);
+    assert.deepEqual(reader.required, reader.reads);
+  });
+
+  it('combines documented variables with the ones of configuration files', () => {
+    const documented = documentedEnv('image', ['A', 'B'], ['C']);
+    assert.deepEqual(documented, { name: 'image', reads: ['A', 'B', 'C'], required: ['C'] });
+    const combined = combinedEnv('both', [
+      documented,
+      { name: 'files', reads: ['C', 'D'], required: ['D'] },
+    ]);
+    assert.deepEqual(combined, {
+      name: 'both',
+      reads: ['A', 'B', 'C', 'D'],
+      required: ['C', 'D'],
+    });
   });
 });
 

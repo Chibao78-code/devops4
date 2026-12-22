@@ -1,9 +1,10 @@
 // The Compose environment check (compose-env.ts) wired to this repository: compose.yaml, .env.example,
-// the Dockerfiles compose.yaml builds, the Caddyfile and the zod schemas of the apps. Shared by
+// the Dockerfiles compose.yaml builds, the Caddyfile, the Grafana provisioning files, the zod schemas
+// of the apps and the documented variables of the official images we configure. Shared by
 // check-compose-env.ts (npm run check:compose-env) and the unit test, so both check the same thing.
 // The schemas are imported, not parsed as text: a new variable in an app's config.ts is checked as
 // soon as it is written.
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { apiEnv } from '../../../apps/api/src/config.ts';
 import { seedEnv } from '../../../apps/api/src/db/seed.ts';
 import { paymentMockEnv } from '../../../apps/payment-mock/src/config.ts';
@@ -11,9 +12,12 @@ import { webEnv } from '../../../apps/web/src/server/config.ts';
 import { workerEnv } from '../../../apps/worker/src/config.ts';
 import {
   caddyfileEnv,
+  combinedEnv,
   composeEnvProblems,
   dockerfileEnv,
+  documentedEnv,
   envFileKeys,
+  provisioningEnv,
   schemaEnv,
   type ComposeEnvInput,
   type EnvReader,
@@ -24,6 +28,7 @@ import { isYamlMap, parseYamlSubset } from './yaml-subset.ts';
 export const COMPOSE_FILE = 'deploy/compose/compose.yaml';
 export const ENV_EXAMPLE = '.env.example';
 export const CADDYFILE = 'deploy/caddy/Caddyfile';
+export const GRAFANA_PROVISIONING = 'observability/grafana/provisioning/';
 
 /** What reads the environment of each service built from this repository. */
 export const APP_READERS: Readonly<Record<string, EnvReader>> = {
@@ -39,6 +44,72 @@ export const APP_READERS: Readonly<Record<string, EnvReader>> = {
 
 /** Official images whose variables their own documentation describes. */
 export const THIRD_PARTY_SERVICES = ['postgres', 'redis', 'mailpit'];
+
+/**
+ * Grafana settings compose.yaml may set, `GF_<SECTION>_<KEY>`: each is a key of conf/defaults.ini of
+ * the pinned Grafana (13.3.3, checked on 22/12/2026). Add a setting here before compose.yaml sets it.
+ */
+export const GRAFANA_SETTINGS = [
+  'GF_SECURITY_ADMIN_USER',
+  'GF_SECURITY_ADMIN_PASSWORD',
+  'GF_AUTH_ANONYMOUS_ENABLED',
+  'GF_USERS_ALLOW_SIGN_UP',
+  'GF_ANALYTICS_REPORTING_ENABLED',
+  'GF_ANALYTICS_CHECK_FOR_UPDATES',
+  'GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES',
+  'GF_NEWS_NEWS_FEED_ENABLED',
+];
+
+/**
+ * Official images of the observability profile that read no file of ours, by service: what the pinned
+ * version documents (docs/versions.md) and compose.yaml may set. A variable compose.yaml sets that is
+ * not listed is reported, so a typo cannot pass; add a documented one here before using it.
+ */
+export const IMAGE_READERS: Readonly<Record<string, EnvReader>> = {
+  // Configured by flags and prometheus.yml; Prometheus reads no variable.
+  prometheus: documentedEnv('prom/prometheus v3.17.0 (flags and prometheus.yml only)', []),
+  'node-exporter': documentedEnv('prom/node-exporter v1.13.1 (flags only)', []),
+  cadvisor: documentedEnv('cAdvisor v0.61.1 (flags only)', []),
+  // README and --help of 0.21.1. This setup uses the URI, user and password form of the data source.
+  'postgres-exporter': documentedEnv(
+    'postgres_exporter v0.21.1 (README, --help)',
+    [
+      'DATA_SOURCE_NAME',
+      'DATA_SOURCE_URI_FILE',
+      'DATA_SOURCE_USER_FILE',
+      'DATA_SOURCE_PASS_FILE',
+      'PG_EXPORTER_DISABLE_DEFAULT_METRICS',
+      'PG_EXPORTER_METRIC_PREFIX',
+    ],
+    ['DATA_SOURCE_URI', 'DATA_SOURCE_USER', 'DATA_SOURCE_PASS'],
+  ),
+  // README of v1.100.0. Its default address, localhost:6379, is never Redis inside a container.
+  'redis-exporter': documentedEnv(
+    'redis_exporter v1.100.0 (README)',
+    ['REDIS_USER', 'REDIS_PASSWORD', 'REDIS_PASSWORD_FILE'],
+    ['REDIS_ADDR'],
+  ),
+};
+
+/** The text of every Grafana provisioning file (YAML), in path order. */
+function provisioningTexts(root: URL): string[] {
+  const dir = new URL(GRAFANA_PROVISIONING, root);
+  return readdirSync(dir, { recursive: true, encoding: 'utf8' })
+    .filter((path) => /\.ya?ml$/.test(path))
+    .sort()
+    .map((path) => readFileSync(new URL(path.replace(/\\/g, '/'), dir), 'utf8'));
+}
+
+/**
+ * Grafana: its settings, plus the variables of the provisioning files mounted into it. The entrypoint
+ * in compose.yaml stops when GF_SECURITY_ADMIN_PASSWORD is empty (Grafana would start as admin/admin).
+ */
+export function grafanaReader(root: URL): EnvReader {
+  return combinedEnv(`Grafana 13.3.3 settings (conf/defaults.ini) and ${GRAFANA_PROVISIONING}`, [
+    documentedEnv('settings', GRAFANA_SETTINGS, ['GF_SECURITY_ADMIN_PASSWORD']),
+    provisioningEnv('provisioning', provisioningTexts(root)),
+  ]);
+}
 
 /** Interpolated from the shell or CI, never from .env (compose.yaml header, README). */
 export const SHELL_ONLY_VARIABLES = ['VERSION', 'GIT_SHA'];
@@ -66,6 +137,10 @@ export function repoComposeEnvInput(root: URL, composeText?: string): ComposeEnv
     return { service, reader, imageEnv: dockerfileEnv(dockerfile) };
   });
   rules.push({ service: CADDY_SERVICE, reader: caddyfileEnv(CADDYFILE, read(CADDYFILE)) });
+  rules.push({ service: 'grafana', reader: grafanaReader(root) });
+  for (const [service, reader] of Object.entries(IMAGE_READERS)) {
+    rules.push({ service, reader });
+  }
 
   return {
     compose,
