@@ -4,7 +4,7 @@ Alert rule: `observability/prometheus/rules/` (search `alert: HostDiskWillFillSo
 
 ## Meaning
 
-At the pace of the last hour, a file system has no space left within 4 hours (linear forecast), for 15 minutes.
+At the pace of the last hour, a disk has no space left within 4 hours (linear forecast), for 15 minutes. One alert per disk (labels `env`, `instance`, `device`, D72): a device mounted at several paths fires once; step 1 shows its mount points.
 
 **Impact on buyers:** When full, PostgreSQL stops, Docker cannot write logs, Prometheus and Loki stop storing data.
 

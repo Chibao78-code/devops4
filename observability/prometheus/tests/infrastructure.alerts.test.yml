@@ -90,15 +90,11 @@ tests:
           - exp_labels:
               severity: warning
               env: staging
-              service: node
-              job: node
               instance: app:9100
               device: /dev/root
-              fstype: ext4
-              mountpoint: /
             exp_annotations:
-              summary: 'Disk / of app:9100 fills up within 4 hours'
-              description: 'At the pace of the last hour, / has no space left within 4 hours.'
+              summary: 'Disk /dev/root of app:9100 fills up within 4 hours'
+              description: 'At the pace of the last hour, /dev/root has no space left within 4 hours (one alert for all its mountpoints).'
               runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/HostDiskWillFillSoon.md
               dashboard_url: 'http://localhost:3001/d/flashmart-infrastructure?var-env=staging'
 
@@ -126,18 +122,40 @@ tests:
           - exp_labels:
               severity: warning
               env: local
-              service: node
-              job: node
               instance: node-exporter:9100
               device: /dev/sdc
-              fstype: ext4
-              mountpoint: /
             exp_annotations:
-              summary: 'Disk / of node-exporter:9100 fills up within 4 hours'
-              description: 'At the pace of the last hour, / has no space left within 4 hours.'
+              summary: 'Disk /dev/sdc of node-exporter:9100 fills up within 4 hours'
+              description: 'At the pace of the last hour, /dev/sdc has no space left within 4 hours (one alert for all its mountpoints).'
               runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/HostDiskWillFillSoon.md
               dashboard_url: 'http://localhost:3001/d/flashmart-infrastructure?var-env=local'
 
+  # D72: the Docker Desktop data disk /dev/sdd is mounted at three paths (final acceptance, section
+  # 4). It fills up once, so it fires once, not once per mountpoint.
+  - name: HostDiskWillFillSoon fires once for a disk mounted at three paths (D72)
+    interval: 1m
+    input_series:
+      # Same disk, same free space: loses 100 MB a minute with 10 GB left, full in 100 minutes.
+      - series: 'node_filesystem_avail_bytes{env="local",service="node",job="node",instance="node-exporter:9100",device="/dev/sdd",fstype="ext4",mountpoint="/mnt/docker-desktop-disk"}'
+        values: '10000000000-100000000x90'
+      - series: 'node_filesystem_avail_bytes{env="local",service="node",job="node",instance="node-exporter:9100",device="/dev/sdd",fstype="ext4",mountpoint="/parent-distro/mnt/docker-desktop-disk"}'
+        values: '10000000000-100000000x90'
+      - series: 'node_filesystem_avail_bytes{env="local",service="node",job="node",instance="node-exporter:9100",device="/dev/sdd",fstype="ext4",mountpoint="/var/lib"}'
+        values: '10000000000-100000000x90'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: HostDiskWillFillSoon
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              env: local
+              instance: node-exporter:9100
+              device: /dev/sdd
+            exp_annotations:
+              summary: 'Disk /dev/sdd of node-exporter:9100 fills up within 4 hours'
+              description: 'At the pace of the last hour, /dev/sdd has no space left within 4 hours (one alert for all its mountpoints).'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/HostDiskWillFillSoon.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-infrastructure?var-env=local'
   - name: ContainerMemoryNearLimit and ContainerRestarted
     interval: 1m
     input_series:
