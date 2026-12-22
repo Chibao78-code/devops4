@@ -11,9 +11,9 @@ Mỗi file ghi một quyết định kiến trúc: bối cảnh, quyết định
 | [0005](0005-caddy-gateway.md) | Caddy làm cổng vào và origin proxy | Đã chấp nhận | 0 |
 | 0006 | Thu log bằng Alloy vào Loki | Dự kiến | 3 |
 | 0007 | Alertmanager gửi Telegram; Watchdog qua healthchecks.io | Dự kiến | 4 |
-| 0008 | Terraform, state trên S3 với `use_lockfile` | Dự kiến | 5 |
-| 0009 | CloudFront làm CDN, origin kiểm tra header bí mật | Dự kiến | 5 |
-| 0010 | Không mở cổng quản trị ra Internet; truy cập qua SSM | Dự kiến | 5 |
-| 0011 | EC2 Graviton (arm64) và image multi-arch | Dự kiến | 5 |
-| 0012 | Loki lưu dữ liệu trên S3 | Dự kiến | 5 |
-| 0013 | Monitoring chạy một máy (chưa HA) | Dự kiến | 5 |
+| [0008](0008-terraform-state-s3-use-lockfile.md) | Terraform, state trên S3 với `use_lockfile` | Đã chấp nhận | 5 |
+| [0009](0009-cloudfront-origin-secret-header.md) | CloudFront làm CDN, origin kiểm tra header bí mật | Đã chấp nhận | 5 |
+| [0010](0010-no-admin-ports-ssm-only.md) | Không mở cổng quản trị ra Internet; truy cập qua SSM | Đã chấp nhận | 5 |
+| [0011](0011-graviton-arm64-multi-arch-images.md) | EC2 Graviton (arm64) và image multi-arch | Đã chấp nhận | 5 |
+| [0012](0012-loki-storage-s3.md) | Loki lưu dữ liệu trên S3 | Đã chấp nhận | 5 |
+| [0013](0013-single-monitoring-host.md) | Monitoring chạy một máy (chưa HA) | Đã chấp nhận | 5 |
