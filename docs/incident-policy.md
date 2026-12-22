@@ -39,9 +39,9 @@ Trong lab một người có thể kiêm nhiều vai, nhưng phải nói rõ tro
 - **Group alert** (`FlashMart Alerts`): chỉ Alertmanager và healthchecks.io gửi vào. Không thảo luận ở đây.
 - **Group sự cố** (`FlashMart Incidents`): tạo như group alert (`docs/setup/alert-channels.md` mục 2), thêm mọi người có vai trò ở mục 2. Mỗi sự cố một tin gốc, mọi trao đổi trả lời vào tin đó.
 - **Leo thang khi không ai nhận:** alert `critical` không có ai nhận trong **15 phút** (không có tin "nhận" trong group alert, Alertmanager vẫn firing):
-  1. phút 15: người trực phụ (hoặc developer của service) gọi điện cho product owner;
+  1. phút 15: người trực phụ (hoặc developer của service) leo thang **trong chính group sự cố Telegram** (`FlashMart Incidents`): trả lời vào tin gốc của sự cố và @mention owner (product owner / CTO) (TL quyết định D52; owner tạo username Telegram và bật thông báo cho group này, task U-08). Không có kênh leo thang thứ hai;
   2. phút 30: product owner tự làm IC và chọn rollback về bản trước nếu sự cố bắt đầu sau một deploy;
-  3. Alertmanager nhắc lại mỗi 1 giờ (critical), 4 giờ (warning) cho tới khi resolved.
+  3. Alertmanager nhắc lại mỗi 1 giờ (critical), 4 giờ (warning) cho tới khi resolved. Route critical có `group_interval: 1m` (D52), nên tin RESOLVED tới group alert trong khoảng 1 phút sau khi sự cố hết (trước đây tới 5 phút).
 - **Mất kênh cảnh báo:** khi healthchecks.io báo heartbeat Watchdog mất hoặc `AlertmanagerNotificationsFailing`, coi là SEV2: trong thời gian đó không alert nào tới được ai, nên kiểm tra dashboard bằng tay mỗi 30 phút cho tới khi sửa xong.
 
 ## 5. Mẫu thông báo
