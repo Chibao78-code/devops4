@@ -546,7 +546,7 @@ describe('the dashboards of this repository', () => {
     f.endsWith('.json'),
   );
 
-  it('are the five dashboards of plan S2-05 and the Logs dashboard of S3-06', () => {
+  it('are the five dashboards of plan S2-05, Logs (S3-06) and Telemetry usage (S3-08)', () => {
     assert.deepEqual(files.sort(), [
       'business.json',
       'dependencies.json',
@@ -554,6 +554,7 @@ describe('the dashboards of this repository', () => {
       'logs.json',
       'meta-monitoring.json',
       'service-overview.json',
+      'telemetry-usage.json',
     ]);
   });
 

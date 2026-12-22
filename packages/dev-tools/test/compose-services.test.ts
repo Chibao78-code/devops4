@@ -158,3 +158,21 @@ describe('Docker log limits (S3-05)', () => {
     });
   }
 });
+
+describe('Loki ingest limits (S3-08)', () => {
+  const config = parseYamlSubset(readFileSync(new URL(LOKI_CONFIG, root), 'utf8'));
+  const limits = isYamlMap(config) ? config['limits_config'] : undefined;
+
+  it('caps the rate, the streams, the labels and the line size', () => {
+    assert.ok(isYamlMap(limits));
+    assert.equal(limits['ingestion_rate_mb'], '4');
+    assert.equal(limits['per_stream_rate_limit'], '1MB');
+    assert.equal(limits['max_global_streams_per_user'], '500');
+    assert.equal(limits['max_line_size'], '256KB');
+    assert.equal(limits['max_line_size_truncate'], 'true');
+    assert.equal(limits['reject_old_samples_max_age'], limits['retention_period']);
+    // The three labels of Alloy (label_keep) fit, with little room for more.
+    const labelLimit = Number(limits['max_label_names_per_series']);
+    assert.ok(labelLimit >= 3 && labelLimit <= 5, String(labelLimit));
+  });
+});

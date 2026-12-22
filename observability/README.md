@@ -16,7 +16,7 @@ Alertmanager and the alerts come in Sprint 4.
 | `prometheus/rules/` | Recording rules: RED, SLI (plan section 7), business, dependencies, infrastructure, meta-monitoring |
 | `prometheus/tests/` | `promtool test rules` unit tests of every rule file |
 | `grafana/provisioning/` | Datasources (uid `prometheus`, and `loki` from S3-06) and the dashboard provider |
-| `grafana/dashboards/` | Service overview, Business, Dependencies, Infrastructure, Meta-monitoring, Logs (S3-06) |
+| `grafana/dashboards/` | Service overview, Business, Dependencies, Infrastructure, Meta-monitoring, Logs (S3-06), Telemetry usage (S3-08) |
 | `external-metrics.json` | Metric names of exporters, Prometheus, Grafana, Caddy and the Node.js runtime that the dashboards may use, with where each was seen |
 
 ## One configuration, three ways to run it
@@ -241,3 +241,19 @@ links: click a point and choose "Logs of <service> in this time range" or "Error
 <service> ...", which opens the Logs dashboard with the same env, service and time range.
 `check:dashboards` checks LogQL queries (stream selectors on `env`, `service`, `container` only)
 and every link between dashboards (the uid and the `var-` names must exist).
+
+## Ingest limits and telemetry usage (S3-08)
+
+`limits_config` of `loki/loki.yaml` refuses what would hurt Loki: 4 MB/s per tenant (bursts of
+8 MB), 1 MB/s per stream (bursts of 4 MB), at most 500 streams, 5 label names per stream, label
+values up to 256 characters, 16 structured metadata entries, lines older than the retention; a
+line over 256 KB is cut to 256 KB. A refused push gets HTTP 400 (labels, age) or 429 (rate,
+streams), and Alloy logs the reason. Checked on the native binary (22/12/2026): a stream with 6
+labels gets 400 "has 6 label names; limit 5", a line 8 days old 400 "timestamp too old", a
+`request_id` label 429 "maximum active stream limit exceeded" at the 500th stream, and a 300 KB
+line is stored as 262144 bytes.
+
+`FlashMart / Telemetry usage` (`grafana/dashboards/telemetry-usage.json`) shows what each service
+costs: series in Prometheus, samples per second and series per scrape job (from the recording rules
+of `meta.rules.yml`), then log bytes and lines in the last 24 hours, bytes per second and streams
+per service (LogQL on Loki). The budgets are in `docs/telemetry-policy.md`.

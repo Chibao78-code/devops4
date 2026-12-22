@@ -50,6 +50,31 @@ compactor:
 
 limits_config:
   retention_period: 168h
+  # Ingest limits (plan S3-08): one service that floods logs, or a release that turns an id into a
+  # label, must be refused at the door instead of filling the disk or the index. Sized for the
+  # local stack and staging (about 15 containers, a few hundred lines per second under k6); the
+  # telemetry usage dashboard shows how far each service is from them.
+  # Whole tenant: 4 MB/s sustained, bursts of 8 MB.
+  ingestion_rate_mb: 4
+  ingestion_burst_size_mb: 8
+  # One stream (one container): 1 MB/s, bursts of 4 MB, so one noisy service cannot use it all.
+  per_stream_rate_limit: 1MB
+  per_stream_rate_limit_burst: 4MB
+  # Streams: env x service x container is a few dozen; 500 leaves room for scaling and stops an id
+  # label (one stream per request) within seconds.
+  max_global_streams_per_user: 500
+  # env, service, container plus room for two, never an open-ended set.
+  max_label_names_per_series: 5
+  max_label_name_length: 64
+  max_label_value_length: 256
+  # A line over 256 KB is a body or a dump, not an event: cut it, keep the start.
+  max_line_size: 256KB
+  max_line_size_truncate: true
+  # request_id, order_id, detected_level and a few more.
+  max_structured_metadata_entries_count: 16
+  # Lines older than the retention are refused.
+  reject_old_samples: true
+  reject_old_samples_max_age: 168h
   # Loki 3 adds a label service_name copied from `service` when this list finds one; the label set
   # stays env, service and container (plan S3-02).
   discover_service_name: []
