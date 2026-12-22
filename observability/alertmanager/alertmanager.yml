@@ -35,7 +35,9 @@ route:
       receiver: healthchecks-heartbeat
       group_wait: 0s
       group_interval: 1m
-      repeat_interval: 1m
+      # Below group_interval: Alertmanager resends at every group_interval tick, so once a minute.
+      # repeat_interval: 1m would send every 2 minutes (the tick falls just before the minute).
+      repeat_interval: 50s
     - matchers: [alertname="AlertmanagerNotificationsFailing"]
       receiver: healthchecks-fail
       group_wait: 0s
