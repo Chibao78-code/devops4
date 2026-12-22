@@ -160,7 +160,7 @@ async function live(url: string): Promise<number> {
   let failures = 0;
   let withData = 0;
   let total = 0;
-  const datasource = [...datasourceUids][0] ?? 'prometheus';
+  const datasource = [...datasourceUids].find((uid) => !lokiUids.has(uid)) ?? 'prometheus';
   for (const dashboard of dashboards) {
     const res = await fetch(`${url}/api/dashboards/uid/${dashboard.uid ?? ''}`, { headers });
     const body = (await res.json()) as { meta?: { provisioned?: boolean; folderTitle?: string } };
@@ -188,11 +188,16 @@ async function live(url: string): Promise<number> {
 
 function defaultValues(text: string): Map<string, string> {
   const dashboard = JSON.parse(text) as {
-    templating?: { list?: { name?: string; current?: { value?: unknown } }[] };
+    templating?: {
+      list?: { name?: string; allValue?: string; current?: { value?: unknown } }[];
+    };
   };
   const values = new Map<string, string>();
   for (const variable of dashboard.templating?.list ?? []) {
-    const value = variable.current?.value;
+    const raw = variable.current?.value;
+    // A multi-value variable on "All" holds ['$__all']: Grafana sends its allValue (Logs dashboard).
+    const value =
+      Array.isArray(raw) && raw.length === 1 && raw[0] === '$__all' ? variable.allValue : raw;
     if (variable.name !== undefined && typeof value === 'string') values.set(variable.name, value);
   }
   return values;
