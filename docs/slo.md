@@ -88,7 +88,7 @@ Browse gồm `browse_availability` và `browse_latency`, checkout gồm `checkou
 - Vì vậy **error budget 30 ngày chỉ mang tính minh hoạ**: vài giờ k6 trong tháng là toàn bộ mẫu số, một game day 30 phút có thể tiêu hết budget của cả tháng. Không dùng số này để đánh giá chất lượng dịch vụ thật.
 - Alert burn-rate cửa sổ ngắn (5 phút và 1 giờ, 30 phút và 6 giờ) vẫn đúng trong từng game day, vì chúng chỉ so tỉ lệ lỗi trong cửa sổ với budget.
 - Synthetic checkout chạy một lượt mỗi 5 phút: quá ít để SLI có ý nghĩa thống kê, nhưng giữ cho dashboard có dữ liệu giữa các lần chạy k6.
-- Prometheus local giữ 7 ngày (monitoring host giữ 15 ngày, architecture.md mục 9.7), nên rule 30 ngày thực chất là "từ khi có dữ liệu, tối đa 7 hoặc 15 ngày". Trên staging cần retention 30 ngày nếu muốn budget 30 ngày đúng nghĩa (câu hỏi cho TL trong báo cáo Sprint 4).
+- Retention của Prometheus (TL quyết định D50): monitoring host giữ **30 ngày** (`observability/prometheus/prometheus.aws.yml`, tối đa 20 GB), nên trên staging rule 30 ngày đúng nghĩa khi host đã chạy đủ 30 ngày. Prometheus local chỉ giữ **7 ngày** (`observability/prometheus/prometheus.yml`, tối đa 2 GB), nên trên máy local rule 30 ngày thực chất là "từ khi có dữ liệu, tối đa 7 ngày".
 - SLO độ mới CDN chờ freshness-exporter (S5-11).
 
 ## 7. Kiểm chứng

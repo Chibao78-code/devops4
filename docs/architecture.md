@@ -440,7 +440,7 @@ Region `ap-southeast-1`, VPC `10.40.0.0/16`, một public subnet, internet gatew
 - Tìm máy staging bằng `ec2_sd_configs` theo tag `Role=app` và `Env=staging`. Mỗi job dùng relabel để chọn cổng.
 - Job: `prometheus`, `alertmanager`, `grafana`, `loki`, `alloy`, `node`, `cadvisor`, `postgres`, `redis`, `caddy`, `web`, `api`, `worker`, `payment-mock`, `blackbox`, `freshness`.
 - blackbox probe: URL CloudFront của trang chủ, trang sản phẩm, `/api/public/products`; `/healthz` của từng service qua cổng nội bộ 94xx.
-- Giữ dữ liệu 15 ngày.
+- Giữ dữ liệu 30 ngày, tối đa 20 GB (TL quyết định D50: bằng cửa sổ SLO 30 ngày); Prometheus local giữ 7 ngày.
 - Mỗi scrape job có `sample_limit` và `label_limit`, để một service sinh quá nhiều series chỉ làm hỏng chính nó.
 - Bật nhận remote write để k6 synthetic đẩy kết quả vào.
 
@@ -448,7 +448,7 @@ Region `ap-southeast-1`, VPC `10.40.0.0/16`, một public subnet, internet gatew
 
 | Dữ liệu | Nơi lưu | Thời gian giữ | Backup |
 |---|---|---|---|
-| Metrics | Disk của monitoring host | 15 ngày | Snapshot EBS hằng ngày, giữ 3 bản |
+| Metrics | Disk của monitoring host | 30 ngày (D50) | Snapshot EBS hằng ngày, giữ 3 bản |
 | Log | S3 (Loki) | 7 ngày, lifecycle của S3 tự xoá | Không cần, đã nằm trên S3 |
 | Database staging | Disk của staging host | | `pg_dump` hằng ngày lên S3, giữ 7 ngày; job gửi heartbeat tới healthchecks.io |
 | Dashboard, alert, hạ tầng | Git | Vĩnh viễn | Chính là repo |
