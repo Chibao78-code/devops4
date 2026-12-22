@@ -1,6 +1,8 @@
 # Alerts on PostgreSQL and Redis (plan S4-03, section 6), from postgres_exporter and redis_exporter.
 # PostgresDown is a root cause: alertmanager.yml inhibits the layer="app" alerts of the same env
 # while it fires (plan section 6, inhibition; drill S4-10).
+# PostgresDown and RedisDown also silence those alerts for 10 minutes after they resolve, in the alert
+# expressions themselves (TL decision D48): see services.alerts.yml and slo.alerts.yml.
 # Tests: observability/prometheus/tests/dependencies.alerts.test.yml.
 groups:
   - name: dependency-alerts

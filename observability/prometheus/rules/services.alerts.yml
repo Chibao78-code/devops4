@@ -2,6 +2,10 @@
 # in observability/alertmanager/alertmanager.yml), runbook_url (docs/runbooks/<alert>.md, checked by
 # npm run check:runbooks) and dashboard_url. Symptoms of the application carry layer="app" and the
 # service they belong to, so ServiceDown of that service and PostgresDown inhibit them.
+# They also end with `unless on (env) max_over_time(ALERTS{alertname=~"PostgresDown|RedisDown"}[10m])`
+# (TL decision D48, BUG-009): inhibition stops with the root cause, but windows still hold the outage,
+# so they stay silent 10 minutes after the dependency recovers (30 minutes for a 30 minute window).
+# Tests: observability/prometheus/tests/echo.alerts.test.yml.
 # Tests: observability/prometheus/tests/services.alerts.test.yml.
 groups:
   - name: service-alerts
@@ -20,7 +24,9 @@ groups:
       # blackbox_exporter probes (S4-08): a main URL through the gateway, or /healthz of a service
       # on its internal port. instance is the probed URL.
       - alert: ProbeFailed
-        expr: probe_success == 0
+        expr: |
+          probe_success == 0
+          unless on (env) max_over_time(ALERTS{alertname=~"PostgresDown|RedisDown", alertstate="firing"}[10m])
         for: 3m
         labels:
           severity: critical
@@ -42,6 +48,7 @@ groups:
           sum by (env, service) (
             service_method_route_status:http_requests:rate5m{service="api", method="POST", route="/api/orders"}
           ) >= 0.5
+          unless on (env) max_over_time(ALERTS{alertname=~"PostgresDown|RedisDown", alertstate="firing"}[10m])
         for: 10m
         labels:
           severity: warning
@@ -70,7 +77,9 @@ groups:
       # The gauge counts orders still pending_payment 20 minutes after they were created (they
       # should expire after 15); 10 minutes of it means the expiry does not work.
       - alert: OrdersStuckPendingPayment
-        expr: flashmart_orders_pending_stuck > 0
+        expr: |
+          flashmart_orders_pending_stuck > 0
+          unless on (env) max_over_time(ALERTS{alertname=~"PostgresDown|RedisDown", alertstate="firing"}[10m])
         for: 10m
         labels:
           severity: warning
@@ -89,6 +98,7 @@ groups:
           env:flashmart_orders_paid_per_payment_completed:ratio_rate30m < 0.8
           and on (env)
           sum by (env) (increase(flashmart_payment_sessions_completed_total[30m])) >= 20
+          unless on (env) max_over_time(ALERTS{alertname=~"PostgresDown|RedisDown", alertstate="firing"}[30m])
         for: 10m
         labels:
           severity: warning
@@ -104,9 +114,12 @@ groups:
       # 3 s, over 5 minutes. service is the provider, so ServiceDown of payment-mock inhibits it.
       - alert: PaymentProviderDegraded
         expr: |
-          service_target_operation:flashmart_http_client_errors_per_requests:ratio_rate5m{service="api", target="payment-mock", operation="create_session"} > 0.2
-          or
-          service_target_operation:flashmart_http_client_request_duration_seconds:p95_5m{service="api", target="payment-mock", operation="create_session"} > 3
+          (
+            service_target_operation:flashmart_http_client_errors_per_requests:ratio_rate5m{service="api", target="payment-mock", operation="create_session"} > 0.2
+            or
+            service_target_operation:flashmart_http_client_request_duration_seconds:p95_5m{service="api", target="payment-mock", operation="create_session"} > 3
+          )
+          unless on (env) max_over_time(ALERTS{alertname=~"PostgresDown|RedisDown", alertstate="firing"}[10m])
         for: 2m
         labels:
           severity: warning
@@ -134,7 +147,9 @@ groups:
     rules:
       # Only jobs in the wait state count (TL decision D32): a retry backoff cannot fire this.
       - alert: QueueBacklog
-        expr: flashmart_queue_oldest_waiting_seconds > 300
+        expr: |
+          flashmart_queue_oldest_waiting_seconds > 300
+          unless on (env) max_over_time(ALERTS{alertname=~"PostgresDown|RedisDown", alertstate="firing"}[10m])
         for: 1m
         labels:
           severity: warning
@@ -150,6 +165,7 @@ groups:
           sum by (env, service, queue) (
             increase(flashmart_queue_job_duration_seconds_count{status="failed"}[10m])
           ) > 5
+          unless on (env) max_over_time(ALERTS{alertname=~"PostgresDown|RedisDown", alertstate="firing"}[10m])
         labels:
           severity: warning
           layer: app
@@ -165,7 +181,9 @@ groups:
       # is pushed by remote write only while a run lasts, so the last value of the last 10 minutes is
       # read: a success sets it back to 0 and resolves the alert.
       - alert: SyntheticCheckoutFailing
-        expr: last_over_time(k6_flashmart_synthetic_checkout_consecutive_failures[10m]) >= 2
+        expr: |
+          last_over_time(k6_flashmart_synthetic_checkout_consecutive_failures[10m]) >= 2
+          unless on (env) max_over_time(ALERTS{alertname=~"PostgresDown|RedisDown", alertstate="firing"}[10m])
         labels:
           severity: critical
           layer: app
@@ -180,7 +198,9 @@ groups:
       # flashmart_cdn_stale_seconds comes from the freshness-exporter (S5-11, not built yet): the
       # alert is ready and unit-tested, and fires once the exporter runs on the monitoring host.
       - alert: CdnContentStale
-        expr: flashmart_cdn_stale_seconds > 300
+        expr: |
+          flashmart_cdn_stale_seconds > 300
+          unless on (env) max_over_time(ALERTS{alertname=~"PostgresDown|RedisDown", alertstate="firing"}[10m])
         labels:
           severity: warning
           layer: app
