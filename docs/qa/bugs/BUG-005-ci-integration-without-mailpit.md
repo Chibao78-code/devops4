@@ -2,7 +2,7 @@
 
 | Trường | Giá trị |
 |---|---|
-| Trạng thái | Mới |
+| Trạng thái | Đã kiểm bằng đọc workflow (22/12/2026, đợt 3: service Mailpit `axllent/mailpit:v1.35.1` và `TEST_SMTP_*`, `TEST_MAILPIT_URL`); chưa có lượt CI thật |
 | Severity | S2: check `integration` (check bắt buộc ở U-04) sẽ đỏ trên pull request, nên AC "CI pass" của S1-13 không đạt và việc merge Sprint 1 bị chặn; có cách vòng là thêm Mailpit vào job |
 | Priority đề xuất | P1 |
 | Task, AC | S1-13 (AC "CI pass"); TL D23; ảnh hưởng test của S1-07 (AC-S1-07-05, AC-S1-07-06) |

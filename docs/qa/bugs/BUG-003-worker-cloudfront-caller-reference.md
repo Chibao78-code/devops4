@@ -2,7 +2,7 @@
 
 | Trường | Giá trị |
 |---|---|
-| Trạng thái | Đã sửa trên `feat/sprint-1` (commit `8aeb294`, gộp ở `62910b3`, sau thời điểm tester gộp `3771c23`); tester chưa kiểm lại. Kiểm lại: gộp bản sửa vào branch QA, bỏ `todo` ở ba test dưới đây, chạy lại |
+| Trạng thái | Đã kiểm (22/12/2026, đợt 3: `qa-cdn-caller-reference.test.ts` pass, `CallerReference` theo D33) |
 | Severity | S3: chỉ ảnh hưởng chế độ `CDN_INVALIDATION_MODE=cloudfront` (staging) và chỉ sau khi Redis mất dữ liệu; hậu quả là trang trên CDN cũ thêm tối đa theo `s-maxage` |
 | Priority đề xuất | P2 (phải xong trước khi dùng CloudFront ở Sprint 5) |
 | Task, AC | S1-07; TL D33; BR-P85, BR-P86; AC-S1-07-08 |
