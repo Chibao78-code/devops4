@@ -91,3 +91,63 @@ S4-13 (BUG-007, D58), trên stack thật:
 - promtool 3.17.0: `promtool test rules` 14 file `observability/prometheus/tests/*.test.yml`, 14 `SUCCESS`, exit 0.
 
 S4-13 VERDICT: PASS
+## 6. Sprint 6 và phần mở rộng (bước 5)
+
+### 6.1 Công tắc chaos khi tắt (`CHAOS_ENABLED=false`)
+
+- `chaos.ps1 -Service api|payment-mock|web list` (token đúng): exit 1, `chaos: 404: chaos is disabled on this service`. `PUT /internal/chaos` có token đúng trên 9402, 9404, 9401: 404 cả ba.
+- `flashmart_chaos_fault_enabled`: 0/5 (api), 0/4 (payment-mock), 0/1 (web) bằng 1.
+- Image `flashmart-api:qa-oversell` chạy với `CHAOS_ENABLED=false`: `flashmart_chaos_fault_enabled{fault="oversell"} 0`; FM-0003 đặt còn 5, 60 đơn đồng thời: `{"201":5,"409":55}`, `available` 0, không có query `read_stock` (chỉ `reserve_stock` 60). Biến thể không có tác dụng khi chaos tắt. Sau đó trả lại image thường và tồn kho của FM-0003.
+
+S6 chaos switches inert when disabled VERDICT: PASS
+
+### 6.2 `deploy/scripts/chaos.ps1` trên stack (`CHAOS_ENABLED=true`, token từ `$env:CHAOS_TOKEN`)
+
+| Lệnh | Kết quả thật |
+|---|---|
+| `-Service payment-mock list` | exit 0, JSON 4 fault (`payment_latency_ms`, `payment_error_rate`, `payment_duplicate_rate`, `payment_drop_rate`), mọi `value` 0 |
+| `-Service payment-mock enable payment_latency_ms=8000 payment_error_rate=0.3` | exit 0, `value` 8000 và 0.3; `/metrics`: `flashmart_chaos_fault_enabled{fault="payment_latency_ms"} 1`, `{fault="payment_error_rate"} 1` |
+| `-Service payment-mock disable` | exit 0, mọi `value` 0 |
+| `-Service api enable oversell=1`, rồi `disable oversell` | exit 0, `oversell` 1 rồi 0; Loki có `event="chaos.toggled"` (`previous`, `value`), không dòng log nào chứa token |
+| `-Service web list` | exit 0, `cache_errors` 0 |
+| `-Service api enable nonexistent=1` | exit 1, `400 invalid_faults` `unknown fault "nonexistent"` |
+| Không có `CHAOS_TOKEN`; `-Url http://10.0.0.5:9402`; token sai (curl) | exit 1 `CHAOS_TOKEN is not set`; exit 1 `only a loopback URL ... is accepted`; 401 |
+
+Sau đó trả `CHAOS_ENABLED=false`: `GET :9402/internal/chaos` 404.
+
+S6 chaos.ps1 VERDICT: PASS
+
+### 6.3 Mẫu tài liệu
+
+`docs/gamedays/GD-1.md` đến `GD-5.md`, `docs/postmortems/TEMPLATE.md` (Summary, Impact, Timeline giờ Việt Nam, Detection, Root cause 5 whys, Resolution, What went well, What went poorly, Action items, thêm DORA và Before and after the fix cho S6-06: đủ các mục plan.md 8.3), `docs/reports/capacity-TEMPLATE.md` (S6-08), `docs/reports/ops-review-TEMPLATE.md` (S6-10). 33 alert, mỗi alert có `docs/runbooks/<TênAlert>.md` (34 file). Lệnh `chaos.ps1` trong các GD khớp với tên fault thật của endpoint.
+
+S6 templates VERDICT: PASS
+
+GD-3, image `oversell` làm InventoryOversold bắn rồi khôi phục: mục 4.
+
+S6-03 GD-3 oversell image VERDICT: PASS
+
+### 6.4 freshness-exporter (S5-11)
+
+- `--profile freshness`, image build từ `apps/freshness-exporter` (`User=node`, healthy, log `json-file` 10m x 3, 128 MB). Prometheus local không có job `freshness` (chỉ có trong `prometheus.aws.yml`, đúng README), nên đọc `:9405/metrics`.
+- Caddy local không cache, nên dùng một "CDN" giả trên host (`127.0.0.1:4191`, script Node tạm ngoài repo, proxy tới api `:4000`, khi bật thì trả giá FM-0001 cũ hơn 1000 đồng); `FRESHNESS_CDN_BASE_URL=http://host.docker.internal:4191`, `FRESHNESS_ORIGIN_BASE_URL=http://api:4000`, `FRESHNESS_INTERVAL_SECONDS=10`.
+- Khi hai bản giống nhau: `flashmart_cdn_stale_seconds{object="product_list"|"product_flash"} 0`, `flashmart_cdn_probe_success 1`. Bật bản cũ lúc 12:45:30 UTC: log `freshness.stale` cho cả hai object lúc 12:45:35, sau 35 giây `stale_seconds` 20.049 và 20.156. Tắt lúc 12:46:05: về 0 sau 15 giây.
+- Ghi chú: lần thử đầu với cổng 4190 cho `freshness.probe_failed` `fetch failed: bad port`: 4190 nằm trong danh sách "bad ports" của chuẩn Fetch (undici chặn). Không phải lỗi của exporter; chỉ cần nhớ khi chọn cổng cho `FRESHNESS_*_BASE_URL`.
+
+S5-11 VERDICT: PASS
+
+### 6.5 Tracing (plan 13.1, D43, D65)
+
+- `OTEL_EXPORTER_OTLP_ENDPOINT=http://tempo:4318` cho api, worker, payment-mock (full mode). Tempo search `{ resource.service.name = "worker" && span:kind = consumer }`: trace `189a28bca340ca5ccda9907f88674f5d`, 25 span (payment-mock 3, api 14, worker 8), một trace duy nhất: payment-mock `POST /pay/:session_id/complete` (SERVER) -> api `POST /api/payments/callback` (SERVER, con của span payment-mock) -> api `order-paid publish` (PRODUCER) -> worker `order-paid process` (CONSUMER, con của span PRODUCER của api) -> worker `email publish` -> worker `email process`. Span SERVER và CONSUMER có attribute `request_id` (cùng `request_id` của callback trên các job).
+- Log theo trace: Loki `|= "189a28bc..."` ra `order.paid` (api), `payment.session.completed`, `payment.callback.delivered` (payment-mock), `email.sent`, `job.completed` x2 (worker).
+- Exemplar: `query_exemplars` của `http_server_request_duration_seconds_bucket{job="api"}` trong 30 phút: 64 series, 595 exemplar có `trace_id`.
+- Datasource Tempo trong Grafana health `OK`. Cảnh báo `DEP0205` của Node 26: 1 dòng mỗi service lúc khởi động (known issue theo D65); không có lỗi export OTLP.
+
+Tracing VERDICT: PASS
+
+### 6.6 DORA (plan 13.1)
+
+- `promtool test rules dora.rules.test.yml`: `SUCCESS` (6 phép kiểm ở 43h và 5h cho `env_kind:flashmart_deploys:increase30d`, `...:increase1d`, `env:flashmart_change_failure:ratio30d`, `env:flashmart_deploy_lead_time_seconds:mean30d`); cả 14 file test cùng pass (mục 5).
+- Prometheus của stack đã nạp group `dora`, 4 rule đều `health=ok`. Dashboard `flashmart-dora` được provision; ở local chỉ panel "Versions seen" có dữ liệu (với `env=local`), các panel deploy không có vì local không có deploy (README). `deploy/scripts/lib/deploy-metrics.sh` chỉ chạy trên host staging: chưa kiểm ở đây.
+
+DORA VERDICT: PASS
