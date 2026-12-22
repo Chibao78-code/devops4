@@ -82,7 +82,8 @@ Every command below runs from the repository root in PowerShell. CI runs the sam
 
    ```powershell
    Copy-Item .env.example .env
-   # A random value for each of JWT_SECRET, PAYMENT_HMAC_SECRET and REVALIDATE_TOKEN:
+   # A random value for each of JWT_SECRET, PAYMENT_HMAC_SECRET and REVALIDATE_TOKEN. REVALIDATE_TOKEN
+   # is read by the worker and by web (one value for both); web does not start without it (D29):
    node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
    ```
 
