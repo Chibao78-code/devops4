@@ -35,6 +35,8 @@ jobs:
         run: npm run format:check
       - name: Image versions are pinned
         run: npm run check:images
+      - name: No forbidden metric labels (GD-5)
+        run: npm run check:metric-labels
       - name: actionlint
         run: docker compose -f deploy/compose/tools.yaml run --rm actionlint
 

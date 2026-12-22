@@ -22,6 +22,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check:images": "node packages/dev-tools/src/check-image-pins.ts",
+    "check:metric-labels": "node packages/dev-tools/src/check-metric-labels.ts",
     "check:gateway": "node packages/dev-tools/src/check-gateway.ts",
     "check:compose-env": "node packages/dev-tools/src/check-compose-env.ts",
     "check:dashboards": "node packages/dev-tools/src/check-dashboards.ts",
