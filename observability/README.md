@@ -10,6 +10,7 @@ Alertmanager and the alerts come in Sprint 4.
 | `loki/loki.yaml` | Loki, monolithic: filesystem storage, 7 days of retention (S3-01) |
 | `alloy/modules/flashmart.alloy` | The processing of every log line: masking of e-mail and phone, JSON fields, timestamp, structured metadata, labels `env`, `service`, `container` only (S3-02 to S3-04) |
 | `alloy/docker.alloy`, `alloy/files.alloy` | The two collectors in front of that module: containers of the Compose project (Docker socket), or log files on a host without Docker (S3-02) |
+| `alloy/test/redaction.alloy` | The module with `loki.echo` as output, for the redaction test (S3-04) |
 | `prometheus/file_sd/dev/`, `prometheus/file_sd/full/` | Target addresses per mode, one file per job. dev: the apps on the host (`host.docker.internal`); full: Compose service names |
 | `prometheus/targets/` | Ignored by git: the targets of a native run, written by `npm run prometheus:targets` |
 | `prometheus/rules/` | Recording rules: RED, SLI (plan section 7), business, dependencies, infrastructure, meta-monitoring |
@@ -206,3 +207,21 @@ node packages/dev-tools/src/loki-streams.ts --loki http://127.0.0.1:13100 --sinc
 
 Run it after a baseline load and again after doubling it: the count must not move. A request is
 found by its metadata instead, `{env="local"} | request_id="<id>"`.
+
+## Two layers of redaction (S3-04)
+
+Layer 1 is pino in every service (`REDACT_PATHS` of `packages/telemetry/src/logger.ts`, the fields
+of architecture.md section 7.3): they become `[REDACTED]` before the line is written. Layer 2 is the
+first stage of `modules/flashmart.alloy`: any e-mail address or Vietnamese phone number left in the
+line, such as one inside an error message, becomes `[EMAIL]` or `[PHONE]` before Loki sees it.
+
+`packages/dev-tools/src/alloy-redaction.ts` tests both with a fake buyer: the real logger writes
+the lines, the real Alloy binary runs them through the module (`test/redaction.alloy`, output to
+`loki.echo` instead of Loki), and the check fails when the e-mail or the phone reaches the output in
+any form, when a field pino knows is not `[REDACTED]`, or when a label other than `env`,
+`service`, `container` appears. The unit test (`npm test`) applies the same `stage.replace`
+expressions in JavaScript; the script needs the binary (CI: `.github/workflows/observability.yml`):
+
+```powershell
+node packages/dev-tools/src/alloy-redaction.ts --alloy <path to alloy>   # or $env:ALLOY_BIN
+```

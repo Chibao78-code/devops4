@@ -5,9 +5,12 @@
 // Labels: env (set here), service and container (set by the source). Nothing else becomes a
 // label; request_id and order_id are structured metadata (S3-03).
 // Check: alloy validate observability/alloy/modules/flashmart.alloy, alloy fmt --test <file>
-declare "logs" {
-	argument "loki_url" {
-		comment = "Base URL of Loki, without /loki/api/v1/push, for example http://loki:3100."
+//
+// logs: the processing and Loki. process: the processing alone, forwarding to any receiver; the
+// redaction test (packages/dev-tools/src/alloy-redaction.ts) sends it to loki.echo.
+declare "process" {
+	argument "forward_to" {
+		comment = "Receivers of the processed entries."
 	}
 
 	argument "env" {
@@ -17,7 +20,7 @@ declare "logs" {
 	}
 
 	loki.process "flashmart" {
-		forward_to = [loki.write.loki.receiver]
+		forward_to = argument.forward_to.value
 
 		// Second layer of redaction (architecture.md section 7.3, S3-04). pino already replaced the
 		// known fields with [REDACTED]; this masks every e-mail address and phone number left anywhere
@@ -79,6 +82,27 @@ declare "logs" {
 		}
 	}
 
+	export "receiver" {
+		value = loki.process.flashmart.receiver
+	}
+}
+
+declare "logs" {
+	argument "loki_url" {
+		comment = "Base URL of Loki, without /loki/api/v1/push, for example http://loki:3100."
+	}
+
+	argument "env" {
+		comment  = "Value of the label env."
+		optional = true
+		default  = "local"
+	}
+
+	process "flashmart" {
+		forward_to = [loki.write.loki.receiver]
+		env        = argument.env.value
+	}
+
 	loki.write "loki" {
 		endpoint {
 			url = argument.loki_url.value + "/loki/api/v1/push"
@@ -86,6 +110,6 @@ declare "logs" {
 	}
 
 	export "receiver" {
-		value = loki.process.flashmart.receiver
+		value = process.flashmart.receiver
 	}
 }
