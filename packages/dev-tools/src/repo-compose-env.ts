@@ -14,6 +14,7 @@ import {
   caddyfileEnv,
   combinedEnv,
   composeEnvProblems,
+  configFileEnv,
   dockerfileEnv,
   documentedEnv,
   envFileKeys,
@@ -29,6 +30,8 @@ export const COMPOSE_FILE = 'deploy/compose/compose.yaml';
 export const ENV_EXAMPLE = '.env.example';
 export const CADDYFILE = 'deploy/caddy/Caddyfile';
 export const GRAFANA_PROVISIONING = 'observability/grafana/provisioning/';
+/** Mounted into the loki service, which loads it with -config.expand-env=true. */
+export const LOKI_CONFIG = 'observability/loki/loki.yaml';
 
 /** What reads the environment of each service built from this repository. */
 export const APP_READERS: Readonly<Record<string, EnvReader>> = {
@@ -139,6 +142,7 @@ export function repoComposeEnvInput(root: URL, composeText?: string): ComposeEnv
   const caddyReader = caddyfileEnv(CADDYFILE, read(CADDYFILE));
   for (const service of CADDY_SERVICES) rules.push({ service, reader: caddyReader });
   rules.push({ service: 'grafana', reader: grafanaReader(root) });
+  rules.push({ service: 'loki', reader: configFileEnv(LOKI_CONFIG, read(LOKI_CONFIG)) });
   for (const [service, reader] of Object.entries(IMAGE_READERS)) {
     rules.push({ service, reader });
   }

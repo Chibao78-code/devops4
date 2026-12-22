@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
-import { COMPOSE_FILE } from '../src/repo-compose-env.ts';
+import { configFileEnv, interpolations } from '../src/compose-env.ts';
+import { COMPOSE_FILE, LOKI_CONFIG } from '../src/repo-compose-env.ts';
 import { isYamlMap, parseYamlSubset, type YamlMap } from '../src/yaml-subset.ts';
 
 const root = new URL('../../../', import.meta.url);
@@ -56,5 +57,39 @@ describe('the gateway of the dev mode (architecture.md section 13, D39)', () => 
     for (const [key, value] of Object.entries(devEnv)) {
       assert.equal(value, upstreams[key as keyof typeof upstreams] ?? caddyEnv[key], key);
     }
+  });
+});
+
+describe('Loki (S3-01)', () => {
+  const lokiText = readFileSync(new URL(LOKI_CONFIG, root), 'utf8');
+
+  it('expands the placeholders of loki.yaml, whose data directory defaults to its volume', () => {
+    const loki = service('loki');
+    const command = loki['command'];
+    assert.ok(Array.isArray(command));
+    assert.ok(command.includes('-config.file=/etc/loki/loki.yaml'));
+    // Without this flag Loki would take "${LOKI_DATA_DIR:-/loki}" as a folder name.
+    assert.ok(configFileEnv(LOKI_CONFIG, lokiText).reads.length > 0);
+    assert.ok(command.includes('-config.expand-env=true'));
+    const defaults = new Set(
+      lokiText
+        .split('\n')
+        .flatMap((line) => interpolations(line).found)
+        .filter((part) => part.name === 'LOKI_DATA_DIR')
+        .map((part) => part.argument),
+    );
+    assert.deepEqual([...defaults], ['/loki']);
+    assert.ok(loki['volumes'] instanceof Array && loki['volumes'].includes('loki-data:/loki'));
+  });
+
+  it('keeps logs 7 days and adds no label of its own', () => {
+    const config = parseYamlSubset(lokiText);
+    assert.ok(isYamlMap(config));
+    const limits = config['limits_config'];
+    const compactor = config['compactor'];
+    assert.ok(isYamlMap(limits) && isYamlMap(compactor));
+    assert.equal(compactor['retention_enabled'], 'true');
+    assert.equal(limits['retention_period'], '168h');
+    assert.deepEqual(limits['discover_service_name'], []);
   });
 });

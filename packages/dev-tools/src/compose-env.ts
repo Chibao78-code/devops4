@@ -127,6 +127,26 @@ export function combinedEnv(name: string, readers: readonly EnvReader[]): EnvRea
   };
 }
 
+/**
+ * The variables of a configuration file whose program replaces `${NAME}` and `${NAME:-default}` when
+ * it loads the file (Loki with -config.expand-env=true). One without a default is required. Comment
+ * lines are skipped.
+ */
+export function configFileEnv(name: string, text: string): EnvReader {
+  const reads = new Set<string>();
+  const required = new Set<string>();
+  for (const line of text.split(/\r?\n/)) {
+    if (/^\s*#/.test(line)) continue;
+    for (const part of interpolations(line).found) {
+      reads.add(part.name);
+      if (part.operator === '' || part.operator === ':?' || part.operator === '?') {
+        required.add(part.name);
+      }
+    }
+  }
+  return { name, reads: [...reads], required: [...required] };
+}
+
 /** ENV of the final stage of a Dockerfile: `ENV A=1 B="x y"` and the old form `ENV A 1`. */
 export function dockerfileEnv(text: string): Record<string, string> {
   const env: Record<string, string> = {};

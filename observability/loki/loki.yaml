@@ -1,0 +1,72 @@
+# Loki in monolithic mode (plan S3-01, architecture.md section 3.3): every component in one process,
+# chunks and index on the local filesystem, logs kept 7 days. Staging (Sprint 5) keeps this layout
+# with S3 as the object store.
+#
+# One file for Compose and for the Windows binary: run it with -config.expand-env=true, and
+# LOKI_DATA_DIR (default /loki, the volume of the Compose service) chooses where the data goes.
+# Flags win over this file, so a native run moves the ports with -server.http-listen-port and
+# -server.grpc-listen-port (observability/README.md).
+# Check: loki -config.file=observability/loki/loki.yaml -config.expand-env=true -verify-config
+auth_enabled: false
+
+server:
+  http_listen_port: 3100
+  grpc_listen_port: 9095
+  log_level: info
+  log_format: json
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: ${LOKI_DATA_DIR:-/loki}
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+  storage:
+    filesystem:
+      chunks_directory: ${LOKI_DATA_DIR:-/loki}/chunks
+      rules_directory: ${LOKI_DATA_DIR:-/loki}/rules
+
+schema_config:
+  configs:
+    # TSDB index, schema v13: the schema that supports structured metadata (S3-03). A new schema
+    # gets a new entry with a later date; an entry is never changed once it has data.
+    - from: 2026-12-01
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+# Retention (7 days) is applied by the compactor: it deletes whole chunks older than
+# limits_config.retention_period, 2 hours after marking them.
+compactor:
+  working_directory: ${LOKI_DATA_DIR:-/loki}/compactor
+  compaction_interval: 10m
+  retention_enabled: true
+  retention_delete_delay: 2h
+  delete_request_store: filesystem
+
+limits_config:
+  retention_period: 168h
+  # Loki 3 adds a label service_name copied from `service` when this list finds one; the label set
+  # stays env, service and container (plan S3-02).
+  discover_service_name: []
+
+# The dashboards query with $__auto steps; repeated range queries come from this cache.
+query_range:
+  results_cache:
+    cache:
+      embedded_cache:
+        enabled: true
+        max_size_mb: 100
+
+ruler:
+  storage:
+    type: local
+    local:
+      directory: ${LOKI_DATA_DIR:-/loki}/rules
+
+analytics:
+  reporting_enabled: false

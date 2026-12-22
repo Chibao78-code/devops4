@@ -502,6 +502,27 @@ services:
           cpus: '0.5'
           memory: 512M
 
+  # Loki, monolithic (plan S3-01, observability/loki/loki.yaml): every component in one process, logs
+  # on the filesystem in the volume loki-data, kept 7 days. The image is distroless (no shell, no
+  # wget), so there is no healthcheck: http://127.0.0.1:3100/ready answers "ready" once it takes logs.
+  loki:
+    <<: *observability-service
+    image: grafana/loki:3.7.11
+    command:
+      - -config.file=/etc/loki/loki.yaml
+      # loki.yaml has ${LOKI_DATA_DIR:-/loki}: the volume below here, a folder for a native run.
+      - -config.expand-env=true
+    volumes:
+      - ../../observability/loki/loki.yaml:/etc/loki/loki.yaml:ro
+      - loki-data:/loki
+    ports:
+      - '127.0.0.1:3100:3100'
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+
   # The host. On Docker Desktop that is its Linux VM, not Windows (architecture.md section 13). Not
   # in the host network, so network metrics are the container's own; staging can use host mode.
   node-exporter:
@@ -620,3 +641,4 @@ volumes:
   mailpit-data:
   prometheus-data:
   grafana-data:
+  loki-data:

@@ -1,12 +1,13 @@
-# Observability configuration (Sprint 2)
+# Observability configuration (Sprint 2, Sprint 3)
 
 Prometheus, its recording rules and the Grafana dashboards of FlashMart, all in Git (plan S2-01 to
-S2-08, architecture.md sections 3.3, 3.4, 7, 9.6, 13). Loki and Alloy come in Sprint 3, Alertmanager
-and the alerts in Sprint 4.
+S2-08, architecture.md sections 3.3, 3.4, 7, 9.6, 13), and from Sprint 3 Loki for the logs.
+Alertmanager and the alerts come in Sprint 4.
 
 | Path | What |
 |---|---|
 | `prometheus/prometheus.yml` | The only Prometheus configuration: scrape jobs, target labels `env` and `service`, `sample_limit` and `label_limit` per job, retention, rule files |
+| `loki/loki.yaml` | Loki, monolithic: filesystem storage, 7 days of retention (S3-01) |
 | `prometheus/file_sd/dev/`, `prometheus/file_sd/full/` | Target addresses per mode, one file per job. dev: the apps on the host (`host.docker.internal`); full: Compose service names |
 | `prometheus/targets/` | Ignored by git: the targets of a native run, written by `npm run prometheus:targets` |
 | `prometheus/rules/` | Recording rules: RED, SLI (plan section 7), business, dependencies, infrastructure, meta-monitoring |
@@ -133,3 +134,27 @@ npm.cmd run prometheus:targets -- --mode dev ... --set api=127.0.0.1:9902,127.0.
 
 Then `up{job="api"}` is 1 for the real api and 0 for both fakes, and the targets page shows the
 reason. Render the targets again without them to finish.
+
+## Loki (S3-01)
+
+`loki/loki.yaml` runs every Loki component in one process (monolithic mode): chunks and the TSDB
+index (schema v13, which carries structured metadata) on the local filesystem, retention 7 days
+applied by the compactor (`retention_enabled`, `limits_config.retention_period: 168h`; deleted
+chunks go 2 hours after they are marked). Loki 3 would add a label `service_name` copied from
+`service`; `discover_service_name: []` keeps the labels to `env`, `service` and `container`.
+
+The same file serves Compose and the Windows binary. Load it with `-config.expand-env=true`:
+`LOKI_DATA_DIR` (default `/loki`, the `loki-data` volume) is the data folder, and flags win over the
+file, so a native run only moves the ports. With the dev-obs ports (HTTP 13100, gRPC 19095):
+
+```powershell
+loki -config.file=observability/loki/loki.yaml -config.expand-env=true -verify-config   # check only
+$env:LOKI_DATA_DIR = '<data dir>'
+loki '-config.file=observability/loki/loki.yaml' '-config.expand-env=true' `
+  '-server.http-listen-address=127.0.0.1' '-server.http-listen-port=13100' `
+  '-server.grpc-listen-address=127.0.0.1' '-server.grpc-listen-port=19095'
+```
+
+PowerShell splits an unquoted argument like `-config.file=...` at the dot: quote each flag. Loki
+answers `ready` on `/ready` about 15 to 30 seconds after the start (the ingester joins its ring
+first); `/config` shows the configuration it really runs with.

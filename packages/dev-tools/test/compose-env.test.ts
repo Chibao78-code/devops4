@@ -5,6 +5,7 @@ import {
   caddyfileEnv,
   combinedEnv,
   composeEnvProblems,
+  configFileEnv,
   dockerfileEnv,
   documentedEnv,
   envFileKeys,
@@ -243,6 +244,19 @@ describe('envFileKeys, caddyfileEnv, dockerfileEnv, schemaEnv', () => {
     const reader = provisioningEnv('provisioning', files);
     assert.deepEqual(reader.reads, ['PROMETHEUS_URL', 'DASHBOARDS', 'HOST', 'PORT']);
     assert.deepEqual(reader.required, reader.reads);
+  });
+
+  it('reads the placeholders of an expanded configuration file; one without a default is required', () => {
+    const text = [
+      '# ${IN_A_COMMENT} is not read',
+      'path_prefix: ${DATA_DIR:-/loki}',
+      'chunks: ${DATA_DIR:-/loki}/chunks',
+      'url: ${URL}',
+      'token: ${TOKEN:?set it}',
+    ].join('\n');
+    const reader = configFileEnv('loki.yaml', text);
+    assert.deepEqual(reader.reads, ['DATA_DIR', 'URL', 'TOKEN']);
+    assert.deepEqual(reader.required, ['URL', 'TOKEN']);
   });
 
   it('combines documented variables with the ones of configuration files', () => {
