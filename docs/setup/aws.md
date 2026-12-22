@@ -34,6 +34,7 @@ terraform output backend_init_command          # lệnh init cho envs/lab ở b�
 
 - Budget 40 USD/tháng, báo ở 50, 80, 100 % thực chi và 100 % dự báo, **không tính credit**. Cost Anomaly Detection gửi e-mail.
 - Nghiệm thu S5-02: đặt `budget_limit_usd = 1`, apply, chờ e-mail báo vượt ngưỡng, đặt lại `40`, apply.
+- Nếu tài khoản đã có một cost anomaly monitor loại AWS services (AWS chỉ cho một monitor loại này), apply báo lỗi trùng: điền ARN của nó vào `existing_anomaly_monitor_arn` (`aws ce get-anomaly-monitors`) rồi apply lại.
 - State của bootstrap nằm trên máy (`terraform.tfstate`): giữ lại, không commit.
 
 ## 3. Secret (S5-06)
