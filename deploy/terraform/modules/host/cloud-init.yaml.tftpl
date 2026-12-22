@@ -1,0 +1,23 @@
+#cloud-config
+# Rendered by Terraform (deploy/terraform/modules/host). Runs once, at first boot.
+package_update: false
+write_files:
+  - path: /etc/flashmart/static.env
+    owner: root:root
+    permissions: "0600"
+    encoding: b64
+    content: ${static_env_b64}
+  - path: /usr/local/sbin/flashmart-bootstrap
+    owner: root:root
+    permissions: "0700"
+    encoding: b64
+    content: ${bootstrap_b64}
+%{ for f in unit_files ~}
+  - path: /etc/systemd/system/${f.name}
+    owner: root:root
+    permissions: "0644"
+    encoding: b64
+    content: ${f.content_b64}
+%{ endfor ~}
+runcmd:
+  - [/usr/local/sbin/flashmart-bootstrap]

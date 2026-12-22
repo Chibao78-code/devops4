@@ -1,0 +1,246 @@
+# FlashMart Prometheus on the AWS monitoring host (S5-10, architecture.md sections 9.6 and 9.7).
+#
+# Same jobs, limits, metric relabelling and rules as prometheus.yml; only target discovery and
+# endpoints differ:
+#   - staging services: ec2_sd_configs, the running instance tagged Role=app and Env=staging, one port
+#     per job (security group staging-internal admits the monitoring host only);
+#   - the monitoring stack (prometheus, grafana, alertmanager, loki, blackbox): Compose service names
+#     on this host;
+#   - blackbox probes the public CloudFront URLs (targets/blackbox-gateway.json, written at start from
+#     CLOUDFRONT_DOMAIN by deploy/compose/hosts/monitoring.yaml) and /healthz of every staging service.
+# env is "staging" on every series. Retention 30 days (D50). Credentials for ec2_sd come from the
+# monitoring host role (ec2:DescribeInstances) through IMDSv2.
+# When a job, a limit or a metric_relabel_config changes in prometheus.yml, change it here too.
+# Check: promtool check config --lint=all --lint-fatal observability/prometheus/prometheus.aws.yml
+
+global:
+  scrape_interval: 15s
+  scrape_timeout: 10s
+  evaluation_interval: 30s
+  extra_scrape_metrics: true
+  sample_limit: 1000
+  label_limit: 20
+
+storage:
+  tsdb:
+    # D50: the SLO window is 30 days. 20 GB leaves room for the OS, Docker images and Loki's WAL on
+    # the 30 GB volume; size wins if it is reached first.
+    retention:
+      time: 30d
+      size: 20GB
+
+rule_files:
+  - rules/*.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: [alertmanager:9093]
+
+scrape_configs:
+  # --- the monitoring host itself ---------------------------------------------------------------
+  - job_name: prometheus
+    static_configs:
+      - targets: [localhost:9090]
+    relabel_configs: &target-labels
+      - target_label: env
+        replacement: staging
+      - source_labels: [job]
+        target_label: service
+    sample_limit: 3000
+    label_limit: 25
+
+  - job_name: grafana
+    static_configs:
+      - targets: [grafana:3000]
+    relabel_configs: *target-labels
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'grafana_apiserver_.+|grafana_storage_server_.+|grafana_feature_toggles_info'
+        action: drop
+    sample_limit: 6000
+    label_limit: 25
+
+  - job_name: alertmanager
+    static_configs:
+      - targets: [alertmanager:9093]
+    relabel_configs: *target-labels
+    sample_limit: 1500
+    label_limit: 20
+
+  - job_name: loki
+    static_configs:
+      - targets: [loki:3100]
+    relabel_configs: *target-labels
+    sample_limit: 8000
+    label_limit: 25
+
+  # --- the staging host, found by its tags ------------------------------------------------------
+  - job_name: node
+    ec2_sd_configs:
+      - &staging-host
+        region: ap-southeast-1
+        port: 9100
+        refresh_interval: 60s
+        filters:
+          - name: tag:Role
+            values: [app]
+          - name: tag:Env
+            values: [staging]
+          - name: instance-state-name
+            values: [running]
+    relabel_configs: *target-labels
+    sample_limit: 5000
+    label_limit: 30
+
+  - job_name: cadvisor
+    ec2_sd_configs:
+      - <<: *staging-host
+        port: 8080
+    relabel_configs: *target-labels
+    metric_relabel_configs:
+      - source_labels: [container_label_com_docker_compose_project, name]
+        regex: 'flashmart;.+|;'
+        action: keep
+      - source_labels: [container_label_com_docker_compose_service]
+        target_label: compose_service
+      - regex: container_label_com_docker_compose_(project|service)
+        action: labeldrop
+    sample_limit: 5000
+    label_limit: 25
+
+  - job_name: postgres
+    ec2_sd_configs:
+      - <<: *staging-host
+        port: 9187
+    relabel_configs: *target-labels
+    sample_limit: 2500
+    label_limit: 25
+
+  - job_name: redis
+    ec2_sd_configs:
+      - <<: *staging-host
+        port: 9121
+    relabel_configs: *target-labels
+    sample_limit: 3000
+    label_limit: 25
+
+  - job_name: caddy
+    ec2_sd_configs:
+      - <<: *staging-host
+        port: 9180
+    relabel_configs: *target-labels
+    sample_limit: 2000
+    label_limit: 20
+
+  - job_name: web
+    ec2_sd_configs:
+      - <<: *staging-host
+        port: 9401
+    relabel_configs: *target-labels
+    sample_limit: 3000
+    label_limit: 20
+
+  - job_name: api
+    ec2_sd_configs:
+      - <<: *staging-host
+        port: 9402
+    relabel_configs: *target-labels
+    sample_limit: 3000
+    label_limit: 20
+
+  - job_name: worker
+    ec2_sd_configs:
+      - <<: *staging-host
+        port: 9403
+    relabel_configs: *target-labels
+    sample_limit: 1500
+    label_limit: 20
+
+  - job_name: payment-mock
+    ec2_sd_configs:
+      - <<: *staging-host
+        port: 9404
+    relabel_configs: *target-labels
+    sample_limit: 1000
+    label_limit: 20
+
+  # Alloy runs on staging and pushes the logs to Loki on this host.
+  - job_name: alloy
+    ec2_sd_configs:
+      - <<: *staging-host
+        port: 12345
+    relabel_configs: *target-labels
+    sample_limit: 4000
+    label_limit: 25
+
+  # --- probes -----------------------------------------------------------------------------------
+  # Public URLs through CloudFront: home page, /api/public/products and, when PROBE_PRODUCT_PATH is
+  # set, one product page. instance is the probed URL.
+  - job_name: blackbox-gateway
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    file_sd_configs:
+      - files: [targets/blackbox-gateway.json]
+    relabel_configs:
+      - target_label: env
+        replacement: staging
+      - source_labels: [job]
+        target_label: service
+      - source_labels: [__address__, __probe_path]
+        separator: ''
+        regex: '(.+)'
+        replacement: 'https://$1'
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox:9115
+    sample_limit: 200
+    label_limit: 20
+
+  # /healthz of every staging service on its internal port; the port names the service, so
+  # ServiceDown of that service inhibits its ProbeFailed (alertmanager.yml).
+  - job_name: blackbox-healthz
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    ec2_sd_configs:
+      - <<: *staging-host
+        port: 9401
+      - <<: *staging-host
+        port: 9402
+      - <<: *staging-host
+        port: 9403
+      - <<: *staging-host
+        port: 9404
+    relabel_configs:
+      - target_label: env
+        replacement: staging
+      - source_labels: [__address__]
+        regex: '.+:9401'
+        target_label: service
+        replacement: web
+      - source_labels: [__address__]
+        regex: '.+:9402'
+        target_label: service
+        replacement: api
+      - source_labels: [__address__]
+        regex: '.+:9403'
+        target_label: service
+        replacement: worker
+      - source_labels: [__address__]
+        regex: '.+:9404'
+        target_label: service
+        replacement: payment-mock
+      - source_labels: [__address__]
+        regex: '(.+)'
+        replacement: 'http://$1/healthz'
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox:9115
+    sample_limit: 200
+    label_limit: 20

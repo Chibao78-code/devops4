@@ -4,6 +4,8 @@
 |---|---|
 | `compose.yaml` | PostgreSQL, Redis, Mailpit (always); with `--profile app` the whole app: migrate, api, worker, payment-mock, web, Caddy; with `--profile dev` only the gateway (`caddy-dev`) in front of the apps on the host; with `--profile observability` Prometheus, Grafana, Loki, node_exporter, cAdvisor, postgres_exporter, redis_exporter |
 | `tools.yaml` | One-off tools with pinned versions: gitleaks, actionlint, k6 |
+| `hosts/staging.yaml` | AWS staging host (S5-10), an override of `compose.yaml` with `--profile app`: GHCR images at `IMAGE_TAG`, Caddy on host port 80, scrape ports open to the monitoring host, exporters and Alloy started with the app, Alloy pushing to Loki on the monitoring host. Run by `flashmart-compose` on the host |
+| `hosts/monitoring.yaml` | AWS monitoring host (S5-10), an override of `compose.yaml` with `--profile observability`: `prometheus.aws.yml` (ec2_sd_configs, 30 days), Loki on S3, synthetic check against CloudFront; no data services. Neither host file is valid alone, so CI checks them on top of `compose.yaml` |
 
 ## The dev profile: the gateway in Docker (architecture.md section 13, D39)
 

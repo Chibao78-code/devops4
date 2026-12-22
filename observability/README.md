@@ -8,6 +8,8 @@ and from Sprint 4 the alerts, Alertmanager, blackbox_exporter and the SLO dashbo
 |---|---|
 | `prometheus/prometheus.yml` | The only Prometheus configuration: scrape jobs, target labels `env` and `service`, `sample_limit` and `label_limit` per job, retention, rule files |
 | `loki/loki.yaml` | Loki, monolithic: filesystem storage, 7 days of retention (S3-01) |
+| `prometheus/prometheus.aws.yml` | Prometheus on the AWS monitoring host (S5-10): the jobs and limits of `prometheus.yml` with ec2_sd_configs (`Role=app`, `Env=staging`) for staging, CloudFront probes, `env=staging`, 30 days of retention (D50). Keep both files in step |
+| `loki/loki.s3.yaml` | Loki on the AWS monitoring host (S5-15): `loki.yaml` with chunks and index in S3 (`LOKI_S3_BUCKET`) |
 | `alloy/modules/flashmart.alloy` | The processing of every log line: masking of e-mail and phone, JSON fields, timestamp, structured metadata, labels `env`, `service`, `container` only (S3-02 to S3-04) |
 | `alloy/docker.alloy`, `alloy/files.alloy` | The two collectors in front of that module: containers of the Compose project (Docker socket), or log files on a host without Docker (S3-02) |
 | `alloy/test/redaction.alloy` | The module with `loki.echo` as output, for the redaction test (S3-04) |

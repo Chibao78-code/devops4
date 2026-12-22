@@ -48,6 +48,13 @@
 | Caddy (bản portable cho test E2E local) | `2.11.9` | Release `caddyserver/caddy` trên GitHub, SHA-512 khớp file checksums | Cùng phiên bản với image `caddy:2.11.9-alpine` ở mục 2; Caddyfile tạm để ngoài repo |
 | `actions/checkout` | `v7.0.1` | SHA `3d3c42e5aac5ba805825da76410c181273ba90b1` | |
 | `actions/setup-node` | `v7.2.0` | SHA `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` | |
+| `actions/upload-artifact` | `v7.0.2` | SHA `cf430e030ddbb5b0abf93d22962f4752f3646cd9` | images.yml (S5-08) |
+| `actions/download-artifact` | `v8.0.2` | SHA `9000827ccba6bdab643e8b6fd33ac0654aef8333` | images.yml (S5-08) |
+| `docker/setup-buildx-action` | `v4.4.1` | SHA `f87e5991a6d7451dcb8d9637bfbc97413f497069` | images.yml (S5-08) |
+| `docker/login-action` | `v4.8.0` | SHA `8aa5831fb8d48d8f76594c7ddde61ae58019f550` | images.yml (S5-08), GHCR với GITHUB_TOKEN |
+| `docker/metadata-action` | `v6.2.0` | SHA `dc802804100637a589fabce1cb79ff13a1411302` | images.yml (S5-08), tag sha-xxxxxxx và semver |
+| `docker/build-push-action` | `v7.4.0` | SHA `c3c9e263c25d99ce0380d002d59b67737d91b0dc` | images.yml (S5-08); amd64 trên ubuntu-24.04, arm64 trên ubuntu-24.04-arm, không dùng QEMU |
+| `hashicorp/setup-terraform` | `v4.0.1` | SHA `dfe3c3f87815947d99a8997f908cb6525fc44e9e` | terraform.yml (S5-08), Terraform 1.17.3 |
 | Runner GitHub Actions | `ubuntu-24.04` | `.github/workflows/ci.yml` | |
 | Caddy (binary Windows, chạy và kiểm Caddyfile trên máy không có Docker) | `2.11.9` | Release `v2.11.9` của `caddyserver/caddy`, file `caddy_2.11.9_windows_amd64.zip` | Cùng bản với image. Release chỉ công bố SHA-512 (`caddy_2.11.9_checksums.txt`), đã đối chiếu ngày 21/12/2026 |
 | k6 (binary Windows, chạy kịch bản `loadtest/` trên máy không có Docker) | `2.4.0` | Release `v2.4.0` của `grafana/k6`, file `k6-v2.4.0-windows-amd64.zip` | Cùng bản với image `grafana/k6:2.4.0`. SHA256 khớp `k6-v2.4.0-checksums.txt`, kiểm ngày 21/12/2026 |
@@ -64,7 +71,12 @@
 | GitHub CLI `gh` | `2.106.1` | Máy local | |
 | WSL, Ubuntu | WSL `3.0.5`, Ubuntu `24.04.5 LTS` | Máy local (S0-09) | Cùng bản Ubuntu với EC2 (architecture.md mục 9.2) |
 | Terraform | `1.17.3` | Release mới nhất (02/12/2026) | Cài trong Ubuntu WSL ở Sprint 5 |
+| Terraform provider `hashicorp/aws` | `6.75.0` | Bản mới nhất trên registry.terraform.io (S5-02) | Pin chính xác (`= 6.75.0`) trong mọi `versions.tf`; hash nằm trong `.terraform.lock.hcl` |
+| Terraform provider `hashicorp/random` | `3.9.1` | Bản mới nhất trên registry.terraform.io (S5-07) | Chỉ ở `envs/lab`, sinh giá trị `X-Origin-Verify` |
 | AWS CLI v2 | `2.44.2` | Tag mới nhất của `aws/aws-cli` | Cần từ 2.32 trở lên cho `aws login` (S5-01) |
+| Docker Engine, Compose plugin trên EC2 | apt `5:29.10.2-1~ubuntu.24.04~noble`, `5.8.1-1~ubuntu.24.04~noble` | Repo apt `download.docker.com`, cài bằng cloud-init (S5-05, `deploy/terraform/modules/host`) | Cùng bản với máy local; `apt-mark hold` để `apt upgrade` không đổi bản |
+| AWS CLI v2 trên EC2 | `2.44.2` | `awscli-exe-linux-aarch64-2.44.2.zip`, cài bằng cloud-init (S5-05) | Cùng bản với máy owner |
+| AMI của EC2 | Ubuntu 24.04 LTS arm64, gp3 | Parameter công khai `/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id` (S5-05) | Không ghi cứng AMI id; Terraform bỏ qua AMI mới (`ignore_changes`), bản mới chỉ dùng khi dựng lại máy (S5-13) |
 | Session Manager plugin | `1.2.936.0` | Release mới nhất (16/12/2026) | Sprint 5 |
 
 ## 4. Cách kiểm tra lại

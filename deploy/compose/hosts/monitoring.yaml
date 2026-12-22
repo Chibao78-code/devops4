@@ -1,0 +1,116 @@
+# Monitoring host on AWS (S5-10, architecture.md sections 2.2, 9.6, 9.7). An override of compose.yaml:
+#   docker compose -f deploy/compose/compose.yaml -f deploy/compose/hosts/monitoring.yaml \
+#     --env-file /opt/flashmart/.env --profile observability up -d --wait
+# On the host the wrapper flashmart-compose runs exactly this (deploy/terraform/modules/host).
+#
+# The services and configs are those of compose.yaml; what differs:
+#   - Prometheus reads observability/prometheus/prometheus.aws.yml (ec2_sd_configs for staging,
+#     30 days of retention, D50) and writes the CloudFront probe targets from CLOUDFRONT_DOMAIN;
+#   - Loki stores in S3 (observability/loki/loki.s3.yaml) and accepts pushes from the staging Alloy on
+#     port 3100 (security group monitoring admits staging-internal only);
+#   - the synthetic check runs here against CloudFront (D51, SYNTHETIC_BASE_URL);
+#   - the data services, exporters and Alloy run on the staging host instead (hosts/staging.yaml).
+# Grafana, Prometheus and Alertmanager stay on 127.0.0.1: open them through SSM port forwarding
+# (docs/setup/aws.md). Settings come from Parameter Store /flashmart/monitoring/* (CLOUDFRONT_DOMAIN,
+# LOKI_S3_BUCKET, SYNTHETIC_BASE_URL are written by Terraform). compose.yaml requires POSTGRES_PASSWORD
+# while it is parsed, so the host .env carries a placeholder; no database runs here.
+
+services:
+  prometheus:
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -eu
+        test -n "$${CLOUDFRONT_DOMAIN:-}" || { echo "set CLOUDFRONT_DOMAIN" >&2; exit 1; }
+        {
+          printf '[{"targets":["%s"],"labels":{"__probe_path":"/"}}' "$${CLOUDFRONT_DOMAIN}"
+          printf ',{"targets":["%s"],"labels":{"__probe_path":"/api/public/products"}}' "$${CLOUDFRONT_DOMAIN}"
+          if [ -n "$${PROBE_PRODUCT_PATH:-}" ]; then
+            printf ',{"targets":["%s"],"labels":{"__probe_path":"%s"}}' "$${CLOUDFRONT_DOMAIN}" "$${PROBE_PRODUCT_PATH}"
+          fi
+          printf ']\n'
+        } > /etc/prometheus/targets/blackbox-gateway.json
+        exec /bin/prometheus "$$@"
+      - prometheus
+    command: !override
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --web.enable-remote-write-receiver
+    environment:
+      CLOUDFRONT_DOMAIN: ${CLOUDFRONT_DOMAIN:-}
+      PROBE_PRODUCT_PATH: ${PROBE_PRODUCT_PATH:-}
+    volumes: !override
+      - ../../observability/prometheus/prometheus.aws.yml:/etc/prometheus/prometheus.yml:ro
+      - ../../observability/prometheus/rules:/etc/prometheus/rules:ro
+      - prometheus-data:/prometheus
+    tmpfs:
+      - /etc/prometheus/targets
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1536M
+
+  loki:
+    command: !override
+      - -config.file=/etc/loki/loki.yaml
+      - -config.expand-env=true
+    environment:
+      LOKI_S3_BUCKET: ${LOKI_S3_BUCKET:-}
+      LOKI_S3_REGION: ${AWS_REGION:-ap-southeast-1}
+    volumes: !override
+      - ../../observability/loki/loki.s3.yaml:/etc/loki/loki.yaml:ro
+      - loki-data:/loki
+    ports: !override
+      - '3100:3100'
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 768M
+
+  # S5-14: sign-in with GitHub (env driven). Enabled when GRAFANA_GITHUB_CLIENT_ID is set; the GitHub
+  # OAuth app has the callback http://localhost:3001/login/github (SSM port forwarding, docs/setup/aws.md).
+  # Roles come from JSON lists of GitHub logins, for example GRAFANA_GITHUB_ADMINS='["owner"]'.
+  # role_attribute_strict denies every login that is in none of the lists, so a GitHub account alone
+  # never gets in. Anonymous access and sign-up stay off (compose.yaml); the admin password login stays
+  # as the break-glass path.
+  grafana:
+    environment:
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-http://localhost:3001/}
+      GF_AUTH_ANONYMOUS_ENABLED: 'false'
+      GF_AUTH_GITHUB_ENABLED: ${GRAFANA_GITHUB_CLIENT_ID:+true}
+      GF_AUTH_GITHUB_CLIENT_ID: ${GRAFANA_GITHUB_CLIENT_ID:-}
+      GF_AUTH_GITHUB_CLIENT_SECRET: ${GRAFANA_GITHUB_CLIENT_SECRET:-}
+      GF_AUTH_GITHUB_SCOPES: user:email,read:org
+      GF_AUTH_GITHUB_ALLOW_SIGN_UP: 'true'
+      GF_AUTH_GITHUB_AUTO_LOGIN: 'false'
+      GF_AUTH_GITHUB_ROLE_ATTRIBUTE_STRICT: 'true'
+      GF_AUTH_GITHUB_ALLOW_ASSIGN_GRAFANA_ADMIN: 'false'
+      GF_AUTH_GITHUB_ROLE_ATTRIBUTE_PATH: >-
+        contains(`${GRAFANA_GITHUB_ADMINS:-[]}`, login) && 'Admin' ||
+        contains(`${GRAFANA_GITHUB_EDITORS:-[]}`, login) && 'Editor' ||
+        contains(`${GRAFANA_GITHUB_VIEWERS:-[]}`, login) && 'Viewer'
+
+  synthetic-checkout:
+    environment:
+      APP_ENV: staging
+
+  # Run on the staging host instead.
+  postgres:
+    profiles: [staging-host]
+  redis:
+    profiles: [staging-host]
+  mailpit:
+    profiles: [staging-host]
+  node-exporter:
+    profiles: !override [staging-host]
+  cadvisor:
+    profiles: !override [staging-host]
+  postgres-exporter:
+    profiles: !override [staging-host]
+  redis-exporter:
+    profiles: !override [staging-host]
+  alloy:
+    profiles: !override [staging-host]
