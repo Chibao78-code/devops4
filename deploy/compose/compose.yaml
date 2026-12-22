@@ -605,6 +605,11 @@ services:
         set -eu
         config=/etc/alertmanager/alertmanager.yml
         if [ -z "$${TELEGRAM_BOT_TOKEN:-}" ] || [ -z "$${TELEGRAM_CHAT_ID:-}" ] || [ -z "$${HEALTHCHECKS_PING_URL:-}" ]; then
+          # Staging and monitoring must page: a missing channel there is a deployment error (D73).
+          if [ "$${APP_ENV:-local}" != "local" ]; then
+            echo "error: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID and HEALTHCHECKS_PING_URL are required when APP_ENV=$${APP_ENV}" >&2
+            exit 1
+          fi
           echo "warning: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID or HEALTHCHECKS_PING_URL is empty: using alertmanager.null.yml, alerts are only visible in Grafana and the Alertmanager UI, none is sent" >&2
           config=/etc/alertmanager/alertmanager.null.yml
         else
@@ -621,6 +626,7 @@ services:
       # One instance: no gossip cluster.
       - --cluster.listen-address=
     environment:
+      APP_ENV: ${APP_ENV:-local}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
       HEALTHCHECKS_PING_URL: ${HEALTHCHECKS_PING_URL:-}
