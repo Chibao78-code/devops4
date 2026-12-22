@@ -258,9 +258,9 @@ tests:
         values: '0+1x20'
       - series: 'flashmart_queue_job_duration_seconds_count{env="local",service="worker",job="worker",instance="worker:9403",queue="order-paid",status="failed"}'
         values: '0+0.4x20'
-      - series: 'flashmart_cdn_stale_seconds{env="staging",service="freshness",job="freshness",instance="monitoring:9405",object="home"}'
+      - series: 'flashmart_cdn_stale_seconds{env="staging",service="freshness",job="freshness",instance="freshness-exporter:9405",object="product_list"}'
         values: '0 400'
-      - series: 'flashmart_cdn_stale_seconds{env="staging",service="freshness",job="freshness",instance="monitoring:9405",object="product"}'
+      - series: 'flashmart_cdn_stale_seconds{env="staging",service="freshness",job="freshness",instance="freshness-exporter:9405",object="product_flash"}'
         values: '0 100'
     alert_rule_test:
       - eval_time: 4m
@@ -302,10 +302,10 @@ tests:
               env: staging
               service: freshness
               job: freshness
-              instance: monitoring:9405
-              object: home
+              instance: freshness-exporter:9405
+              object: product_list
             exp_annotations:
-              summary: 'CloudFront serves stale content for home (6m 40s)'
+              summary: 'CloudFront serves stale content for product_list (6m 40s)'
               description: 'The content at the CDN differs from the origin for more than 5 minutes: buyers see an old price or stock.'
               runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/CdnContentStale.md
               dashboard_url: 'http://localhost:3001/d/flashmart-business?var-env=staging'

@@ -108,7 +108,7 @@ Mọi cổng chỉ bind `127.0.0.1`.
 | api | 4000 | Metrics ở 9402 |
 | worker | | Metrics và health ở 9403 |
 | payment-mock | 4002 | Metrics ở 9404 |
-| freshness-exporter | 9405 | Chỉ chạy trên monitoring host |
+| freshness-exporter | 9405 | Chạy trên monitoring host; ở local chỉ khi bật profile Compose `freshness` |
 | PostgreSQL | 5432 | postgres_exporter ở 9187 |
 | Redis | 6379 | redis_exporter ở 9121 |
 | Mailpit | 8025 (giao diện), 1025 (SMTP) | |
@@ -279,8 +279,8 @@ Cache của Next.js ở Sprint 1:
 | `flashmart_queue_jobs` | gauge | queue, state (waiting, active, delayed, failed) | worker (đọc Redis lúc scrape) |
 | `flashmart_queue_job_duration_seconds` | histogram | queue, status (completed, retried, failed) | worker |
 | `flashmart_queue_oldest_waiting_seconds` | gauge | queue | worker (job cũ nhất trong danh sách `wait`, tính từ lúc job sẵn sàng chạy; job delayed và job đang chờ retry không tính) |
-| `flashmart_cdn_stale_seconds` | gauge | object | freshness-exporter (S5-11, chưa có code) |
-| `flashmart_cdn_probe_success` | gauge | object | freshness-exporter (S5-11, chưa có code) |
+| `flashmart_cdn_stale_seconds` | gauge | object (`product_list`, `product_flash`) | freshness-exporter (S5-11): số giây kể từ lần đầu thấy giá trên CDN khác origin; bằng 0 khi khớp. Chỉ so giá và flash sale, không so tồn kho (tồn kho đổi theo đơn mà không invalidate) |
+| `flashmart_cdn_probe_success` | gauge | object | freshness-exporter: 1 khi lần so gần nhất đọc được cả bản CDN và bản origin, 0 khi một bên lỗi (độ cũ đang đếm thì vẫn đếm tiếp) |
 | `flashmart_build_info` | gauge (luôn bằng 1) | version, commit | mọi service |
 | `flashmart_chaos_fault_enabled` | gauge | fault | mọi service (Sprint 1 chỉ payment-mock có công tắc, nên chỉ payment-mock có series) |
 | Metrics mặc định của Node.js (event loop lag, heap, GC) | nhiều loại | | mọi service |
@@ -448,6 +448,7 @@ Tham số không bí mật (String), Terraform hoặc script deploy ghi (TL quy�
 | `/flashmart/monitoring/cloudfront_domain` | Target probe blackbox qua CloudFront | Terraform |
 | `/flashmart/monitoring/synthetic_base_url` | Synthetic checkout chạy qua CloudFront | Terraform |
 | `/flashmart/monitoring/loki_s3_bucket` | Loki lưu log trên S3 | Terraform |
+| `/flashmart/monitoring/freshness_origin_base_url` | freshness-exporter đọc giá gốc từ api của staging (`http://<IP private của staging>:4000`, S5-11) | Terraform |
 | `/flashmart/monitoring/probe_product_path` | Probe thêm một trang sản phẩm, tuỳ chọn | Owner (`aws ssm put-parameter`) |
 
 Secret do `deploy/scripts/put-secrets.sh` ghi (SecureString, `--list` để xem); cloud-init của mỗi máy chỉ đọc `/flashmart/<máy>/*` và đổi tên tham số thành biến `.env` (`jwt_secret` thành `JWT_SECRET`, `deployed_tag` thành `IMAGE_TAG`). Tham số bắt buộc của từng máy: `required_parameters` trong `deploy/terraform/envs/lab/main.tf`.
@@ -457,7 +458,7 @@ Secret do `deploy/scripts/put-secrets.sh` ghi (SecureString, `--list` để xem)
 ### 9.6 Prometheus trên monitoring host
 
 - Tìm máy staging bằng `ec2_sd_configs` theo tag `Role=app` và `Env=staging`. Mỗi job dùng relabel để chọn cổng.
-- Job: `prometheus`, `alertmanager`, `grafana`, `loki`, `alloy`, `node`, `cadvisor`, `postgres`, `redis`, `caddy`, `web`, `api`, `worker`, `payment-mock`, `blackbox-gateway`, `blackbox-healthz`, `node-monitoring` (node_exporter của chính monitoring host), `freshness` (`freshness-exporter:9405`; exporter chưa có nên target đang bị drop bằng relabel, xem comment trong `prometheus.aws.yml`).
+- Job: `prometheus`, `alertmanager`, `grafana`, `loki`, `alloy`, `node`, `cadvisor`, `postgres`, `redis`, `caddy`, `web`, `api`, `worker`, `payment-mock`, `blackbox-gateway`, `blackbox-healthz`, `node-monitoring` (node_exporter của chính monitoring host), `freshness` (`freshness-exporter:9405`, service cùng Compose của monitoring host, S5-11).
 - `prometheus.aws.yml` không được lệch khỏi `prometheus.yml` (TL quyết định D55): `packages/dev-tools/test/prometheus-drift.test.ts` (chạy trong `npm test`) so global, rule files, alerting, limit và relabel `env`/`service` của mọi job chung; job chỉ có ở một file phải ghi lý do trong test đó.
 - blackbox probe: URL CloudFront của trang chủ, trang sản phẩm, `/api/public/products`; `/healthz` của từng service qua cổng nội bộ 94xx.
 - Giữ dữ liệu 30 ngày, tối đa 20 GB (TL quyết định D50: bằng cửa sổ SLO 30 ngày); Prometheus local giữ 7 ngày.
@@ -552,7 +553,7 @@ flashmart-observability/
 │   ├── api/                  # Express
 │   ├── worker/               # BullMQ
 │   ├── payment-mock/         # cổng thanh toán giả lập
-│   └── freshness-exporter/   # exporter tự viết (S5-11, chưa có; job Prometheus `freshness` đã chờ sẵn)
+│   └── freshness-exporter/   # exporter tự viết: so giá trên CDN với origin, cổng 9405 (S5-11)
 ├── packages/
 │   ├── telemetry/            # logger, metrics, request_id, health, shutdown, config, chaos
 │   ├── jobs/                 # tên queue, payload job, JobProducer của api (BullMQ), dùng chung api và worker

@@ -665,6 +665,40 @@ services:
           cpus: '0.5'
           memory: 256M
 
+  # freshness-exporter (plan S5-11, architecture.md 5.5): compares the product prices the CDN serves
+  # with the api. It belongs on the monitoring host (hosts/monitoring.yaml: CloudFront against the
+  # api on staging-internal port 4000, Prometheus job freshness). Locally it starts only with the
+  # profile freshness, against Caddy and the api of dev mode; Caddy does not cache, so the metric
+  # stays 0 unless the two answers really differ. Full mode: FRESHNESS_CDN_BASE_URL=http://caddy:8080
+  # and FRESHNESS_ORIGIN_BASE_URL=http://api:4000.
+  freshness-exporter:
+    <<: *observability-service
+    profiles: [freshness]
+    build:
+      context: ../..
+      dockerfile: apps/freshness-exporter/Dockerfile
+      args: *build-args
+    environment:
+      APP_ENV: ${APP_ENV:-local}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      BIND_HOST: 0.0.0.0
+      INTERNAL_PORT: '9405'
+      FRESHNESS_CDN_BASE_URL: ${FRESHNESS_CDN_BASE_URL:-http://host.docker.internal:8080}
+      FRESHNESS_ORIGIN_BASE_URL: ${FRESHNESS_ORIGIN_BASE_URL:-http://host.docker.internal:4000}
+      FRESHNESS_INTERVAL_SECONDS: ${FRESHNESS_INTERVAL_SECONDS:-}
+      FRESHNESS_TIMEOUT_MS: ${FRESHNESS_TIMEOUT_MS:-}
+      FRESHNESS_PRODUCT_ID: ${FRESHNESS_PRODUCT_ID:-}
+    ports:
+      - '127.0.0.1:9405:9405' # metrics, health
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    networks: [default, app]
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 128M
+
   # The host. On Docker Desktop that is its Linux VM, not Windows (architecture.md section 13). Not
   # in the host network, so network metrics are the container's own; staging can use host mode.
   node-exporter:

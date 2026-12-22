@@ -48,7 +48,7 @@ jobs:
       # file is written at start, so an empty one stands in here. Parsing does not call AWS.
       - name: promtool check config (AWS monitoring host)
         run: |
-          docker compose -f deploy/compose/compose.yaml -f deploy/compose/hosts/monitoring.yaml \
+          IMAGE_TAG=ci docker compose -f deploy/compose/compose.yaml -f deploy/compose/hosts/monitoring.yaml \
             --profile observability run --rm --no-deps --entrypoint sh prometheus \
             -c 'echo "[]" > /etc/prometheus/targets/blackbox-gateway.json && promtool check config --lint=all --lint-fatal /etc/prometheus/prometheus.yml'
       - name: promtool check rules
@@ -111,7 +111,7 @@ jobs:
           # The AWS host overrides (S5-10) are only valid on top of compose.yaml.
           IMAGE_TAG=ci LOKI_PUSH_URL=http://127.0.0.1:3100 docker compose -f deploy/compose/compose.yaml \
             -f deploy/compose/hosts/staging.yaml --profile app config --quiet
-          docker compose -f deploy/compose/compose.yaml -f deploy/compose/hosts/monitoring.yaml \
+          IMAGE_TAG=ci docker compose -f deploy/compose/compose.yaml -f deploy/compose/hosts/monitoring.yaml \
             --profile observability config --quiet
 
   loki:
@@ -133,7 +133,7 @@ jobs:
       # The S3 variant of the monitoring host (S5-15); a placeholder bucket, no AWS call.
       - name: loki -verify-config (S3, AWS monitoring host)
         run: |
-          LOKI_S3_BUCKET=ci-placeholder docker compose -f deploy/compose/compose.yaml \
+          IMAGE_TAG=ci LOKI_S3_BUCKET=ci-placeholder docker compose -f deploy/compose/compose.yaml \
             -f deploy/compose/hosts/monitoring.yaml --profile observability run --rm --no-deps loki \
             -config.file=/etc/loki/loki.yaml -config.expand-env=true -verify-config
 

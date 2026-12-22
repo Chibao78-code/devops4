@@ -1,6 +1,7 @@
-# S5-08: build the four app images for linux/amd64 and linux/arm64 and push them to GHCR
-# (architecture.md 10.1). Each platform builds natively on its own GitHub runner (arm64 runners are free
-# for public repositories), pushed by digest; the merge job then publishes one multi-platform tag set:
+# S5-08: build the four app images and the freshness-exporter of the monitoring host (S5-11) for
+# linux/amd64 and linux/arm64 and push them to GHCR (architecture.md 10.1). Each platform builds
+# natively on its own GitHub runner (arm64 runners are free for public repositories), pushed by digest;
+# the merge job then publishes one multi-platform tag set:
 #   ghcr.io/<owner>/flashmart-<app>:sha-xxxxxxx   every push to main and every tag
 #   ghcr.io/<owner>/flashmart-<app>:1.2.3 and :1.2  tags v1.2.3
 # deploy/scripts/deploy-staging.sh deploys a sha-xxxxxxx tag. Not a required check.
@@ -29,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [api, worker, payment-mock, web]
+        app: [api, worker, payment-mock, web, freshness-exporter]
         platform: [linux/amd64, linux/arm64]
         include:
           - platform: linux/amd64
@@ -105,7 +106,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [api, worker, payment-mock, web]
+        app: [api, worker, payment-mock, web, freshness-exporter]
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

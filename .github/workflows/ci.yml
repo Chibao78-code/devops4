@@ -132,9 +132,9 @@ jobs:
 
   # Builds every app image on pull requests, without pushing (S1-11, TL decisions D21, D23); publishing
   # to GHCR is images.yml (architecture.md section 10.1). Developers' machines may have no Docker,
-  # so this is where the Dockerfiles are really built: api, payment-mock, worker and web, and a
-  # missing Dockerfile fails the job. Each image must run as non-root, have a HEALTHCHECK and carry
-  # VERSION and GIT_SHA. On push to main the job is skipped (reported as passed).
+  # so this is where the Dockerfiles are really built: api, payment-mock, worker, web and
+  # freshness-exporter, and a missing Dockerfile fails the job. Each image must run as non-root, have
+  # a HEALTHCHECK and carry VERSION and GIT_SHA. On push to main the job is skipped (reported as passed).
   images:
     name: images
     if: github.event_name == 'pull_request'
@@ -193,6 +193,7 @@ jobs:
           build payment-mock
           build worker
           build web
+          build freshness-exporter
 
   # The whole stack of the Compose profile app (S1-11: `docker compose --profile app up --build` starts
   # every service). Developers' machines may have no Docker, so this job is the only place where the

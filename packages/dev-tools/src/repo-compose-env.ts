@@ -7,6 +7,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { apiEnv } from '../../../apps/api/src/config.ts';
 import { seedEnv } from '../../../apps/api/src/db/seed.ts';
+import { freshnessEnv } from '../../../apps/freshness-exporter/src/config.ts';
 import { paymentMockEnv } from '../../../apps/payment-mock/src/config.ts';
 import { webEnv } from '../../../apps/web/src/server/config.ts';
 import { workerEnv } from '../../../apps/worker/src/config.ts';
@@ -46,6 +47,10 @@ export const APP_READERS: Readonly<Record<string, EnvReader>> = {
   api: schemaEnv('apps/api/src/config.ts (apiEnv)', apiEnv),
   worker: schemaEnv('apps/worker/src/config.ts (workerEnv)', workerEnv),
   'payment-mock': schemaEnv('apps/payment-mock/src/config.ts (paymentMockEnv)', paymentMockEnv),
+  'freshness-exporter': schemaEnv(
+    'apps/freshness-exporter/src/config.ts (freshnessEnv)',
+    freshnessEnv,
+  ),
   // The standalone server.js of Next.js also reads HOSTNAME and PORT
   // (node_modules/next/dist/build/utils.js); PORT is in webEnv already.
   web: schemaEnv('apps/web/src/server/config.ts (webEnv) and Next.js', webEnv, ['HOSTNAME']),

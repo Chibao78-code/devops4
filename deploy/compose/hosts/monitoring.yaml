@@ -9,6 +9,7 @@
 #   - Loki stores in S3 (observability/loki/loki.s3.yaml) and accepts pushes from the staging Alloy on
 #     port 3100 (security group monitoring admits staging-internal only);
 #   - the synthetic check runs here against CloudFront (D51, SYNTHETIC_BASE_URL);
+#   - the freshness-exporter runs here (S5-11): CloudFront against the api of the staging host;
 #   - the data services, exporters and Alloy run on the staging host instead (hosts/staging.yaml),
 #     except node_exporter: it also runs here for the host's own disk and memory (job node-monitoring,
 #     D55; port 9100 stays on 127.0.0.1, Prometheus reaches it on the Compose network).
@@ -98,6 +99,19 @@ services:
   synthetic-checkout:
     environment:
       APP_ENV: staging
+
+  # S5-11: CloudFront against the api of the staging host (staging-internal port 4000, architecture.md
+  # 9.1). FRESHNESS_ORIGIN_BASE_URL is in .env from Parameter Store
+  # /flashmart/monitoring/freshness_origin_base_url (Terraform writes the private address of the
+  # staging host; first boot waits for it). An empty CLOUDFRONT_DOMAIN makes the exporter stop at
+  # start (config.invalid), like Prometheus above. Prometheus job freshness scrapes
+  # freshness-exporter:9405 on the Compose network; 9405 stays on 127.0.0.1.
+  freshness-exporter:
+    profiles: !override [observability]
+    image: ghcr.io/chibao78-code/flashmart-freshness-exporter:${IMAGE_TAG:?set IMAGE_TAG}
+    build: !reset null
+    environment:
+      FRESHNESS_CDN_BASE_URL: https://${CLOUDFRONT_DOMAIN:-}
 
   # Run on the staging host instead.
   postgres:

@@ -53,6 +53,7 @@ describe('compose.yaml of this repository', () => {
       api: ['JWT_SECRET', 'PAYMENT_HMAC_SECRET', 'POSTGRES_PASSWORD'],
       worker: ['POSTGRES_PASSWORD', 'REVALIDATE_TOKEN'],
       'payment-mock': ['PAYMENT_HMAC_SECRET'],
+      'freshness-exporter': [],
       web: ['REVALIDATE_TOKEN'],
     });
   });
