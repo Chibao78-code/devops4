@@ -64,6 +64,8 @@
 | GitHub CLI `gh` | `2.106.1` | Máy local | |
 | WSL, Ubuntu | WSL `3.0.5`, Ubuntu `24.04.5 LTS` | Máy local (S0-09) | Cùng bản Ubuntu với EC2 (architecture.md mục 9.2) |
 | Terraform | `1.17.3` | Release mới nhất (02/12/2026) | Cài trong Ubuntu WSL ở Sprint 5 |
+| Terraform provider `hashicorp/aws` | `6.75.0` | Bản mới nhất trên registry.terraform.io (S5-02) | Pin chính xác (`= 6.75.0`) trong mọi `versions.tf`; hash nằm trong `.terraform.lock.hcl` |
+| Terraform provider `hashicorp/random` | `3.9.1` | Bản mới nhất trên registry.terraform.io (S5-07) | Chỉ ở `envs/lab`, sinh giá trị `X-Origin-Verify` |
 | AWS CLI v2 | `2.44.2` | Tag mới nhất của `aws/aws-cli` | Cần từ 2.32 trở lên cho `aws login` (S5-01) |
 | Docker Engine, Compose plugin trên EC2 | apt `5:29.10.2-1~ubuntu.24.04~noble`, `5.8.1-1~ubuntu.24.04~noble` | Repo apt `download.docker.com`, cài bằng cloud-init (S5-05, `deploy/terraform/modules/host`) | Cùng bản với máy local; `apt-mark hold` để `apt upgrade` không đổi bản |
 | AWS CLI v2 trên EC2 | `2.44.2` | `awscli-exe-linux-aarch64-2.44.2.zip`, cài bằng cloud-init (S5-05) | Cùng bản với máy owner |

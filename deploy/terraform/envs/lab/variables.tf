@@ -26,3 +26,9 @@ variable "image_tag" {
   type        = string
   default     = "main"
 }
+
+variable "allow_cdn_invalidation" {
+  description = "Let the staging host call cloudfront:CreateInvalidation; false removes it for game day GD-4."
+  type        = bool
+  default     = true
+}

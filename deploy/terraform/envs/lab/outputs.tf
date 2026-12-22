@@ -12,3 +12,13 @@ output "monitoring_instance_id" {
   description = "Instance id of the monitoring host (SSM port forwarding target)."
   value       = module.monitoring.instance_id
 }
+
+output "cloudfront_domain_name" {
+  description = "Public URL host of staging (https://<name>/)."
+  value       = module.cdn.domain_name
+}
+
+output "cloudfront_distribution_id" {
+  description = "Distribution id for deploy-staging.sh invalidations."
+  value       = module.cdn.distribution_id
+}
