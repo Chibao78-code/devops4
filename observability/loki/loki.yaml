@@ -53,6 +53,9 @@ limits_config:
   # Loki 3 adds a label service_name copied from `service` when this list finds one; the label set
   # stays env, service and container (plan S3-02).
   discover_service_name: []
+  # Loki stores the level of each line (the level field of pino and Caddy) as the structured
+  # metadata detected_level, never a label; the Logs dashboard filters on it (S3-06).
+  discover_log_levels: true
 
 # The dashboards query with $__auto steps; repeated range queries come from this cache.
 query_range:

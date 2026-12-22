@@ -15,8 +15,8 @@ Alertmanager and the alerts come in Sprint 4.
 | `prometheus/targets/` | Ignored by git: the targets of a native run, written by `npm run prometheus:targets` |
 | `prometheus/rules/` | Recording rules: RED, SLI (plan section 7), business, dependencies, infrastructure, meta-monitoring |
 | `prometheus/tests/` | `promtool test rules` unit tests of every rule file |
-| `grafana/provisioning/` | Datasource (uid `prometheus`) and the dashboard provider |
-| `grafana/dashboards/` | Service overview, Business, Dependencies, Infrastructure, Meta-monitoring |
+| `grafana/provisioning/` | Datasources (uid `prometheus`, and `loki` from S3-06) and the dashboard provider |
+| `grafana/dashboards/` | Service overview, Business, Dependencies, Infrastructure, Meta-monitoring, Logs (S3-06) |
 | `external-metrics.json` | Metric names of exporters, Prometheus, Grafana, Caddy and the Node.js runtime that the dashboards may use, with where each was seen |
 
 ## One configuration, three ways to run it
@@ -69,7 +69,8 @@ prometheus --config.file=observability/prometheus/prometheus.yml --storage.tsdb.
   `REDIS_ADDR`. node_exporter and cAdvisor exist for Linux only.
 - Grafana: `grafana server --homepath <install dir>` with `GF_PATHS_PROVISIONING` set to the full path
   of `observability/grafana/provisioning`, `GRAFANA_DASHBOARDS_PATH` to that of
-  `observability/grafana/dashboards`, `PROMETHEUS_URL=http://127.0.0.1:19090`, `GF_PATHS_DATA` to an
+  `observability/grafana/dashboards`, `PROMETHEUS_URL=http://127.0.0.1:19090`, `LOKI_URL` (Loki,
+  `http://127.0.0.1:13100` for dev-obs), `GF_PATHS_DATA` to an
   empty folder, `GF_SERVER_HTTP_ADDR=127.0.0.1`, `GF_SERVER_HTTP_PORT` and
   `GF_SECURITY_ADMIN_PASSWORD`.
 - Without `--set` and `--skip`, `prometheus:targets` copies the mode as it is, which is how
@@ -225,3 +226,18 @@ expressions in JavaScript; the script needs the binary (CI: `.github/workflows/o
 ```powershell
 node packages/dev-tools/src/alloy-redaction.ts --alloy <path to alloy>   # or $env:ALLOY_BIN
 ```
+
+## Logs dashboard and links from metrics (S3-06)
+
+`FlashMart / Logs` (`grafana/dashboards/logs.json`, datasource uid `loki`) shows log lines per
+second and errors per second by service, the lines themselves, and a table of lines by service and
+level. Filters: `env`, `service` (stream labels), `level` (`detected_level`, which Loki takes from
+the `level` field), `request_id` (structured metadata, prefix match) and a text. Following one
+order: paste its `request_id` (from an error page or an api answer) and the lines of api,
+payment-mock and worker for that request appear together.
+
+The metric panels of `FlashMart / Service overview` (rates, 5xx, latency, routes, jobs) have data
+links: click a point and choose "Logs of <service> in this time range" or "Errors and warnings of
+<service> ...", which opens the Logs dashboard with the same env, service and time range.
+`check:dashboards` checks LogQL queries (stream selectors on `env`, `service`, `container` only)
+and every link between dashboards (the uid and the `var-` names must exist).

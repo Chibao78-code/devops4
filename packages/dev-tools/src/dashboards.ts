@@ -2,7 +2,10 @@
 // valid JSON, the provisioned datasource uid everywhere, unique panel ids, defined variables, and
 // every metric of every query defined somewhere: in the services' source, by a recording rule, or in
 // observability/external-metrics.json (exporters, Prometheus, Grafana, Caddy, Node.js defaults).
-// The same metric check runs over the expressions of the recording rules.
+// The same metric check runs over the expressions of the recording rules. Queries of a Loki datasource
+// are LogQL: their stream selectors may use the stream labels only (S3-03), and links between
+// dashboards must point to a dashboard and variables that exist (S3-06).
+import { STREAM_LABELS } from './loki-streams.ts';
 
 export interface Problem {
   file: string;
@@ -10,10 +13,14 @@ export interface Problem {
   message: string;
 }
 
-/** A PromQL expression found in a dashboard or a rule file, with where it was found. */
+/** A query found in a dashboard or a rule file, with where it was found. */
 export interface FoundQuery {
   where: string;
   expr: string;
+  /** LogQL for a Loki datasource; PromQL when absent. */
+  language?: 'logql';
+  /** The datasource uid of a LogQL query (the live check sends it there). */
+  datasourceUid?: string;
 }
 
 const KEYWORDS = new Set([
@@ -167,6 +174,121 @@ export function provisionedDatasourceUids(text: string): string[] {
   );
 }
 
+/** The uid and type of each datasource of a provisioning file (one `- name:` item each). */
+export function provisionedDatasources(text: string): { uid: string; type?: string }[] {
+  return text
+    .split(/^\s*-\s+(?=\w+:)/m)
+    .slice(1)
+    .flatMap((item) => {
+      const uid = /^\s*uid:\s*['"]?([A-Za-z0-9_.-]+)/m.exec(item)?.[1];
+      const type = /^\s*type:\s*['"]?([A-Za-z0-9_.-]+)/m.exec(item)?.[1];
+      return uid === undefined ? [] : [type === undefined ? { uid } : { uid, type }];
+    });
+}
+
+/**
+ * Problems of a LogQL query: a stream selector may match only the stream labels of plan S3-02
+ * (env, service, container). Ids are structured metadata, filtered after the selector
+ * (`| request_id="..."`), never selected as labels (S3-03). `{{...}}` templates are not selectors.
+ */
+export function logqlProblems(expr: string): string[] {
+  const problems: string[] = [];
+  // Grafana variables such as `${service:regex}` hold braces too: take them out first.
+  const text = expr.replace(/\$\{[^{}]*\}/g, 'X');
+  const selectors = [...text.matchAll(/(?<!\{)\{([^{}]*)\}(?!\})/g)].map((m) => m[1] ?? '');
+  if (selectors.length === 0) problems.push('no stream selector {...}');
+  for (const selector of selectors) {
+    const names = [...selector.matchAll(/([A-Za-z_][A-Za-z0-9_]*)\s*(?:=~|!~|!=|=)/g)].map(
+      (m) => m[1] ?? '',
+    );
+    if (names.length === 0) problems.push(`stream selector {${selector}} matches no label`);
+    for (const name of names) {
+      if (!(STREAM_LABELS as readonly string[]).includes(name)) {
+        problems.push(
+          `stream selector uses "${name}", not a stream label (${STREAM_LABELS.join(', ')}); ` +
+            `filter it after the selector`,
+        );
+      }
+    }
+  }
+  return problems;
+}
+
+/** Every `url` of a `links` list in a dashboard: dashboard links, panel links, data links. */
+export function linkUrls(value: unknown, where = 'dashboard'): { where: string; url: string }[] {
+  const found: { where: string; url: string }[] = [];
+  const visit = (node: unknown, path: string) => {
+    if (Array.isArray(node)) {
+      node.forEach((child, i) => visit(child, `${path}[${i}]`));
+      return;
+    }
+    if (typeof node !== 'object' || node === null) return;
+    for (const [key, child] of Object.entries(node)) {
+      if (key === 'links' && Array.isArray(child)) {
+        child.forEach((link: unknown, i) => {
+          const url = (link as { url?: unknown } | null)?.url;
+          if (typeof url === 'string') found.push({ where: `${path}.links[${i}]`, url });
+        });
+      }
+      visit(child, `${path}.${key}`);
+    }
+  };
+  visit(value, where);
+  return found;
+}
+
+/**
+ * Links between dashboards (`/d/<uid>/...?var-<name>=...`): the uid must be one of these dashboards
+ * and each var-<name> a variable of the target, else the link opens nothing or ignores the filter.
+ */
+export function dashboardLinkProblems(dashboards: { file: string; text: string }[]): Problem[] {
+  const parsed = dashboards.flatMap(({ file, text }) => {
+    try {
+      return [{ file, dashboard: JSON.parse(text) as Dashboard }];
+    } catch {
+      return [];
+    }
+  });
+  const variablesByUid = new Map<string, Set<string>>();
+  for (const { dashboard } of parsed) {
+    if (typeof dashboard.uid !== 'string') continue;
+    const list = Array.isArray(dashboard.templating?.list) ? dashboard.templating.list : [];
+    variablesByUid.set(
+      dashboard.uid,
+      new Set(
+        (list as { name?: unknown }[]).flatMap((v) => (typeof v.name === 'string' ? [v.name] : [])),
+      ),
+    );
+  }
+  const problems: Problem[] = [];
+  for (const { file, dashboard } of parsed) {
+    for (const { where, url } of linkUrls(dashboard)) {
+      const match = /^\/d\/([^/?#]+)[^?#]*(?:\?([^#]*))?/.exec(url);
+      if (match?.[1] === undefined) continue;
+      const target = variablesByUid.get(match[1]);
+      if (target === undefined) {
+        problems.push({
+          file,
+          where,
+          message: `link to dashboard uid "${match[1]}", which is not in Git`,
+        });
+        continue;
+      }
+      for (const param of (match[2] ?? '').split('&')) {
+        const name = /^var-([^=]+)=/.exec(param)?.[1];
+        if (name !== undefined && !target.has(name)) {
+          problems.push({
+            file,
+            where,
+            message: `link sets var-${name}, not a variable of "${match[1]}"`,
+          });
+        }
+      }
+    }
+  }
+  return problems;
+}
+
 interface Panel {
   id?: unknown;
   type?: unknown;
@@ -193,6 +315,8 @@ export function allPanels(dashboard: { panels?: unknown }): Panel[] {
 export interface CheckContext {
   datasourceUids: Set<string>;
   knownMetrics: Set<string>;
+  /** The provisioned datasources of type loki (a subset of datasourceUids): their queries are LogQL. */
+  lokiUids?: Set<string>;
 }
 
 interface Dashboard {
@@ -268,11 +392,29 @@ export function checkDashboard(
         problem(where, `unknown metric or recording rule "${name}"`);
       }
     }
+    checkVariables(where, expr);
+  };
+
+  const checkVariables = (where: string, expr: string) => {
     for (const ref of variableReferences(expr)) {
       if (!variables.has(ref) && !GLOBAL_VARIABLES.test(ref)) {
         problem(where, `variable $${ref} is not defined in templating`);
       }
     }
+  };
+
+  const lokiUid = (value: unknown): string | undefined => {
+    const uidValue =
+      typeof value === 'object' && value !== null ? (value as { uid?: unknown }).uid : undefined;
+    return typeof uidValue === 'string' && context.lokiUids?.has(uidValue) === true
+      ? uidValue
+      : undefined;
+  };
+
+  const checkLogQuery = (where: string, expr: string, datasourceUid: string) => {
+    queries.push({ where, expr, language: 'logql', datasourceUid });
+    for (const message of logqlProblems(expr)) problem(where, message);
+    checkVariables(where, expr);
   };
 
   for (const variable of templating as {
@@ -284,6 +426,16 @@ export function checkDashboard(
     if (variable.type !== 'query') continue;
     const where = `variable ${String(variable.name)}`;
     checkDatasource(where, variable.datasource, true);
+    const loki = lokiUid(variable.datasource);
+    if (loki !== undefined) {
+      // Grafana's Loki variable: { label, stream, type }; the stream selector is LogQL.
+      const stream = (variable.query as { stream?: unknown } | undefined)?.stream;
+      if (typeof stream === 'string' && stream.trim() !== '') {
+        for (const message of logqlProblems(stream)) problem(where, message);
+        checkVariables(where, stream);
+      }
+      continue;
+    }
     const expr = variableQueryExpr(variable.query);
     if (expr !== undefined) checkQuery(where, expr);
   }
@@ -331,9 +483,11 @@ export function checkDashboard(
         refIds.add(target.refId);
       }
       checkDatasource(where, target.datasource, false);
-      if (typeof target.expr === 'string' && target.expr.trim() !== '')
-        checkQuery(where, target.expr);
-      else problem(where, 'no expr');
+      const loki = lokiUid(target.datasource ?? panel.datasource);
+      if (typeof target.expr === 'string' && target.expr.trim() !== '') {
+        if (loki !== undefined) checkLogQuery(where, target.expr, loki);
+        else checkQuery(where, target.expr);
+      } else problem(where, 'no expr');
     }
   }
   return { problems, uid, title, queries };

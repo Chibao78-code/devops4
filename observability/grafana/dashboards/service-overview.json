@@ -258,7 +258,13 @@
           },
           "color": {
             "mode": "thresholds"
-          }
+          },
+          "links": [
+            {
+              "title": "Logs of ${service} in this time range",
+              "url": "/d/flashmart-logs/flashmart-logs?var-env=${env}&var-service=${service}&${__url_time_range}"
+            }
+          ]
         },
         "overrides": []
       },
@@ -328,7 +334,17 @@
           },
           "color": {
             "mode": "thresholds"
-          }
+          },
+          "links": [
+            {
+              "title": "Errors and warnings of ${service} in this time range",
+              "url": "/d/flashmart-logs/flashmart-logs?var-env=${env}&var-service=${service}&var-level=error&var-level=fatal&var-level=warn&${__url_time_range}"
+            },
+            {
+              "title": "Logs of ${service} in this time range",
+              "url": "/d/flashmart-logs/flashmart-logs?var-env=${env}&var-service=${service}&${__url_time_range}"
+            }
+          ]
         },
         "overrides": []
       },
@@ -543,7 +559,17 @@
             "thresholdsStyle": {
               "mode": "off"
             }
-          }
+          },
+          "links": [
+            {
+              "title": "Logs of ${service} in this time range",
+              "url": "/d/flashmart-logs/flashmart-logs?var-env=${env}&var-service=${service}&${__url_time_range}"
+            },
+            {
+              "title": "Errors and warnings of ${service} in this time range",
+              "url": "/d/flashmart-logs/flashmart-logs?var-env=${env}&var-service=${service}&var-level=error&var-level=fatal&var-level=warn&${__url_time_range}"
+            }
+          ]
         },
         "overrides": []
       },
@@ -620,7 +646,17 @@
             "thresholdsStyle": {
               "mode": "line"
             }
-          }
+          },
+          "links": [
+            {
+              "title": "Errors and warnings of ${service} in this time range",
+              "url": "/d/flashmart-logs/flashmart-logs?var-env=${env}&var-service=${service}&var-level=error&var-level=fatal&var-level=warn&${__url_time_range}"
+            },
+            {
+              "title": "Logs of ${service} in this time range",
+              "url": "/d/flashmart-logs/flashmart-logs?var-env=${env}&var-service=${service}&${__url_time_range}"
+            }
+          ]
         },
         "overrides": []
       },
@@ -711,7 +747,13 @@
             "thresholdsStyle": {
               "mode": "off"
             }
-          }
+          },
+          "links": [
+            {
+              "title": "Logs of ${service} in this time range",
+              "url": "/d/flashmart-logs/flashmart-logs?var-env=${env}&var-service=${service}&${__url_time_range}"
+            }
+          ]
         },
         "overrides": []
       },
@@ -862,7 +904,13 @@
             "thresholdsStyle": {
               "mode": "off"
             }
-          }
+          },
+          "links": [
+            {
+              "title": "Logs of ${service} in this time range",
+              "url": "/d/flashmart-logs/flashmart-logs?var-env=${env}&var-service=${service}&${__url_time_range}"
+            }
+          ]
         },
         "overrides": []
       },
@@ -930,7 +978,13 @@
             "thresholdsStyle": {
               "mode": "off"
             }
-          }
+          },
+          "links": [
+            {
+              "title": "Logs of ${service} in this time range",
+              "url": "/d/flashmart-logs/flashmart-logs?var-env=${env}&var-service=${service}&${__url_time_range}"
+            }
+          ]
         },
         "overrides": []
       },
@@ -998,7 +1052,17 @@
             "thresholdsStyle": {
               "mode": "off"
             }
-          }
+          },
+          "links": [
+            {
+              "title": "Errors and warnings of ${service} in this time range",
+              "url": "/d/flashmart-logs/flashmart-logs?var-env=${env}&var-service=${service}&var-level=error&var-level=fatal&var-level=warn&${__url_time_range}"
+            },
+            {
+              "title": "Logs of ${service} in this time range",
+              "url": "/d/flashmart-logs/flashmart-logs?var-env=${env}&var-service=${service}&${__url_time_range}"
+            }
+          ]
         },
         "overrides": []
       },
@@ -1080,7 +1144,17 @@
             "thresholdsStyle": {
               "mode": "off"
             }
-          }
+          },
+          "links": [
+            {
+              "title": "Logs of ${service} in this time range",
+              "url": "/d/flashmart-logs/flashmart-logs?var-env=${env}&var-service=${service}&${__url_time_range}"
+            },
+            {
+              "title": "Errors and warnings of ${service} in this time range",
+              "url": "/d/flashmart-logs/flashmart-logs?var-env=${env}&var-service=${service}&var-level=error&var-level=fatal&var-level=warn&${__url_time_range}"
+            }
+          ]
         },
         "overrides": []
       },
@@ -1149,7 +1223,13 @@
             "thresholdsStyle": {
               "mode": "off"
             }
-          }
+          },
+          "links": [
+            {
+              "title": "Logs of ${service} in this time range",
+              "url": "/d/flashmart-logs/flashmart-logs?var-env=${env}&var-service=${service}&${__url_time_range}"
+            }
+          ]
         },
         "overrides": []
       },

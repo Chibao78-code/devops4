@@ -11,9 +11,11 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   checkDashboard,
+  dashboardLinkProblems,
   duplicateProblems,
   framesHaveData,
   promqlMetricNames,
+  provisionedDatasources,
   provisionedDatasourceUids,
   ruleFile,
   sourceMetricNames,
@@ -83,6 +85,15 @@ const datasourceUids = new Set(
   ),
 );
 
+const lokiUids = new Set(
+  filesUnder(at('observability', 'grafana', 'provisioning', 'datasources'), '.yml').flatMap(
+    (file) =>
+      provisionedDatasources(readFileSync(file, 'utf8'))
+        .filter((datasource) => datasource.type === 'loki')
+        .map((datasource) => datasource.uid),
+  ),
+);
+
 const problems: Problem[] = [];
 
 // The recording rules may use only known metrics too (a typo there leaves a dashboard empty).
@@ -104,11 +115,13 @@ const dashboards = filesUnder(at('observability', 'grafana', 'dashboards'), '.js
   const result = checkDashboard(repoPath(file), readFileSync(file, 'utf8'), {
     datasourceUids,
     knownMetrics: known,
+    lokiUids,
   });
   problems.push(...result.problems);
   return { file: repoPath(file), text: readFileSync(file, 'utf8'), ...result };
 });
 problems.push(...duplicateProblems(dashboards));
+problems.push(...dashboardLinkProblems(dashboards));
 
 for (const dashboard of dashboards) {
   const count = dashboard.problems.length;
@@ -201,8 +214,12 @@ async function runQuery(
       queries: [
         {
           refId: 'A',
-          datasource: { type: 'prometheus', uid },
+          datasource:
+            query.language === 'logql'
+              ? { type: 'loki', uid: query.datasourceUid }
+              : { type: 'prometheus', uid },
           expr,
+          ...(query.language === 'logql' ? { queryType: 'range' } : {}),
           range: true,
           instant: false,
           intervalMs: 15000,

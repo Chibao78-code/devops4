@@ -4,9 +4,12 @@ import { describe, it } from 'node:test';
 import {
   allPanels,
   checkDashboard,
+  dashboardLinkProblems,
   duplicateProblems,
   framesHaveData,
+  logqlProblems,
   promqlMetricNames,
+  provisionedDatasources,
   provisionedDatasourceUids,
   ruleFile,
   sourceMetricNames,
@@ -164,6 +167,139 @@ describe('provisionedDatasourceUids', () => {
 });
 
 const DS = { type: 'prometheus', uid: 'prometheus' };
+
+describe('provisionedDatasources', () => {
+  it('reads the uid and the type of each datasource', () => {
+    assert.deepEqual(
+      provisionedDatasources(
+        'apiVersion: 1\ndatasources:\n  - name: P\n    uid: prometheus\n    type: prometheus\n' +
+          '  - name: L\n    type: loki\n    uid: "loki"\n    jsonData:\n      maxLines: 1000\n',
+      ),
+      [
+        { uid: 'prometheus', type: 'prometheus' },
+        { uid: 'loki', type: 'loki' },
+      ],
+    );
+  });
+});
+
+describe('logqlProblems (S3-03)', () => {
+  it('accepts selectors on env, service and container, with metadata filtered after them', () => {
+    for (const expr of [
+      '{env="$env", service=~"$service"} |= "$search" | request_id=~"$request_id.*"',
+      'sum by (service) (rate({service=~"${service:regex}"} | detected_level="error" [$__auto]))',
+      '{container!=""} | json | line_format "{{.msg}}"',
+    ]) {
+      assert.deepEqual(logqlProblems(expr), [], expr);
+    }
+  });
+
+  it('rejects an id as a stream label, an empty selector and a query without one', () => {
+    assert.deepEqual(logqlProblems('{service="api", request_id="r-1"}'), [
+      'stream selector uses "request_id", not a stream label (env, service, container); filter it after the selector',
+    ]);
+    assert.deepEqual(logqlProblems('{}'), ['stream selector {} matches no label']);
+    assert.deepEqual(logqlProblems('sum(rate(x[5m]))'), ['no stream selector {...}']);
+  });
+});
+
+describe('checkDashboard with a Loki datasource', () => {
+  const LOKI = { type: 'loki', uid: 'loki' };
+  const lokiContext: CheckContext = {
+    datasourceUids: new Set(['prometheus', 'loki']),
+    knownMetrics: new Set(),
+    lokiUids: new Set(['loki']),
+  };
+  const dashboard = (expr: string, stream = '{env="$env"}') => ({
+    uid: 'flashmart-logs-test',
+    title: 'Logs test',
+    templating: {
+      list: [
+        {
+          name: 'env',
+          type: 'query',
+          datasource: LOKI,
+          query: { label: 'env', stream: '', type: 1 },
+        },
+        {
+          name: 'service',
+          type: 'query',
+          datasource: LOKI,
+          query: { label: 'service', stream, type: 1 },
+        },
+      ],
+    },
+    panels: [
+      { id: 1, type: 'logs', title: 'lines', datasource: LOKI, targets: [{ refId: 'A', expr }] },
+    ],
+  });
+
+  it('checks LogQL as LogQL: no metric names, stream labels only, defined variables', () => {
+    const ok = checkDashboard(
+      'l.json',
+      JSON.stringify(
+        dashboard('sum by (service) (rate({env="$env", service=~"$service"} [$__auto]))'),
+      ),
+      lokiContext,
+    );
+    assert.deepEqual(ok.problems, []);
+    assert.deepEqual(ok.queries, [
+      {
+        where: 'panel 1 "lines" A',
+        expr: 'sum by (service) (rate({env="$env", service=~"$service"} [$__auto]))',
+        language: 'logql',
+        datasourceUid: 'loki',
+      },
+    ]);
+    const bad = checkDashboard(
+      'l.json',
+      JSON.stringify(dashboard('{order_id="$order"}', '{request_id!=""}')),
+      lokiContext,
+    ).problems.map((p) => `${p.where}: ${p.message}`);
+    assert.deepEqual(bad, [
+      'variable service: stream selector uses "request_id", not a stream label (env, service, container); filter it after the selector',
+      'panel 1 "lines" A: stream selector uses "order_id", not a stream label (env, service, container); filter it after the selector',
+      'panel 1 "lines" A: variable $order is not defined in templating',
+    ]);
+  });
+});
+
+describe('dashboardLinkProblems (S3-06)', () => {
+  const board = (uid: string, variables: string[], links: unknown[] = []) => ({
+    file: `${uid}.json`,
+    text: JSON.stringify({
+      uid,
+      templating: { list: variables.map((name) => ({ name })) },
+      panels: [{ id: 1, fieldConfig: { defaults: { links } } }],
+    }),
+  });
+
+  it('accepts links to a dashboard in Git with its variables, and ignores other URLs', () => {
+    const links = [
+      { title: 'l', url: '/d/logs/logs?var-env=${env}&var-service=${service}&${__url_time_range}' },
+      { title: 'docs', url: 'https://grafana.com/docs/' },
+    ];
+    assert.deepEqual(
+      dashboardLinkProblems([board('logs', ['env', 'service']), board('o', [], links)]),
+      [],
+    );
+  });
+
+  it('reports an unknown dashboard uid and a variable the target does not have', () => {
+    const links = [
+      { url: '/d/nope/x?var-env=1' },
+      { url: '/d/logs/logs?var-env=1&var-level=error' },
+    ];
+    assert.deepEqual(
+      dashboardLinkProblems([board('logs', ['env']), board('o', [], links)]).map((p) => p.message),
+      [
+        'link to dashboard uid "nope", which is not in Git',
+        'link sets var-level, not a variable of "logs"',
+      ],
+    );
+  });
+});
+
 const context: CheckContext = {
   datasourceUids: new Set(['prometheus']),
   knownMetrics: new Set(['up', 'service:http_requests:rate5m']),
@@ -398,23 +534,24 @@ describe('the dashboards of this repository', () => {
     sources: { metrics: string[] }[];
   };
   for (const source of external.sources) for (const name of source.metrics) known.add(name);
+  const datasources = ['prometheus.yml', 'loki.yml'].flatMap((file) =>
+    provisionedDatasources(repoFile(`observability/grafana/provisioning/datasources/${file}`)),
+  );
   const repoContext: CheckContext = {
-    datasourceUids: new Set(
-      provisionedDatasourceUids(
-        repoFile('observability/grafana/provisioning/datasources/prometheus.yml'),
-      ),
-    ),
+    datasourceUids: new Set(datasources.map((datasource) => datasource.uid)),
     knownMetrics: known,
+    lokiUids: new Set(datasources.filter((d) => d.type === 'loki').map((d) => d.uid)),
   };
   const files = readdirSync(new URL('observability/grafana/dashboards/', root)).filter((f) =>
     f.endsWith('.json'),
   );
 
-  it('are the five dashboards of plan S2-05', () => {
+  it('are the five dashboards of plan S2-05 and the Logs dashboard of S3-06', () => {
     assert.deepEqual(files.sort(), [
       'business.json',
       'dependencies.json',
       'infrastructure.json',
+      'logs.json',
       'meta-monitoring.json',
       'service-overview.json',
     ]);
@@ -438,14 +575,44 @@ describe('the dashboards of this repository', () => {
       );
     });
     it(`${result.file} reads rates and quantiles from recording rules, not raw counters`, () => {
-      const raw = result.queries.filter((q) =>
-        /\b(rate|irate|increase|histogram_quantile)\s*\(/.test(q.expr),
+      // LogQL counts log lines at query time; there are no recording rules for logs.
+      const raw = result.queries.filter(
+        (q) =>
+          q.language !== 'logql' && /\b(rate|irate|increase|histogram_quantile)\s*\(/.test(q.expr),
       );
       assert.deepEqual(raw, []);
     });
   }
 
   it('have unique uids and titles', () => assert.deepEqual(duplicateProblems(results), []));
+
+  const texts = files.map((file) => ({
+    file,
+    text: repoFile(`observability/grafana/dashboards/${file}`),
+  }));
+  it('link only to dashboards and variables that exist', () =>
+    assert.deepEqual(dashboardLinkProblems(texts), []));
+
+  it('link the RED panels of Service overview to the logs of their service and time range (S3-06)', () => {
+    const overview = JSON.parse(
+      repoFile('observability/grafana/dashboards/service-overview.json'),
+    ) as {
+      panels: { title: string; fieldConfig?: { defaults?: { links?: { url: string }[] } } }[];
+    };
+    for (const title of ['Requests per second by status', '5xx ratio', 'Latency p50, p95, p99']) {
+      const panel = overview.panels.find((p) => p.title === title && p.fieldConfig !== undefined);
+      const urls = panel?.fieldConfig?.defaults?.links?.map((link) => link.url) ?? [];
+      assert.ok(
+        urls.some(
+          (url) =>
+            url.startsWith('/d/flashmart-logs/') &&
+            url.includes('var-service=${service}') &&
+            url.includes('${__url_time_range}'),
+        ),
+        title,
+      );
+    }
+  });
 
   it('rules use only metrics the services, other rules or the external catalogue define', () => {
     const unknown = rules.flatMap((rule) =>

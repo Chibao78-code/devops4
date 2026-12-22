@@ -100,8 +100,13 @@ describe('compose.yaml of this repository', () => {
       ),
     );
     assert.deepEqual(required, {
-      // The provisioning files read GRAFANA_DASHBOARDS_PATH and PROMETHEUS_URL.
-      grafana: ['GF_SECURITY_ADMIN_PASSWORD', 'GRAFANA_DASHBOARDS_PATH', 'PROMETHEUS_URL'],
+      // The provisioning files read GRAFANA_DASHBOARDS_PATH, LOKI_URL and PROMETHEUS_URL.
+      grafana: [
+        'GF_SECURITY_ADMIN_PASSWORD',
+        'GRAFANA_DASHBOARDS_PATH',
+        'LOKI_URL',
+        'PROMETHEUS_URL',
+      ],
       prometheus: [],
       'node-exporter': [],
       cadvisor: [],

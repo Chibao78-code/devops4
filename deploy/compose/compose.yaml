@@ -479,6 +479,7 @@ services:
       GF_NEWS_NEWS_FEED_ENABLED: 'false'
       # Read by the provisioning files.
       PROMETHEUS_URL: http://prometheus:9090
+      LOKI_URL: http://loki:3100
       GRAFANA_DASHBOARDS_PATH: /etc/grafana/dashboards
     volumes:
       - ../../observability/grafana/provisioning:/etc/grafana/provisioning:ro
