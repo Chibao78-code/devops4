@@ -16,6 +16,7 @@ COMPOSE_PROFILES_LIST="${compose_profiles}"
 DOCKER_VERSION="${docker_version}"
 COMPOSE_PLUGIN_VERSION="${compose_plugin_version}"
 AWS_CLI_VERSION="${aws_cli_version}"
+TIMERS="${timers}"
 
 APP_DIR=/opt/flashmart
 ENV_FILE="$APP_DIR/.env"
@@ -103,9 +104,15 @@ retry git clone --quiet --depth 1 --branch "$REPO_REF" "$REPO_URL" "$REPO_DIR"
 } >/usr/local/bin/flashmart-compose
 chmod 0755 /usr/local/bin/flashmart-compose
 
-log "5/5 compose up"
+log "5/5 compose up and timers"
 retry flashmart-compose pull --quiet --ignore-buildable
 flashmart-compose up -d --wait
+
+# Daily jobs (for example the pg_dump backup, S5-16); units written by cloud-init.
+if [ -n "$TIMERS" ]; then
+  systemctl daemon-reload
+  for t in $TIMERS; do systemctl enable --now "flashmart-$t.timer"; done
+fi
 
 printf '%s %s\n' "$REPO_REF" "$(date -u +%FT%TZ)" >"$DONE_MARKER"
 log "done"

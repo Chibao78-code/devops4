@@ -29,10 +29,18 @@ module "staging" {
 
   env_vars = {
     APP_ENV               = "staging"
+    AWS_REGION            = var.region
     LOG_LEVEL             = "info"
     CLIENT_IP_HEADER      = "cloudfront-viewer-address"
     CDN_INVALIDATION_MODE = "cloudfront"
   }
+
+  # S5-16: 22:00 Vietnam time, before the 23:00 stop; Persistent=true runs a missed backup at next boot.
+  timers = [{
+    name        = "backup-postgres"
+    on_calendar = "*-*-* 22:00:00 Asia/Ho_Chi_Minh"
+    command     = "/opt/flashmart/repo/deploy/scripts/backup-postgres.sh"
+  }]
 }
 
 module "monitoring" {
@@ -49,6 +57,13 @@ module "monitoring" {
   repo_ref      = var.repo_ref
   image_tag     = var.image_tag
   compose_files = ["deploy/compose/compose.monitoring.yaml"]
+
+  env_vars = {
+    AWS_REGION = var.region
+  }
+
+  # S5-16: the DLM policy in storage.tf snapshots volumes with this tag (Prometheus data, D50).
+  tags = { Snapshot = "daily" }
 }
 
 # architecture.md 9.3: Prometheus on the monitoring host discovers staging with ec2_sd_configs.

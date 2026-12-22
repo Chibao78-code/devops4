@@ -37,11 +37,25 @@ locals {
     docker_version         = var.docker_version
     compose_plugin_version = var.compose_plugin_version
     aws_cli_version        = var.aws_cli_version
+    timers                 = join(" ", [for t in var.timers : t.name])
   })
+
+  # Each timer runs its command once a day; Persistent=true catches up after the nightly stop.
+  unit_files = flatten([for t in var.timers : [
+    {
+      name        = "flashmart-${t.name}.service"
+      content_b64 = base64encode("[Unit]\nDescription=flashmart ${t.name}\nAfter=docker.service\nRequires=docker.service\n\n[Service]\nType=oneshot\nWorkingDirectory=/opt/flashmart/repo\nExecStart=${t.command}\n")
+    },
+    {
+      name        = "flashmart-${t.name}.timer"
+      content_b64 = base64encode("[Unit]\nDescription=flashmart ${t.name} schedule\n\n[Timer]\nOnCalendar=${t.on_calendar}\nPersistent=true\nRandomizedDelaySec=60\n\n[Install]\nWantedBy=timers.target\n")
+    },
+  ]])
 
   user_data = templatefile("${path.module}/cloud-init.yaml.tftpl", {
     bootstrap_b64  = base64encode(local.bootstrap)
     static_env_b64 = base64encode(local.static_env)
+    unit_files     = local.unit_files
   })
 }
 

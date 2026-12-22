@@ -123,3 +123,18 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "timers" {
+  description = "Daily jobs installed as systemd timers: name, OnCalendar expression and the command (run as root in the repository)."
+  type = list(object({
+    name        = string
+    on_calendar = string
+    command     = string
+  }))
+  default = []
+
+  validation {
+    condition     = alltrue([for t in var.timers : can(regex("^[a-z][a-z0-9-]*$", t.name))])
+    error_message = "Timer names are lowercase letters, digits and hyphens."
+  }
+}

@@ -25,6 +25,7 @@ PARAMETERS=(
   "/flashmart/staging/admin_password_hash|Hash of the seeded admin password (npm run admin:hash -w @flashmart/api)|required"
   "/flashmart/staging/chaos_token|Token of the chaos endpoints|generate"
   "/flashmart/staging/revalidate_token|Token of the web revalidate endpoint (I-08)|generate"
+  "/flashmart/staging/backup_healthchecks_ping_url|healthchecks.io ping URL of the daily pg_dump (S5-16)|required"
   "/flashmart/monitoring/telegram_bot_token|Telegram bot token of Alertmanager|required"
   "/flashmart/monitoring/telegram_chat_id|Telegram chat id of Alertmanager|required"
   "/flashmart/monitoring/grafana_admin_password|Grafana admin password|generate"

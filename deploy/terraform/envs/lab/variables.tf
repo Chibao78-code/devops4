@@ -32,3 +32,9 @@ variable "allow_cdn_invalidation" {
   type        = bool
   default     = true
 }
+
+variable "backup_force_destroy" {
+  description = "Let terraform destroy delete the backup bucket while it still holds dumps (S5-13 full teardown)."
+  type        = bool
+  default     = false
+}
