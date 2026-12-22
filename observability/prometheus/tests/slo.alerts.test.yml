@@ -171,3 +171,30 @@ tests:
       - eval_time: 15m
         alertname: CheckoutErrorBudgetBurnFast
         exp_alerts: []
+
+  # 4% of the product lists answer 503: burn 8 against 0.5%, above 6 and below 14.4.
+  - name: browse availability burns slowly, not fast
+    interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{env="local",service="api",job="api",instance="api:9402",method="GET",route="/api/public/products",status_code="200"}'
+        values: '0+24x60'
+      - series: 'http_server_request_duration_seconds_count{env="local",service="api",job="api",instance="api:9402",method="GET",route="/api/public/products",status_code="503"}'
+        values: '0+1x60'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: BrowseErrorBudgetBurnFast
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: BrowseErrorBudgetBurnSlow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: api
+              layer: app
+              env: local
+              slo: browse_availability
+            exp_annotations:
+              summary: 'Browsing burns its error budget 6 times too fast (browse_availability)'
+              description: 'Burn rate 8.0 over 6 hours and above 6 over 30 minutes: 5% of the 30 day budget of browse_availability is gone in 6 hours.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/BrowseErrorBudgetBurnSlow.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-slo?var-env=local'

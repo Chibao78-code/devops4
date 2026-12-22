@@ -73,6 +73,10 @@ jobs:
       # metric of every query and recording rule defined somewhere (packages/dev-tools/src/dashboards.ts).
       - name: Dashboards and rules use existing metrics
         run: npm run check:dashboards
+      # Every alert: known severity, summary, description, its own runbook in docs/runbooks, a
+      # dashboard_url to a dashboard in Git, and a promtool test that expects it to fire (S4-04, S4-07).
+      - name: Alerts are complete and tested
+        run: npm run check:alerts
 
   compose:
     name: compose-config
