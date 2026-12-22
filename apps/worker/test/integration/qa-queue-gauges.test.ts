@@ -6,7 +6,9 @@
 // when a burst of orders expires in the same second or e-mails come back from their retry backoff.
 // BullMQ 6 sets the job's `delay` field back to 0 when it promotes a delayed job
 // (node_modules/bullmq/dist/esm/commands/includes/promoteDelayedJobs.lua), so `timestamp + delay` is
-// the creation time of a waiting job, not the time it became due: BUG-002.
+// the creation time of a waiting job, not the time it became due: BUG-002. On 3771c23 both cases
+// failed (the gauge read 5.0 s and 4.0 s, 3 runs out of 3); the fix 2f31c7d makes them pass, so they
+// are plain tests again (no todo) and guard against the regression.
 import { confirmationEmailJob, orderExpiryJob, QUEUE_NAMES, type QueueName } from '@flashmart/jobs';
 import { Queue, Worker, type Job, type JobType } from 'bullmq';
 import { Redis } from 'ioredis';
@@ -87,70 +89,65 @@ const sleepUntil = (at: number) =>
   new Promise((resolve) => setTimeout(resolve, Math.max(0, at - Date.now())));
 
 describe('flashmart_queue_oldest_waiting_seconds once a job is due (TC-S1-07-08, D32)', () => {
-  it(
-    'reports an order-expiry job that became due 1 s ago as about 1 s old',
-    { todo: 'BUG-002: the gauge counts from the creation of the job once BullMQ promotes it' },
-    async () => {
-      const delayMs = 4_000;
-      const createdAt = Date.now();
-      const dueAt = createdAt + delayMs;
-      for (let i = 0; i < 2; i += 1) {
-        const job = orderExpiryJob({ id: randomUUID(), expiresAt: new Date(dueAt) }, createdAt);
-        // The same creation time and delay, so both jobs are due at the same millisecond.
-        await queues['order-expiry'].add(job.name, job.data, { ...job.opts, timestamp: createdAt });
-      }
-      worker = holdingWorker('order-expiry');
-      // Both jobs become due together: the worker takes one, the other one waits.
-      await waitForCounts('order-expiry', { active: 1, waiting: 1 }, delayMs + 10_000);
-      await sleepUntil(dueAt + 1_000);
-      const age = await oldestWaiting('order-expiry');
-      assert.ok(
-        age < 2.5,
-        `the waiting job is reported ${age} s old; it became due 1 s ago and was created ${(Date.now() - createdAt) / 1000} s ago`,
-      );
-    },
-  );
+  it('reports an order-expiry job that became due 1 s ago as about 1 s old', async () => {
+    const delayMs = 4_000;
+    const createdAt = Date.now();
+    const dueAt = createdAt + delayMs;
+    for (let i = 0; i < 2; i += 1) {
+      const job = orderExpiryJob({ id: randomUUID(), expiresAt: new Date(dueAt) }, createdAt);
+      // The same creation time and delay, so both jobs are due at the same millisecond.
+      await queues['order-expiry'].add(job.name, job.data, { ...job.opts, timestamp: createdAt });
+    }
+    worker = holdingWorker('order-expiry');
+    // Both jobs become due together: the worker takes one, the other one waits.
+    await waitForCounts('order-expiry', { active: 1, waiting: 1 }, delayMs + 10_000);
+    await sleepUntil(dueAt + 1_000);
+    const age = await oldestWaiting('order-expiry');
+    assert.ok(
+      age < 2.5,
+      `the waiting job is reported ${age} s old; it became due 1 s ago and was created ${(Date.now() - createdAt) / 1000} s ago`,
+    );
+    // Not just 0: the waiting job is really counted, from when it became due.
+    assert.ok(age >= 0.5, `the waiting job is reported ${age} s old; it became due 1 s ago`);
+  });
 
-  it(
-    'reports an e-mail job back from its retry backoff from when the retry became due',
-    { todo: 'BUG-002: a retried job back in wait is counted from its first attempt' },
-    async () => {
-      const backoffMs = 3_000;
-      const failedAt = new Map<string, number>();
-      // Attempt 1 of every e-mail fails; the blocker and attempt 2 are held.
-      worker = holdingWorker('email', (job) => {
-        if (job.name === 'blocker' || job.attemptsMade > 0) return false;
-        failedAt.set(String(job.id), Date.now());
-        return true;
+  it('reports an e-mail job back from its retry backoff from when the retry became due', async () => {
+    const backoffMs = 3_000;
+    const failedAt = new Map<string, number>();
+    // Attempt 1 of every e-mail fails; the blocker and attempt 2 are held.
+    worker = holdingWorker('email', (job) => {
+      if (job.name === 'blocker' || job.attemptsMade > 0) return false;
+      failedAt.set(String(job.id), Date.now());
+      return true;
+    });
+    for (let i = 0; i < 2; i += 1) {
+      const email = confirmationEmailJob({
+        orderId: randomUUID(),
+        to: 'customer@flashmart.test',
+        subject: 's',
+        text: 't',
       });
-      for (let i = 0; i < 2; i += 1) {
-        const email = confirmationEmailJob({
-          orderId: randomUUID(),
-          to: 'customer@flashmart.test',
-          subject: 's',
-          text: 't',
-        });
-        await queues.email.add(email.name, email.data, {
-          ...email.opts,
-          // The queue's own backoff starts at 10 s; a shorter fixed one keeps the test fast.
-          backoff: { type: 'fixed', delay: backoffMs },
-        });
-        await waitForCounts('email', { delayed: i + 1 }, 10_000);
-      }
-      // A long job holds the only slot while both retries become due.
-      const blocker = await queues.email.add('blocker', {}, { attempts: 1 });
-      await waitForCounts('email', { active: 1, delayed: 2 }, 10_000);
-      const retriesDueAt = Math.max(...failedAt.values()) + backoffMs;
-      await sleepUntil(retriesDueAt + 500);
-      // The slot frees: the worker promotes both due retries and takes one; the other one waits.
-      gates.get(String(blocker.id))?.();
-      await waitForCounts('email', { active: 1, waiting: 1, delayed: 0 }, 10_000);
-      await sleepUntil(retriesDueAt + 1_000);
-      const age = await oldestWaiting('email');
-      assert.ok(
-        age < 2.5,
-        `the retried job is reported ${age} s old; its retry became due ${(Date.now() - retriesDueAt) / 1000} s ago`,
-      );
-    },
-  );
+      await queues.email.add(email.name, email.data, {
+        ...email.opts,
+        // The queue's own backoff starts at 10 s; a shorter fixed one keeps the test fast.
+        backoff: { type: 'fixed', delay: backoffMs },
+      });
+      await waitForCounts('email', { delayed: i + 1 }, 10_000);
+    }
+    // A long job holds the only slot while both retries become due.
+    const blocker = await queues.email.add('blocker', {}, { attempts: 1 });
+    await waitForCounts('email', { active: 1, delayed: 2 }, 10_000);
+    const retriesDueAt = Math.max(...failedAt.values()) + backoffMs;
+    await sleepUntil(retriesDueAt + 500);
+    // The slot frees: the worker promotes both due retries and takes one; the other one waits.
+    gates.get(String(blocker.id))?.();
+    await waitForCounts('email', { active: 1, waiting: 1, delayed: 0 }, 10_000);
+    await sleepUntil(retriesDueAt + 1_000);
+    const age = await oldestWaiting('email');
+    assert.ok(
+      age < 2.5,
+      `the retried job is reported ${age} s old; its retry became due ${(Date.now() - retriesDueAt) / 1000} s ago`,
+    );
+    assert.ok(age >= 0.5, `the retried job is reported ${age} s old; it waits since about 1 s`);
+  });
 });
