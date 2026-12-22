@@ -151,3 +151,36 @@ Tracing VERDICT: PASS
 - Prometheus của stack đã nạp group `dora`, 4 rule đều `health=ok`. Dashboard `flashmart-dora` được provision; ở local chỉ panel "Versions seen" có dữ liệu (với `env=local`), các panel deploy không có vì local không có deploy (README). `deploy/scripts/lib/deploy-metrics.sh` chỉ chạy trên host staging: chưa kiểm ở đây.
 
 DORA VERDICT: PASS
+## 7. Bug và quan sát (bước 6)
+
+| Bug | Severity, priority đề xuất | Tóm tắt |
+|---|---|---|
+| [BUG-010](../bugs/BUG-010-host-disk-alert-counts-windows-drive.md) | S4, P3 | `HostDiskWillFillSoon` trên Docker Desktop bắn 5 lần cho ổ C: của Windows (5 mount `9p`), trái với README "node_exporter đo Linux VM, không đo Windows" |
+
+Cập nhật bug cũ: BUG-006 và BUG-007 chuyển sang "Đã kiểm" (mục 5).
+
+Quan sát, không ghi bug:
+
+- 502 và event loop của api tới 2,38 s, 1 lần, trong lượt k6 với image `oversell` (mục 4); không lặp lại với image thường.
+- Alert đang firing ở cuối đợt: `Watchdog` (luôn bắn, đúng thiết kế), `AlertmanagerNotificationsFailing` (token Telegram giả của đợt kiểm), `HostDiskWillFillSoon` (BUG-010). `InventoryOversold` hết bắn sau khi các đơn `pending_payment` của GD-3 hết hạn (`flashmart_inventory_oversold_units{sku="FM-0001"} 0`, tồn kho 105/72).
+- Ổ C: của máy còn khoảng 8 GB trống. Docker Desktop lưu image và volume trên ổ này.
+- mailpit chạy bằng root (mục 2), chỉ ở local.
+- Dữ liệu đợt kiểm còn trong các volume `flashmart_*` (không `down -v`): database `flashmart` (đơn của k6, tồn kho FM-0001 105) và `flashmart_test`. PostgreSQL trong `flashmart_postgres-data` đã khởi tạo bằng mật khẩu ngẫu nhiên của file env đã xoá, nên lần `up` sau với `.env` khác sẽ không đăng nhập được: cần xoá volume đó (`docker volume rm flashmart_postgres-data` sau `down`) hoặc đổi mật khẩu trong container. Tester không xoá volume vì brief không yêu cầu.
+
+## 8. Tổng kết
+
+| Task | Verdict |
+|---|---|
+| S1-11 | PASS |
+| S3-05 | PASS |
+| S1-13 | PASS |
+| S4-13 | PASS |
+| S6 chaos switches inert when disabled | PASS |
+| S6 chaos.ps1 | PASS |
+| S6 templates | PASS |
+| S6-03 GD-3 oversell image | PASS |
+| S5-11 | PASS |
+| Tracing | PASS |
+| DORA | PASS |
+
+11 PASS, 0 FAIL. Bug mới: BUG-010 (S4).
