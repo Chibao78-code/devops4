@@ -192,3 +192,17 @@ alloy run observability/alloy/files.alloy --server.http.listen-addr=127.0.0.1:19
 `http://127.0.0.1:19145/-/ready` answers `Alloy is ready`; the UI on the same address shows each
 component and its health. The storage path keeps the read position of each file, so a restart does
 not send lines twice.
+
+## Streams stay flat (S3-03)
+
+A Loki stream is one set of labels. With `env`, `service` and `container` only, the number of
+streams follows the number of containers, not the traffic; one label per request would open a
+stream per request and blow up the index. `packages/dev-tools/src/loki-streams.ts` counts the
+streams of a window per service and exits 1 when a stream carries another label:
+
+```powershell
+node packages/dev-tools/src/loki-streams.ts --loki http://127.0.0.1:13100 --since 15
+```
+
+Run it after a baseline load and again after doubling it: the count must not move. A request is
+found by its metadata instead, `{env="local"} | request_id="<id>"`.
