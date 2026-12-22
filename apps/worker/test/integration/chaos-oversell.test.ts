@@ -3,7 +3,8 @@
 // race for 100 units, and the worker's business-metrics job turns that into
 // flashmart_inventory_oversold_units > 0, the condition of InventoryOversold
 // (observability/prometheus/rules/business.rules.yml). With chaos disabled, the same switch value
-// is refused and the same load sells exactly the stock.
+// is refused and the same load sells exactly the stock. On fix/gd3-stock-check-constraint the
+// switch no longer oversells either: the database refuses negative stock.
 import { ApiChaos, API_FAULTS } from '@flashmart/api/src/chaos.ts';
 import { createDatabase } from '@flashmart/api/src/db/client.ts';
 import { FLASH_SALE_SKU, FLASH_SALE_STOCK } from '@flashmart/api/src/db/seed.ts';
@@ -116,18 +117,16 @@ describe('chaos switch oversell and InventoryOversold (GD-3)', () => {
     assert.equal(await oversoldUnits(FLASH_SALE_SKU), 0, 'InventoryOversold stays false');
   });
 
-  it('sells more than the stock when on, and the InventoryOversold condition becomes true', async () => {
+  // GD-3 action item (fix/gd3-stock-check-constraint): with CHECK (available >= 0) the bad release
+  // gets check_violation errors (409 for the buyer) instead of overselling, so the alert stays quiet.
+  it('cannot oversell when on: the CHECK constraint keeps InventoryOversold false', async () => {
     await prepareDatabase();
     const { chaos, orders } = checkout(true);
     assert.equal(chaos.update({ oversell: 1 }).ok, true);
     const product = await productBySku(pool, FLASH_SALE_SKU);
 
-    const placed = await race(orders, product.id);
-    assert.ok(placed > FLASH_SALE_STOCK, `placed ${placed} orders for ${FLASH_SALE_STOCK} units`);
-    const after = await productBySku(pool, FLASH_SALE_SKU);
-    assert.equal(after.available, FLASH_SALE_STOCK - placed, 'every placed order took a unit');
-    assert.ok(after.available < 0, 'no CHECK (available >= 0) in version 1 (GD-3)');
-    // flashmart_inventory_oversold_units > 0 is the expression of InventoryOversold.
-    assert.equal(await oversoldUnits(FLASH_SALE_SKU), placed - FLASH_SALE_STOCK);
+    assert.equal(await race(orders, product.id), FLASH_SALE_STOCK);
+    assert.equal((await productBySku(pool, FLASH_SALE_SKU)).available, 0);
+    assert.equal(await oversoldUnits(FLASH_SALE_SKU), 0, 'InventoryOversold stays false');
   });
 });

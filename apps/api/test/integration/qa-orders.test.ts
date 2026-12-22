@@ -159,10 +159,10 @@ describe('stock under contention (S1-04)', () => {
     }
   });
 
-  it('TC-S1-04-02 negative control: the same contention oversells with a read-then-write reservation (the GD-3 bug)', async () => {
-    // Not the api code: the version 1 game-day bug (architecture.md section 8, CHAOS_OVERSELL), run on
-    // the same database with the same pool size. It shows TC-S1-04-01 is concurrent enough to see an
-    // oversell. CHAOS_OVERSELL itself does not exist yet (GD-3).
+  it('TC-S1-04-02 negative control: the read-then-write reservation of the GD-3 bug no longer oversells (CHECK constraint)', async () => {
+    // Not the api code: the version 1 game-day bug (architecture.md section 8), run on the same
+    // database with the same pool size. Before the GD-3 action item it oversold (sold > 100,
+    // available < 0); with CHECK (available >= 0) the decrements past zero fail with 23514.
     await setStock(flash.id, 100);
     const naiveReserve = async (): Promise<boolean> => {
       const client = await api.pool.connect();
@@ -184,6 +184,7 @@ describe('stock under contention (S1-04)', () => {
         return true;
       } catch (err) {
         await client.query('ROLLBACK');
+        if ((err as { code?: string }).code === '23514') return false;
         throw err;
       } finally {
         client.release();
@@ -193,9 +194,10 @@ describe('stock under contention (S1-04)', () => {
       const outcomes = await Promise.all(Array.from({ length: 200 }, naiveReserve));
       const sold = outcomes.filter(Boolean).length;
       const { available } = await stock(flash.id);
-      assert.ok(
-        sold > 100 && available < 0,
-        `expected an oversell, got sold ${sold}, available ${available}`,
+      assert.deepEqual(
+        { sold, available },
+        { sold: 100, available: 0 },
+        'the constraint stops the oversell',
       );
     } finally {
       await setStock(flash.id, 100);

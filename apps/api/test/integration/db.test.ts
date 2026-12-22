@@ -130,10 +130,14 @@ describe('migrations and seed on a new database (S1-02)', () => {
     ]);
   });
 
-  it('has no CHECK (available >= 0) yet: game day GD-3 must be able to oversell', async () => {
-    await pool.query(
-      `UPDATE inventory SET available = -1
-        WHERE product_id = (SELECT id FROM products WHERE sku = 'FM-0003')`,
+  // GD-3 action item (fix/gd3-stock-check-constraint): version 1 had no CHECK so GD-3 could oversell.
+  it('has CHECK (available >= 0): a negative stock is refused', async () => {
+    await assert.rejects(
+      pool.query(
+        `UPDATE inventory SET available = -1
+          WHERE product_id = (SELECT id FROM products WHERE sku = 'FM-0003')`,
+      ),
+      (err: unknown) => (err as { code?: string }).code === '23514',
     );
   });
 });

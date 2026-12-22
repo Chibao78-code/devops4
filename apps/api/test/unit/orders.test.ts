@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { MAX_ITEMS, MAX_QUANTITY, orderRequestSchema } from '../../src/orders.ts';
+import {
+  isStockCheckViolation,
+  MAX_ITEMS,
+  MAX_QUANTITY,
+  orderRequestSchema,
+} from '../../src/orders.ts';
 
 const id = '6f1c2a9e-3b7d-4c1e-9a55-2d8e4b1f0c77';
 const item = (quantity = 1, productId = id) => ({ product_id: productId, quantity });
@@ -35,5 +40,24 @@ describe('orderRequestSchema (S1-04)', () => {
     for (const body of bad) {
       assert.equal(orderRequestSchema.safeParse(body).success, false, JSON.stringify(body));
     }
+  });
+});
+
+describe('isStockCheckViolation (GD-3 action item)', () => {
+  const violation = { code: '23514', constraint: 'inventory_available_non_negative' };
+
+  it('recognises the stock CHECK constraint, raw or wrapped by Drizzle', () => {
+    assert.equal(isStockCheckViolation(violation), true);
+    assert.equal(isStockCheckViolation({ message: 'Failed query', cause: violation }), true);
+  });
+
+  it('lets every other error through', () => {
+    assert.equal(isStockCheckViolation({ code: '23514', constraint: 'another_check' }), false);
+    assert.equal(
+      isStockCheckViolation({ code: '23505', constraint: 'inventory_available_non_negative' }),
+      false,
+    );
+    assert.equal(isStockCheckViolation(new Error('connection lost')), false);
+    assert.equal(isStockCheckViolation(undefined), false);
   });
 });

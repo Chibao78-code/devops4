@@ -137,7 +137,12 @@ describe('business-metrics (BR-P88, BR-P89; AC-S1-07-09)', () => {
     const fine = await productBySku(pool, 'FM-0002');
     assert.equal(oversold.initial, 100);
     // 103 units of pending and paid orders for 100 units of stock: written straight into the
-    // database, as the oversell of GD-3 would leave them.
+    // database, as a lost update would leave them (two checkouts read 1 and write 0). Since the GD-3
+    // action item, CHECK (available >= 0) refuses negative stock: 8 more units (3 oversold, and the 5
+    // of the expired order, which the helper also takes) keep available at 0 instead of -8.
+    await pool.query('UPDATE inventory SET available = available + 8 WHERE product_id = $1', [
+      oversold.id,
+    ]);
     await placeOrder(pool, { productId: oversold.id, quantity: 60, status: 'paid' });
     await placeOrder(pool, { productId: oversold.id, quantity: 43 });
     await placeOrder(pool, { productId: oversold.id, quantity: 5, status: 'expired' });

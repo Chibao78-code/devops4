@@ -2,7 +2,9 @@
 // with `npm run db:generate -w @flashmart/api`; never edit an applied migration, add a new one.
 // Migrations only add (tables, columns with defaults), so rolling back an image never breaks the database
 // (architecture.md section 10.2).
+import { sql } from 'drizzle-orm';
 import {
+  check,
   index,
   integer,
   jsonb,
@@ -25,16 +27,24 @@ export const products = pgTable('products', {
   updatedAt: timestamptz('updated_at').notNull().defaultNow(),
 });
 
-// Version 1 deliberately has no CHECK (available >= 0): game day GD-3 must be able to oversell.
-// Adding the constraint is the action item of that game day (architecture.md section 4).
-export const inventory = pgTable('inventory', {
-  productId: uuid('product_id')
-    .primaryKey()
-    .references(() => products.id),
-  initial: integer('initial').notNull(),
-  available: integer('available').notNull(),
-  updatedAt: timestamptz('updated_at').notNull().defaultNow(),
-});
+// GD-3 action item (fix/gd3-stock-check-constraint): the database refuses negative stock, so a release
+// that reads, checks in code and decrements without the condition gets a check_violation instead of
+// overselling. Orders maps it to 409 out_of_stock (src/orders.ts). Migration 0001 adds it NOT VALID
+// and validates it only when no row is already negative.
+export const INVENTORY_AVAILABLE_CHECK = 'inventory_available_non_negative';
+
+export const inventory = pgTable(
+  'inventory',
+  {
+    productId: uuid('product_id')
+      .primaryKey()
+      .references(() => products.id),
+    initial: integer('initial').notNull(),
+    available: integer('available').notNull(),
+    updatedAt: timestamptz('updated_at').notNull().defaultNow(),
+  },
+  (table) => [check(INVENTORY_AVAILABLE_CHECK, sql`${table.available} >= 0`)],
+);
 
 export const flashSales = pgTable(
   'flash_sales',

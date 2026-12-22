@@ -15,7 +15,14 @@ import { and, eq, gt, gte, inArray, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { ApiChaos } from './chaos.ts';
 import type { Database } from './db/client.ts';
-import { flashSales, inventory, orderItems, orders, products } from './db/schema.ts';
+import {
+  flashSales,
+  INVENTORY_AVAILABLE_CHECK,
+  inventory,
+  orderItems,
+  orders,
+  products,
+} from './db/schema.ts';
 import { HttpError } from './http.ts';
 import type { ApiMetrics } from './metrics.ts';
 import { PaymentProviderError, type PaymentClient } from './payment-client.ts';
@@ -26,6 +33,24 @@ export const MAX_ITEMS = 10;
 export const MAX_QUANTITY = 10;
 
 type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
+
+/** PostgreSQL error 23514 on the stock CHECK constraint, raw or wrapped by Drizzle (err.cause). */
+export function isStockCheckViolation(err: unknown): boolean {
+  for (
+    let current = err, depth = 0;
+    depth < 3 && typeof current === 'object' && current !== null;
+    depth += 1
+  ) {
+    const { code, constraint, cause } = current as {
+      code?: unknown;
+      constraint?: unknown;
+      cause?: unknown;
+    };
+    if (code === '23514' && constraint === INVENTORY_AVAILABLE_CHECK) return true;
+    current = cause;
+  }
+  return false;
+}
 
 const productId = z.guid().transform((id) => id.toLowerCase());
 
@@ -177,22 +202,26 @@ export class Orders {
       for (const line of lines) {
         const reserved =
           this.#deps.chaos?.oversell() === true
-            ? await this.#reserveWithoutCondition(tx, line)
-            : await metrics.timeQuery('reserve_stock', () =>
-                tx
-                  .update(inventory)
-                  .set({
-                    available: sql`${inventory.available} - ${line.quantity}`,
-                    updatedAt: sql`now()`,
-                  })
-                  .where(
-                    and(
-                      eq(inventory.productId, line.product_id),
-                      gte(inventory.available, line.quantity),
-                    ),
-                  )
-                  .returning({ productId: inventory.productId }),
-              );
+            ? await this.#reserveWithoutCondition(tx, line).catch((err: unknown) =>
+                this.#stockCheckAsEmpty(err, line.product_id),
+              )
+            : await metrics
+                .timeQuery('reserve_stock', () =>
+                  tx
+                    .update(inventory)
+                    .set({
+                      available: sql`${inventory.available} - ${line.quantity}`,
+                      updatedAt: sql`now()`,
+                    })
+                    .where(
+                      and(
+                        eq(inventory.productId, line.product_id),
+                        gte(inventory.available, line.quantity),
+                      ),
+                    )
+                    .returning({ productId: inventory.productId }),
+                )
+                .catch((err: unknown) => this.#stockCheckAsEmpty(err, line.product_id));
         if (reserved.length === 0) {
           // Throwing rolls back the stock already reserved for earlier lines of this order.
           throw this.reject('out_of_stock', 409, 'out_of_stock', { product_id: line.product_id });
@@ -296,6 +325,25 @@ export class Orders {
         .where(eq(inventory.productId, line.product_id))
         .returning({ productId: inventory.productId }),
     );
+  }
+
+  /**
+   * GD-3 action item: a decrement that would take the stock below zero is refused by the database
+   * (CHECK inventory_available_non_negative). That is the same answer as an empty conditional UPDATE:
+   * nothing reserved, 409 out_of_stock; the throw that follows rolls the transaction back. The
+   * conditional UPDATE never hits it, so the warning means a code path without the condition ran.
+   */
+  #stockCheckAsEmpty(err: unknown, productId: string): { productId: string }[] {
+    if (!isStockCheckViolation(err)) throw err;
+    this.#deps.logger.warn(
+      {
+        event: 'stock.check_violation',
+        product_id: productId,
+        constraint: INVENTORY_AVAILABLE_CHECK,
+      },
+      'stock check constraint refused a decrement',
+    );
+    return [];
   }
 
   async get(id: string): Promise<OrderView | undefined> {

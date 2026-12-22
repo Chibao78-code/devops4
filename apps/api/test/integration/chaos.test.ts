@@ -240,9 +240,13 @@ describe('chaos switch redis_quota_after', () => {
 });
 
 describe('chaos switch oversell (local stand-in of the GD-3 image)', () => {
-  async function race(api: TestApi): Promise<{ created: number; available: number; sold: number }> {
+  async function race(
+    api: TestApi,
+    statuses: number[] = [],
+  ): Promise<{ created: number; available: number; sold: number }> {
     await resetOrders(api);
     const responses = await Promise.all(Array.from({ length: 200 }, () => order(api, flash.id)));
+    statuses.push(...responses.map((res) => res.status));
     const created = responses.filter((res) => res.status === 201).length;
     // The same numbers as the worker's business-metrics query (flashmart_inventory_oversold_units).
     const { rows } = await api.pool.query<{ available: number; initial: number; sold: number }>(
@@ -259,13 +263,21 @@ describe('chaos switch oversell (local stand-in of the GD-3 image)', () => {
     return { created, available: rows[0].available, sold: rows[0].sold };
   }
 
-  it('sells more than the stock under 200 concurrent orders for 100 units', async () => {
+  // GD-3 action item (fix/gd3-stock-check-constraint): the same bad release no longer oversells.
+  it('cannot oversell with CHECK (available >= 0): 200 orders for 100 units sell exactly 100', async () => {
     assert.equal((await setFaults(on, { oversell: 1 })).status, 200);
-    const result = await race(on);
-    assert.ok(result.created > FLASH_SALE_STOCK, `created ${result.created}`);
-    assert.equal(result.sold, result.created);
-    assert.ok(result.sold - FLASH_SALE_STOCK > 0, 'InventoryOversold: sold - initial > 0');
-    assert.ok(result.available < 0, 'no CHECK (available >= 0) in version 1');
+    const statuses: number[] = [];
+    const result = await race(on, statuses);
+    assert.deepEqual(result, { created: FLASH_SALE_STOCK, available: 0, sold: FLASH_SALE_STOCK });
+    assert.deepEqual(
+      [...new Set(statuses)].sort(),
+      [201, 409],
+      'refused orders get 409, never 5xx',
+    );
+    assert.ok(
+      onLog.events('stock.check_violation').length > 0,
+      'the read-check-decrement path ran into the constraint',
+    );
 
     assert.equal((await setFaults(on, { oversell: 0 })).status, 200);
     const fixed = await race(on);
