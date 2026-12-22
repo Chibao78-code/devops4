@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import {
   alertProblems,
@@ -143,5 +144,37 @@ describe('alertProblems', () => {
     );
     assert.match(problems.join('\n'), /also defined in a\.yml/);
     assert.match(problems.join('\n'), /tests unknown alert ServiceDwn/);
+  });
+});
+
+describe('the alerts of this repository', () => {
+  const root = new URL('../../../', import.meta.url);
+  const dir = (path: string) => new URL(path, root);
+  const names = (path: string, suffix: string) =>
+    readdirSync(dir(path)).filter((name) => name.endsWith(suffix));
+
+  it('are complete, tested, and every runbook_url opens an existing runbook (S4-04, S4-07)', () => {
+    const problems = alertProblems({
+      rules: names('observability/prometheus/rules/', '.yml').map((name) => ({
+        file: name,
+        alerts: alertRules(readFileSync(dir(`observability/prometheus/rules/${name}`), 'utf8')),
+      })),
+      tests: names('observability/prometheus/tests/', '.test.yml').map((name) => ({
+        file: name,
+        cases: alertTestCases(readFileSync(dir(`observability/prometheus/tests/${name}`), 'utf8')),
+      })),
+      dashboardUids: new Set(
+        names('observability/grafana/dashboards/', '.json').map(
+          (name) =>
+            (
+              JSON.parse(readFileSync(dir(`observability/grafana/dashboards/${name}`), 'utf8')) as {
+                uid: string;
+              }
+            ).uid,
+        ),
+      ),
+      runbooks: new Set(names('docs/runbooks/', '.md')),
+    });
+    assert.deepEqual(problems, []);
   });
 });

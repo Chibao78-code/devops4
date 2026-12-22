@@ -32,8 +32,8 @@ const dashboardUids = new Set(
     (name) => (JSON.parse(readFileSync(join(dashboardsDir, name), 'utf8')) as { uid: string }).uid,
   ),
 );
-// Until S4-07 adds docs/runbooks the existence of the runbooks is not checked (made mandatory there).
-const runbooks = existsSync(runbooksDir) ? new Set(filesIn(runbooksDir, '.md')) : undefined;
+// Every runbook_url must point to a file of docs/runbooks (plan S4-07).
+const runbooks = new Set(existsSync(runbooksDir) ? filesIn(runbooksDir, '.md') : []);
 
 const problems = alertProblems({ rules, tests, dashboardUids, runbooks });
 const alerts = rules.reduce((sum, r) => sum + r.alerts.length, 0);
@@ -41,6 +41,6 @@ const cases = tests.reduce((sum, t) => sum + t.cases.length, 0);
 for (const problem of problems) console.error(`problem: ${problem}`);
 console.log(
   `${alerts} alert(s) in ${rules.length} rule file(s), ${cases} alert test case(s), ` +
-    `${runbooks?.size ?? 0} runbook(s): ${problems.length} problem(s).`,
+    `${runbooks.size} runbook(s): ${problems.length} problem(s).`,
 );
 process.exit(problems.length === 0 ? 0 : 1);
