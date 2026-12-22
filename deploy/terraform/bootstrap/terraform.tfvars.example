@@ -1,0 +1,8 @@
+# Copy to terraform.tfvars (git-ignored) and fill in. Never commit the real file.
+alert_email = "owner@example.com"
+
+# S5-02 acceptance: set 1, apply, wait for the e-mail, then set 40 again and apply.
+budget_limit_usd = 40
+
+# Only when the account already has an AWS-services cost anomaly monitor (docs/setup/aws.md).
+# existing_anomaly_monitor_arn = "arn:aws:ce::123456789012:anomalymonitor/..."
