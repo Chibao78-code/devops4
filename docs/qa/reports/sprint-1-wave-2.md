@@ -1,6 +1,30 @@
 # Báo cáo kiểm thử Sprint 1, đợt 2 (phần còn lại)
 
-> Bản nháp, viết dần theo từng bước của đợt kiểm thử 3 (D41). Bước đã xong: 1, 2.
+> Người viết: tester, 22/12/2026. Đợt kiểm thử 3, phần Sprint 1 còn lại: S1-08, S1-09, S1-14, kiểm lại S1-07, S1-13 và BUG-001 đến BUG-005. Sprint 2 đến 4: [sprints-2-4.md](sprints-2-4.md).
+
+## 1. Tóm tắt
+
+| Task | Đánh giá | Bug mở | Không kiểm được ở đây |
+|---|---|---|---|
+| S1-07 worker (kiểm lại) | PASS | | Tắt máy trong container (cần Docker) |
+| S1-08 admin, rate limit | PASS | | |
+| S1-09 web | PASS | | Trình duyệt khác Chrome; CloudFront (Sprint 5) |
+| S1-13 CI (kiểm lại) | FAIL | BUG-006 (S3) | Một lượt CI thật trên GitHub (branch chưa publish) |
+| S1-14 audit log | PASS | | |
+
+BUG-001 đến BUG-005 đã sửa và đã kiểm lại (mục 6). Bug mới của phần này: BUG-006. Sprint 5 là code AWS: chỉ chạy kiểm tĩnh (mục 4), không có VERDICT.
+
+## 2. Đã làm
+
+| Commit | Nội dung |
+|---|---|
+| `a177475` | merge fast-forward `feat/sprint-5` vào `qa/sprint-1` (theo brief) |
+| `c7a23b9` | bước 1: kiểm tĩnh và test tự động |
+| `af4f8a1` | bước 2: chạy hộp đen Sprint 1 qua Caddyfile của repo |
+| `1656f07` | BUG-006, BUG-007, BUG-008 |
+| `b894082` | BUG-009; trạng thái BUG-001 đến BUG-005 |
+
+Không sửa test nào: mọi test đã pass sau khi gộp. Script chạy stack (`stack.ps1`, `mon.ps1`, `blackbox-s1.ps1`, `synthetic.ps1`) nằm trong `loadtest/results/qa-run/` (git bỏ qua), không commit.
 
 ## 3. Môi trường
 
@@ -64,3 +88,55 @@ Stack native: payment-mock `4102/9504`, api `4100/9502`, worker `9503`, web stan
 | BUG-003 (`CallerReference` theo D33) | `qa-cdn-caller-reference.test.ts` (unit 3, integration 1, không `todo`); code `cdn-invalidation.ts:49` `flashmart-cdn-${product_id}-${requestedAt}` | pass. **Đã kiểm** |
 | BUG-004 (JSON hỏng, body quá lớn không đếm) | Qua Caddy: `{bad` → 400, body 20 000 byte → 413 (giới hạn 16 KiB của api); `flashmart_checkout_rejected_total{reason="invalid"}` từ không có thành `2` | **Đã kiểm** |
 | BUG-005 (CI không có Mailpit) | Đọc `.github/workflows/ci.yml` job `integration`: service `axllent/mailpit:v1.35.1` cổng 1025/8025, healthcheck `/mailpit readyz`, `TEST_SMTP_HOST`, `TEST_SMTP_PORT=1025`, `TEST_MAILPIT_URL=http://127.0.0.1:8025`; cùng tên biến mà `apps/worker/test/integration/harness.ts` đọc; tương đương chạy local (worker 21/21 với các biến này, 2 fail khi thiếu) | **Đã kiểm** bằng đọc; chưa có lượt CI thật |
+
+## 7. Kết quả theo task
+
+- **S1-07** (AC: đơn không thanh toán tự huỷ và trả tồn kho; xoá cache): BUG-002, BUG-003 đã sửa (test pass); đổi giá làm trang ISR hiện giá mới sau 650 ms qua job `cdn-invalidation` và revalidate của web (phần còn thiếu ở đợt 1). Đạt.
+- **S1-08** (AC: đổi giá tạo job xoá cache; vượt rate limit trả 429): cả hai đạt qua Caddy (mục 5); đăng nhập admin, đổi tồn kho, tạo flash sale qua Playwright `admin.spec.ts`, `admin-api.spec.ts`. Đạt.
+- **S1-09** (AC: mua được một đơn bằng trình duyệt): Playwright Chrome qua Caddy 8180, 31 + 2 test pass, gồm mua 3 lần; D35 flash sale hiện sau 605 ms; trang công khai không đặt cookie. Đạt.
+- **S1-13** (AC: CI pass): BUG-005 đã sửa; mọi lệnh của job `lint`, `typecheck`, `test`, `integration` pass local; nhưng `gitleaks` (cùng lệnh với job CI) exit 1 (BUG-006), nên CI sẽ không pass. Không đạt.
+- **S1-14** (AC: tra được ai đổi giá lúc nào bằng một câu LogQL): sự kiện `admin.product.updated` có actor, giá cũ và mới; câu LogQL chạy trên Loki thật trả đúng dòng (`sprints-2-4.md` mục 3). Đạt.
+
+## 8. Bug
+
+| Bug | Tóm tắt | Severity | Task | Trạng thái |
+|---|---|---|---|---|
+| [BUG-001](../bugs/BUG-001-caddy-413-request-id.md) | 413 mất `x-request-id` | S3 | S1-10 | Đã kiểm |
+| [BUG-002](../bugs/BUG-002-worker-oldest-waiting-from-creation.md) | `oldest_waiting` đếm từ lúc tạo job | S2 | S1-07 | Đã kiểm |
+| [BUG-003](../bugs/BUG-003-worker-cloudfront-caller-reference.md) | `CallerReference` không theo D33 | S3 | S1-07 | Đã kiểm |
+| [BUG-004](../bugs/BUG-004-api-checkout-rejected-misses-body-errors.md) | JSON hỏng, body quá lớn không được đếm | S3 | S1-04 | Đã kiểm |
+| [BUG-005](../bugs/BUG-005-ci-integration-without-mailpit.md) | CI `integration` không có Mailpit | S2 | S1-13 | Đã kiểm (đọc workflow) |
+| [BUG-006](../bugs/BUG-006-gitleaks-test-jwt-secret.md) | gitleaks báo `TEST_JWT_SECRET` của harness api, job `gitleaks` đỏ | S3 | S1-13 | Mới |
+
+## 9. Chưa kiểm chứng và lý do
+
+- Lượt CI thật trên GitHub (S1-13, BUG-005, BUG-006): branch chưa publish, không có quyền push.
+- Docker: tắt máy trong container, `docker compose --profile app up --build` (S1-11), healthcheck của image.
+- Trình duyệt khác Chrome cài sẵn; CloudFront (Sprint 5, cần tài khoản AWS).
+- `npm run check:alerting`: cần `.env` với token Telegram thật của owner.
+
+## 10. Giả định, câu hỏi, vấn đề
+
+Giả định:
+
+- Stack hộp đen dùng `flashmart_test` và Redis db 15 (AGENTS.md cấm sửa dữ liệu `flashmart`). Trước khi đổi sang, tôi đã chạy `db:migrate` và `db:seed` một lần trên `flashmart` của instance `tester` (upsert user `admin` với hash mới; 0 sản phẩm mới) và gửi 2 request bị từ chối (400, 413) không ghi gì vào database.
+- `RATE_LIMIT_LOGIN_PER_IP=50` chỉ trong lượt Playwright (cách của dev-web); các kiểm tra 429 dùng giá trị mặc định 5.
+
+Câu hỏi cho TL:
+
+1. BUG-006: dùng `.gitleaksignore` (fingerprint, có ghi lý do) hay allowlist đường dẫn `**/test/**` trong `.gitleaks.toml`?
+2. Khi nào có lượt CI thật để đóng S1-13 (cần publish branch)?
+
+Câu hỏi cho product owner: không có.
+
+Vấn đề ở plan, architecture, đặc tả, code:
+
+- Harness test của worker đọc `TEST_SMTP_PORT`, `TEST_MAILPIT_URL` (mặc định 1025, 8025), còn api và web dùng biến khác; `docs/qa/test-strategy.md` mục 5.1 nên ghi đủ bốn biến cho instance riêng.
+
+## 11. Kết luận
+
+S1-07 VERDICT: PASS
+S1-08 VERDICT: PASS
+S1-09 VERDICT: PASS
+S1-13 VERDICT: FAIL
+S1-14 VERDICT: PASS
