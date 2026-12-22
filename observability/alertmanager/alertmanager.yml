@@ -46,6 +46,9 @@ route:
     - matchers: [severity="critical"]
       receiver: telegram
       group_wait: 10s
+      # TL decision D52: a changed group (new alert or RESOLVED) goes out within a minute, instead of
+      # waiting up to the 5 minutes of the root route (drill S4-10: RESOLVED of PostgresDown took 4.5).
+      group_interval: 1m
       repeat_interval: 1h
     - matchers: [severity="warning"]
       receiver: telegram

@@ -7,8 +7,8 @@ import type { DatabaseConfig } from '../../src/db/client.ts';
 export const TEST_DATABASE = 'flashmart_test';
 export const TEST_REDIS_URL = process.env['TEST_REDIS_URL'] ?? 'redis://127.0.0.1:6379/15';
 export const TEST_HMAC_SECRET = 'integration-test-hmac-secret-0123456789';
-/** JWT_SECRET of the test api (at least 32 characters, not a real secret). */
-export const TEST_JWT_SECRET = 'integration-test-jwt-secret-0123456789';
+/** JWT_SECRET of the test api: a fixture, not a real secret (at least 32 characters). */
+export const FIXTURE_JWT_SECRET = 'fixture-jwt-signing-value-for-integration-tests-only';
 
 const TEST_DATABASE_NAME = /^flashmart_test(_[a-z0-9_]+)?$/;
 

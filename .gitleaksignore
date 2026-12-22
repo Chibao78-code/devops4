@@ -1,0 +1,4 @@
+# Reason (TL D57, BUG-006): commit 1a802ea (S1-08) added a test-only JWT value to the api integration harness.
+# It never signed a real token; the constant is now FIXTURE_JWT_SECRET with an obvious fixture value.
+# Only this exact fingerprint is ignored, no path-wide allowlist.
+1a802ea04ef0828e3659372b5c4fc2de54eaf6f2:apps/api/test/integration/harness.ts:generic-api-key:11

@@ -24,7 +24,7 @@ global:
 
 storage:
   tsdb:
-    # A laptop keeps a week; the monitoring host keeps 15 days (architecture.md section 9.7).
+    # A laptop keeps a week; the monitoring host keeps 30 days (prometheus.aws.yml, D50; docs/slo.md).
     retention:
       time: 7d
       size: 2GB

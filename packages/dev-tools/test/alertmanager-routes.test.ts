@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
-import { amtoolArgs, parseRouteCases } from '../src/alertmanager-routes.ts';
+import {
+  amtoolArgs,
+  parseRouteCases,
+  resolveRoute,
+  routeTimingProblems,
+} from '../src/alertmanager-routes.ts';
 import { isYamlMap, parseYamlSubset } from '../src/yaml-subset.ts';
 
 const root = new URL('../../../', import.meta.url);
@@ -24,14 +29,65 @@ describe('parseRouteCases', () => {
     ]);
   });
 
+  it('reads the expected timings before the labels, and leaves them out of amtool', () => {
+    const [c] = parseRouteCases('telegram group_interval:1m repeat_interval:1h alertname=X\n');
+    assert.deepEqual(c, {
+      line: 1,
+      receiver: 'telegram',
+      labels: ['alertname=X'],
+      timings: { group_interval: '1m', repeat_interval: '1h' },
+    });
+    assert.ok(!amtoolArgs('am.yml', c).some((arg) => arg.includes('group_interval')));
+  });
+
   for (const [text, reason] of [
     ['telegram', /no labels/],
+    ['telegram group_interval:soon alertname=X', /not a timing/],
     ['telegram severity=critical', /no alertname/],
     ['telegram alertname=X "quoted"', /not name=value/],
     ['tele;gram alertname=X', /not a receiver name/],
   ] as const) {
     it(`rejects ${text}`, () => assert.throws(() => parseRouteCases(text), reason));
   }
+});
+
+const TREE = `route:
+  receiver: a
+  group_interval: 5m
+  routes:
+    - matchers: [alertname="W"]
+      receiver: b
+      repeat_interval: 50s
+    - matchers: [severity="critical", alertname=~"X.+"]
+      receiver: c
+      group_interval: 1m
+    - matchers: [severity!="info"]
+      routes:
+        - matchers: [team="t"]
+          receiver: d
+`;
+
+describe('resolveRoute', () => {
+  it('takes the first matching child and inherits the values it does not set', () => {
+    assert.deepEqual(resolveRoute(TREE, { alertname: 'W' }), {
+      receiver: 'b',
+      timings: { group_wait: '30s', group_interval: '5m', repeat_interval: '50s' },
+    });
+    assert.equal(
+      resolveRoute(TREE, { alertname: 'Xy', severity: 'critical' }).timings.group_interval,
+      '1m',
+    );
+    assert.equal(resolveRoute(TREE, { alertname: 'X', severity: 'critical' }).receiver, 'a');
+    assert.equal(resolveRoute(TREE, { alertname: 'Y', team: 't' }).receiver, 'd');
+    assert.equal(resolveRoute(TREE, { alertname: 'Y', severity: 'info' }).receiver, 'a');
+  });
+
+  it('reports a case whose route applies other timings', () => {
+    const cases = parseRouteCases('c group_interval:2m alertname=Xy severity=critical\n');
+    assert.deepEqual(routeTimingProblems(TREE, cases), [
+      'line 1: group_interval is 1m, expected 2m',
+    ]);
+  });
 });
 
 describe('observability/alertmanager of this repository', () => {
@@ -53,6 +109,13 @@ describe('observability/alertmanager of this repository', () => {
       cases.find((c) => c.labels.includes(`alertname=${alert}`))?.receiver;
     assert.equal(routeOf('Watchdog'), 'healthchecks-heartbeat');
     assert.equal(routeOf('AlertmanagerNotificationsFailing'), 'healthchecks-fail');
+  });
+
+  it('applies the timings the cases expect (D52: critical group_interval 1m)', () => {
+    const text = repoFile('observability/alertmanager/alertmanager.yml');
+    assert.deepEqual(routeTimingProblems(text, cases), []);
+    const critical = cases.find((c) => c.labels.includes('severity=critical') && c.timings);
+    assert.equal(critical?.timings?.group_interval, '1m');
   });
 
   it('keeps every secret in a file, none in the configuration', () => {

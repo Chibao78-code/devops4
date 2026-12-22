@@ -160,6 +160,7 @@ admin_users  (id uuid PK, username text UNIQUE, password_hash text)
 3. Tạo đơn `pending_payment` với `expires_at = now() + 15 phút`, rồi commit.
 4. Tạo delayed job `order-expiry`, chạy đúng lúc `expires_at`.
 5. Gọi payment-mock `POST /sessions`, trả `pay_url` cho trình duyệt. Bản 1 cố ý đặt timeout 10 giây; GD-2 sẽ cho thấy vì sao con số này quá dài.
+6. Không tạo được session sau khi đơn đã commit (TL quyết định D10, I-13): trả 502 `payment_provider_error` (payment-mock trả lỗi hoặc không kết nối được) hoặc 504 `payment_provider_timeout` (quá 10 giây), body có `order_id`. Đơn không bị huỷ: vẫn `pending_payment` và giữ hàng tới khi job `order-expiry` đóng nó lúc `expires_at`.
 
 ### 5.3 Thanh toán
 
@@ -428,19 +429,38 @@ Region `ap-southeast-1`, VPC `10.40.0.0/16`, một public subnet, internet gatew
 | `/flashmart/staging/payment_hmac_secret` | Chữ ký callback |
 | `/flashmart/staging/admin_password_hash` | Tài khoản admin seed |
 | `/flashmart/staging/chaos_token` | Endpoint chaos |
+| `/flashmart/staging/revalidate_token` | Worker gọi `POST /internal/revalidate` của web (I-08) |
+| `/flashmart/staging/backup_healthchecks_ping_url` | Heartbeat của job `pg_dump` hằng ngày (S5-16) |
 | `/flashmart/staging/origin_verify_secret` | Header bí mật của CloudFront (Terraform tạo) |
 | `/flashmart/monitoring/telegram_bot_token`, `/flashmart/monitoring/telegram_chat_id` | Alertmanager |
 | `/flashmart/monitoring/grafana_admin_password` | Grafana |
 | `/flashmart/monitoring/healthchecks_ping_url` | Watchdog |
+| `/flashmart/monitoring/grafana_github_client_id`, `grafana_github_client_secret`, `grafana_github_admins`, `grafana_github_editors`, `grafana_github_viewers` | Đăng nhập Grafana bằng GitHub (S5-14), tuỳ chọn |
+
+Tham số không bí mật (String), Terraform hoặc script deploy ghi (TL quyết định D53):
+
+| Path | Dùng cho | Ai ghi |
+|---|---|---|
+| `/flashmart/staging/cloudfront_distribution_id` | Worker invalidate CloudFront | Terraform |
+| `/flashmart/staging/backup_bucket` | Bucket S3 của `pg_dump` | Terraform |
+| `/flashmart/staging/loki_push_url` | Alloy của staging đẩy log tới Loki trên monitoring host | Terraform |
+| `/flashmart/staging/deployed_tag`, `/flashmart/staging/previous_tag` | Tag image đang chạy và bản trước để rollback | `deploy-staging.sh` |
+| `/flashmart/monitoring/cloudfront_domain` | Target probe blackbox qua CloudFront | Terraform |
+| `/flashmart/monitoring/synthetic_base_url` | Synthetic checkout chạy qua CloudFront | Terraform |
+| `/flashmart/monitoring/loki_s3_bucket` | Loki lưu log trên S3 | Terraform |
+| `/flashmart/monitoring/probe_product_path` | Probe thêm một trang sản phẩm, tuỳ chọn | Owner (`aws ssm put-parameter`) |
+
+Secret do `deploy/scripts/put-secrets.sh` ghi (SecureString, `--list` để xem); cloud-init của mỗi máy chỉ đọc `/flashmart/<máy>/*` và đổi tên tham số thành biến `.env` (`jwt_secret` thành `JWT_SECRET`, `deployed_tag` thành `IMAGE_TAG`). Tham số bắt buộc của từng máy: `required_parameters` trong `deploy/terraform/envs/lab/main.tf`.
 
 Ở local, các giá trị tương ứng nằm trong `.env` (không commit). Repo chỉ có `.env.example`.
 
 ### 9.6 Prometheus trên monitoring host
 
 - Tìm máy staging bằng `ec2_sd_configs` theo tag `Role=app` và `Env=staging`. Mỗi job dùng relabel để chọn cổng.
-- Job: `prometheus`, `alertmanager`, `grafana`, `loki`, `alloy`, `node`, `cadvisor`, `postgres`, `redis`, `caddy`, `web`, `api`, `worker`, `payment-mock`, `blackbox`, `freshness`.
+- Job: `prometheus`, `alertmanager`, `grafana`, `loki`, `alloy`, `node`, `cadvisor`, `postgres`, `redis`, `caddy`, `web`, `api`, `worker`, `payment-mock`, `blackbox-gateway`, `blackbox-healthz`, `node-monitoring` (node_exporter của chính monitoring host), `freshness` (`freshness-exporter:9405`; exporter chưa có nên target đang bị drop bằng relabel, xem comment trong `prometheus.aws.yml`).
+- `prometheus.aws.yml` không được lệch khỏi `prometheus.yml` (TL quyết định D55): `packages/dev-tools/test/prometheus-drift.test.ts` (chạy trong `npm test`) so global, rule files, alerting, limit và relabel `env`/`service` của mọi job chung; job chỉ có ở một file phải ghi lý do trong test đó.
 - blackbox probe: URL CloudFront của trang chủ, trang sản phẩm, `/api/public/products`; `/healthz` của từng service qua cổng nội bộ 94xx.
-- Giữ dữ liệu 15 ngày.
+- Giữ dữ liệu 30 ngày, tối đa 20 GB (TL quyết định D50: bằng cửa sổ SLO 30 ngày); Prometheus local giữ 7 ngày.
 - Mỗi scrape job có `sample_limit` và `label_limit`, để một service sinh quá nhiều series chỉ làm hỏng chính nó.
 - Bật nhận remote write để k6 synthetic đẩy kết quả vào.
 
@@ -448,7 +468,7 @@ Region `ap-southeast-1`, VPC `10.40.0.0/16`, một public subnet, internet gatew
 
 | Dữ liệu | Nơi lưu | Thời gian giữ | Backup |
 |---|---|---|---|
-| Metrics | Disk của monitoring host | 15 ngày | Snapshot EBS hằng ngày, giữ 3 bản |
+| Metrics | Disk của monitoring host | 30 ngày (D50) | Snapshot EBS hằng ngày, giữ 3 bản |
 | Log | S3 (Loki) | 7 ngày, lifecycle của S3 tự xoá | Không cần, đã nằm trên S3 |
 | Database staging | Disk của staging host | | `pg_dump` hằng ngày lên S3, giữ 7 ngày; job gửi heartbeat tới healthchecks.io |
 | Dashboard, alert, hạ tầng | Git | Vĩnh viễn | Chính là repo |
@@ -532,9 +552,10 @@ flashmart-observability/
 │   ├── api/                  # Express
 │   ├── worker/               # BullMQ
 │   ├── payment-mock/         # cổng thanh toán giả lập
-│   └── freshness-exporter/   # exporter tự viết
+│   └── freshness-exporter/   # exporter tự viết (S5-11, chưa có; job Prometheus `freshness` đã chờ sẵn)
 ├── packages/
 │   ├── telemetry/            # logger, metrics, request_id, health, shutdown, config, chaos
+│   ├── jobs/                 # tên queue, payload job, JobProducer của api (BullMQ), dùng chung api và worker
 │   └── dev-tools/            # công cụ cho repo: kiểm tra pin image, bootstrap GitHub, kiểm tra kênh alert
 ├── deploy/
 │   ├── compose/              # compose.yaml và override cho local, staging, monitoring

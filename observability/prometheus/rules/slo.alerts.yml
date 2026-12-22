@@ -5,6 +5,9 @@
 # checkout_latency; the label slo says which one fires.
 # Labels of every alert (observability/README.md, "Alerts"): severity routes it (alertmanager.yml),
 # service and layer="app" let ServiceDown and PostgresDown inhibit it.
+# After PostgresDown or RedisDown stops firing they stay silent for the length of their short window
+# (D48, BUG-009): 10 minutes for the fast burns (5 minute window), 30 minutes for the slow burns,
+# whose 30 minute window would otherwise fire an echo about 25 minutes after the recovery.
 # Tests: observability/prometheus/tests/slo.alerts.test.yml.
 groups:
   - name: slo-alerts
@@ -14,6 +17,7 @@ groups:
           slo:burn_rate:ratio_rate1h{slo=~"browse_.+"} > 14.4
           and
           slo:burn_rate:ratio_rate5m{slo=~"browse_.+"} > 14.4
+          unless on (env) max_over_time(ALERTS{alertname=~"PostgresDown|RedisDown", alertstate="firing"}[10m])
         for: 2m
         labels:
           severity: critical
@@ -30,6 +34,7 @@ groups:
           slo:burn_rate:ratio_rate6h{slo=~"browse_.+"} > 6
           and
           slo:burn_rate:ratio_rate30m{slo=~"browse_.+"} > 6
+          unless on (env) max_over_time(ALERTS{alertname=~"PostgresDown|RedisDown", alertstate="firing"}[30m])
         for: 15m
         labels:
           severity: warning
@@ -46,6 +51,7 @@ groups:
           slo:burn_rate:ratio_rate1h{slo=~"checkout_.+"} > 14.4
           and
           slo:burn_rate:ratio_rate5m{slo=~"checkout_.+"} > 14.4
+          unless on (env) max_over_time(ALERTS{alertname=~"PostgresDown|RedisDown", alertstate="firing"}[10m])
         for: 2m
         labels:
           severity: critical
@@ -62,6 +68,7 @@ groups:
           slo:burn_rate:ratio_rate6h{slo=~"checkout_.+"} > 6
           and
           slo:burn_rate:ratio_rate30m{slo=~"checkout_.+"} > 6
+          unless on (env) max_over_time(ALERTS{alertname=~"PostgresDown|RedisDown", alertstate="firing"}[30m])
         for: 15m
         labels:
           severity: warning

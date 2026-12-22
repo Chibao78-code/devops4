@@ -11,7 +11,7 @@ Telemetry có chi phí: disk, RAM của Prometheus và Loki, thời gian truy v�
 
 | Tín hiệu | Nơi lưu | Local (Compose hoặc binary) | Staging | Cấu hình |
 |---|---|---|---|---|
-| Metric | Prometheus TSDB | 7 ngày, tối đa 2 GB (cái nào tới trước) | 15 ngày trên disk monitoring host, snapshot EBS hằng ngày giữ 3 bản | `observability/prometheus/prometheus.yml` (`storage.tsdb.retention`); architecture.md 9.6, 9.7 |
+| Metric | Prometheus TSDB | 7 ngày, tối đa 2 GB (cái nào tới trước) | 30 ngày, tối đa 20 GB trên disk monitoring host (D50), snapshot EBS hằng ngày giữ 3 bản | `observability/prometheus/prometheus.yml` (`storage.tsdb.retention`); architecture.md 9.6, 9.7 |
 | Log | Loki | 7 ngày trên filesystem (volume `loki-data`) | 7 ngày trên S3, lifecycle của bucket tự xoá (S5-15) | `observability/loki/loki.yaml` (`retention_period: 168h`, compactor) |
 | Log thô của Docker | File json của Docker | Tối đa 3 x 10 MB mỗi container, xoay vòng | Như local | `x-logging` trong `deploy/compose/compose.yaml`, `tools.yaml` (S3-05) |
 | Vị trí đọc file của Alloy | Volume `alloy-data` | Đến khi xoá volume | Như local | `--storage.path` của service `alloy` |

@@ -1,0 +1,128 @@
+# promtool test rules observability/prometheus/tests/echo.alerts.test.yml (TL decision D48, BUG-009)
+# The drill of S4-10: PostgreSQL is down from minute 30 to minute 36. Inhibition in Alertmanager only
+# lasts while PostgresDown fires, so the app-layer and burn-rate alerts whose windows still hold the
+# outage used to fire after the recovery ("echo"). They now stay silent for 10 minutes after
+# PostgresDown or RedisDown stops firing (30 minutes for the alerts with a 30 minute window). A new
+# failure after that still fires. One step is 1 minute.
+rule_files:
+  - ../rules/dependencies.alerts.yml
+  - ../rules/slo.rules.yml
+  - ../rules/slo.alerts.yml
+  - ../rules/services.alerts.yml
+
+evaluation_interval: 30s
+
+tests:
+  - name: no echo after PostgresDown resolves, a new failure still fires
+    interval: 1m
+    input_series:
+      - series: 'pg_up{env="local",service="postgres",job="postgres",instance="postgres-exporter:9187"}'
+        values: '1x29 0x5 1x54'
+      # Checkout: 10 orders a minute succeed, none during the outage; 20 a minute fail during the
+      # outage, and again from minute 70 to 75 (the new failure, PostgreSQL up).
+      - series: 'http_server_request_duration_seconds_count{env="local",service="api",job="api",instance="api:9402",method="POST",route="/api/orders",status_code="201"}'
+        values: '0+10x29 290x5 290+10x54'
+      - series: 'http_server_request_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",method="POST",route="/api/orders",status_code="201",le="1.0"}'
+        values: '0+10x29 290x5 290+10x54'
+      - series: 'http_server_request_duration_seconds_count{env="local",service="api",job="api",instance="api:9402",method="POST",route="/api/orders",status_code="500"}'
+        values: '0x29 0+20x5 100x33 100+20x5 200x14'
+      - series: 'http_server_request_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",method="POST",route="/api/orders",status_code="500",le="1.0"}'
+        values: '0x29 0+20x5 100x33 100+20x5 200x14'
+      # Browse: the same shape, failing only during the outage.
+      - series: 'http_server_request_duration_seconds_count{env="local",service="api",job="api",instance="api:9402",method="GET",route="/api/public/products/:id",status_code="200"}'
+        values: '0+10x29 290x5 290+10x54'
+      - series: 'http_server_request_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",method="GET",route="/api/public/products/:id",status_code="200",le="0.25"}'
+        values: '0+10x29 290x5 290+10x54'
+      - series: 'http_server_request_duration_seconds_count{env="local",service="api",job="api",instance="api:9402",method="GET",route="/api/public/products/:id",status_code="500"}'
+        values: '0x29 0+20x5 100x54'
+      - series: 'http_server_request_duration_seconds_bucket{env="local",service="api",job="api",instance="api:9402",method="GET",route="/api/public/products/:id",status_code="500",le="0.25"}'
+        values: '0x29 0+20x5 100x54'
+      # Jobs that failed for good: 2 a minute during the outage and during the new failure.
+      - series: 'flashmart_queue_job_duration_seconds_count{env="local",service="worker",job="worker",instance="worker:9403",queue="order-expiry",status="failed"}'
+        values: '0x29 0+2x5 10x33 10+2x5 20x14'
+    alert_rule_test:
+      # During the outage only PostgresDown fires (the others are also inhibited in Alertmanager).
+      - eval_time: 33m
+        alertname: CheckoutErrorBudgetBurnFast
+        exp_alerts: []
+      - eval_time: 33m
+        alertname: JobsFailing
+        exp_alerts: []
+      # After the recovery at minute 36: no echo for 10 minutes, and none once the windows are clean.
+      - eval_time: 38m
+        alertname: BrowseErrorBudgetBurnFast
+        exp_alerts: []
+      - eval_time: 38m
+        alertname: CheckoutErrorBudgetBurnFast
+        exp_alerts: []
+      - eval_time: 38m
+        alertname: JobsFailing
+        exp_alerts: []
+      - eval_time: 42m
+        alertname: BrowseErrorBudgetBurnFast
+        exp_alerts: []
+      - eval_time: 42m
+        alertname: CheckoutErrorBudgetBurnFast
+        exp_alerts: []
+      - eval_time: 42m
+        alertname: JobsFailing
+        exp_alerts: []
+      - eval_time: 46m
+        alertname: JobsFailing
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: BrowseErrorBudgetBurnFast
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: CheckoutErrorBudgetBurnFast
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: JobsFailing
+        exp_alerts: []
+      # The 30 minute windows of the slow burns hold the outage until minute 66: silent until then.
+      - eval_time: 62m
+        alertname: BrowseErrorBudgetBurnSlow
+        exp_alerts: []
+      - eval_time: 62m
+        alertname: CheckoutErrorBudgetBurnSlow
+        exp_alerts: []
+      - eval_time: 66m
+        alertname: CheckoutErrorBudgetBurnSlow
+        exp_alerts: []
+      # The new failure from minute 70, with PostgreSQL up, fires.
+      - eval_time: 75m
+        alertname: JobsFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              layer: app
+              env: local
+              service: worker
+              queue: order-expiry
+            exp_annotations:
+              summary: 'Queue order-expiry: 11 jobs failed for good in 10 minutes'
+              description: 'More than 5 jobs of order-expiry used all their attempts in 10 minutes.'
+              runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/JobsFailing.md
+              dashboard_url: 'http://localhost:3001/d/flashmart-service-overview?var-env=local&var-service=worker'
+    # The 1 hour burn rate in the description depends on the order in which promtool evaluates the
+    # groups (about 21 to 22), so the firing alert is read from ALERTS instead.
+    promql_expr_test:
+      - expr: ALERTS{alertname="CheckoutErrorBudgetBurnFast", alertstate="firing"}
+        eval_time: 75m
+        exp_samples:
+          - labels: 'ALERTS{alertname="CheckoutErrorBudgetBurnFast",alertstate="firing",env="local",layer="app",service="api",severity="critical",slo="checkout_availability"}'
+            value: 1
+  - name: no echo after RedisDown resolves
+    interval: 1m
+    input_series:
+      - series: 'redis_up{env="local",service="redis",job="redis",instance="redis-exporter:9121"}'
+        values: '1x9 0x5 1x30'
+      - series: 'flashmart_queue_job_duration_seconds_count{env="local",service="worker",job="worker",instance="worker:9403",queue="order-paid",status="failed"}'
+        values: '0x9 0+2x5 10x30'
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: JobsFailing
+        exp_alerts: []
+      - eval_time: 24m
+        alertname: JobsFailing
+        exp_alerts: []

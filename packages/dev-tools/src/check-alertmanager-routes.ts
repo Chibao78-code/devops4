@@ -1,11 +1,12 @@
 // Usage: npm run check:alertmanager-routes -- [--amtool <path>]   (or $env:AMTOOL_BIN, default amtool)
 // Runs every case of observability/alertmanager/routes.cases through amtool config routes test and
-// exits 1 when an alert would reach another receiver than the case expects (plan S4-05).
+// exits 1 when an alert would reach another receiver than the case expects (plan S4-05), or when the
+// route it reaches applies other timings than the case names (D52).
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { amtoolArgs, parseRouteCases } from './alertmanager-routes.ts';
+import { amtoolArgs, parseRouteCases, routeTimingProblems } from './alertmanager-routes.ts';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const configFile = join(root, 'observability', 'alertmanager', 'alertmanager.yml');
@@ -31,5 +32,8 @@ for (const routeCase of cases) {
       (ok ? '' : ` (expected ${routeCase.receiver}) ${run.stderr.trim()}`),
   );
 }
+const timingProblems = routeTimingProblems(readFileSync(configFile, 'utf8'), cases);
+for (const problem of timingProblems) console.log(`FAIL ${problem}`);
+failed += timingProblems.length;
 console.log(`${cases.length} routing case(s), ${failed} failed.`);
 process.exit(failed === 0 ? 0 : 1);

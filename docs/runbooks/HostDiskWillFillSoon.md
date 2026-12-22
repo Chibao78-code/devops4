@@ -49,7 +49,7 @@ Queries use `env="local"`; use `env="staging"` on staging. PromQL in Grafana Exp
 | Cause | What to do |
 |---|---|
 | Docker logs or images | `docker system prune` of unused images; the Docker log limit is 3 x 10 MB per container (S3-05). |
-| Prometheus or Loki data | Check retention (15 days, 7 days); lower it or grow the EBS volume. |
+| Prometheus or Loki data | Check retention (Prometheus 30 days and at most 20 GB on the monitoring host, D50; Loki 7 days); lower it or grow the EBS volume. |
 | Backups kept on the host | Move them to S3 (architecture.md section 9.7). |
 
 ## Escalation

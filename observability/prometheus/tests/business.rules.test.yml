@@ -75,6 +75,12 @@ tests:
         exp_samples:
           - labels: 'env:flashmart_orders_paid_per_created:ratio_rate30m{env="local"}'
             value: 0.33333333333333337
+      # Every payment completed at the gateway became a paid order (D59).
+      - expr: env:flashmart_orders_paid_per_payment_completed:ratio_rate30m
+        eval_time: 30m
+        exp_samples:
+          - labels: 'env:flashmart_orders_paid_per_payment_completed:ratio_rate30m{env="local"}'
+            value: 1
       - expr: env_result:flashmart_admin_login_attempts:rate5m
         eval_time: 30m
         exp_samples:
@@ -86,14 +92,19 @@ tests:
           - labels: 'env_action:flashmart_admin_actions:rate5m{env="local",action="product_update"}'
             value: 0
 
-  - name: no conversion ratio without orders
+  - name: no ratio without orders or payments
     interval: 15s
     input_series:
       - series: 'flashmart_orders_created_total{env="local",service="api",job="api",instance="api:9402"}'
         values: '7+0x160'
       - series: 'flashmart_orders_paid_total{env="local",service="api",job="api",instance="api:9402"}'
         values: '3+0x160'
+      - series: 'flashmart_payment_sessions_completed_total{env="local",service="payment-mock",job="payment-mock",instance="payment-mock:9404",status="succeeded"}'
+        values: '3+0x160'
     promql_expr_test:
       - expr: env:flashmart_orders_paid_per_created:ratio_rate30m
+        eval_time: 40m
+        exp_samples: []
+      - expr: env:flashmart_orders_paid_per_payment_completed:ratio_rate30m
         eval_time: 40m
         exp_samples: []
