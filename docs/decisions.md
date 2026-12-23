@@ -1,4 +1,4 @@
-# Nhật ký quyết định (D1-D68)
+# Nhật ký quyết định (D1-D74)
 
 Các quyết định của TL trong lúc làm bản 1 (21-22/12/2026). Mỗi dòng: số, ngày, quyết định tóm tắt, nơi nó hiện ra
 trong repo. Quyết định lớn về kiến trúc nằm ở `docs/adr/`; danh sách này ghi các quyết định nhỏ hơn đã chốt câu hỏi
@@ -90,3 +90,14 @@ spec, "BUG-xxx" là bug ở `docs/qa/bugs/`.
 | D66 | 22/12 | Tracing cho web ngoài phạm vi bản 1; trace phía server bắt đầu ở api. | architecture 7.8, plan 1 |
 | D67 | 22/12 | BUG-010: alert disk và memory của host và dashboard Infrastructure bỏ qua file system ảo và ổ Windows (tmpfs, overlay, 9p, drvfs, fuse.\*, mountpoint dưới `/mnt/host`, `/run/desktop`). | `deploy/compose/compose.yaml` (cờ node-exporter), `infrastructure.rules.yml`, `infrastructure.alerts.yml` |
 | D68 | 22/12 | Dọn đĩa: TL xoá worktree của branch đã merge hết và sạch (giữ branch); không đụng image và volume Docker của project khác. | Không có trong repo (việc của TL trên máy dev) |
+
+## Nghiệm thu cuối và bàn giao (22/12/2026)
+
+| Số | Ngày | Quyết định | Ở đâu |
+|---|---|---|---|
+| D69 | 22/12 | Các branch sprint xếp chồng: mỗi sprint một PR, merge theo thứ tự bằng "Create a merge commit" (squash làm PR sau lặp lại commit của PR trước). Merge xong mới bật branch protection, từ đó chỉ squash. | `docs/owner-guide.md` phần 2 và 3 |
+| D70 | 22/12 | Test promtool chạy lúc pass lúc fail (burn rate 1 giờ ra 45 hoặc 46) kiểm một khoảng giá trị thay cho số làm tròn. | `observability/prometheus/tests/slo.alerts.test.yml` |
+| D71 | 22/12 | Thiếu kênh alert ở local: Alertmanager chạy với receiver rỗng (`alertmanager.null.yml`) và ghi một cảnh báo, thay vì khởi động lại liên tục. | `deploy/compose/compose.yaml`, `observability/alertmanager/alertmanager.null.yml` |
+| D72 | 22/12 | Alert ổ đĩa của host gom theo `(env, instance, device)`: một ổ gắn ở nhiều đường dẫn chỉ báo một lần. | `infrastructure.alerts.yml` |
+| D73 | 22/12 | Receiver rỗng chỉ dùng khi `APP_ENV=local`; trên staging và monitoring, thiếu kênh thì Alertmanager dừng, để lỗi deploy lộ ra ngay. | `deploy/compose/compose.yaml`, `repo-compose-env.ts` |
+| D74 | 22/12 | `github:bootstrap` trỏ tới repo thật `devops4` (trước đây là `flashmart-observability`, nên bước `protection` sẽ báo 404), và check bắt buộc gồm mọi job của `ci.yml` và `observability.yml` (D42, D49). | `.github/backlog.json`, `packages/dev-tools/src/github-bootstrap.ts` |

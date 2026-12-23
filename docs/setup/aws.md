@@ -54,8 +54,8 @@ deploy/scripts/put-secrets.sh          # hỏi từng giá trị, không hiện 
 
 ## 4. Image trên GHCR (S5-08)
 
-1. Merge vào `main`: `images.yml` đẩy `ghcr.io/chibao78-code/flashmart-{api,worker,payment-mock,web}:sha-xxxxxxx`. Tạo tag `v0.5.0` nếu muốn có tag version.
-2. Lần đầu, trên GitHub: Profile, Packages, mở từng package trong bốn package, Package settings, Change visibility, **Public**. Máy staging kéo image không cần đăng nhập.
+1. Merge vào `main`: `images.yml` đẩy `ghcr.io/chibao78-code/flashmart-{api,worker,payment-mock,web,freshness-exporter}:sha-xxxxxxx`. Tạo tag release (ví dụ `v0.7.0`, [owner-guide.md](../owner-guide.md) phần 2): tag này là `repo_ref` ở bước 5.
+2. Lần đầu, trên GitHub: Profile, Packages, mở từng package trong năm package, Package settings, Change visibility, **Public**. Máy staging kéo image không cần đăng nhập.
 3. Ghi lại tag `sha-xxxxxxx` của commit muốn chạy.
 
 ## 5. Dựng lab (S5-04, S5-05, S5-07, S5-12, S5-15, S5-16)
@@ -63,7 +63,7 @@ deploy/scripts/put-secrets.sh          # hỏi từng giá trị, không hiện 
 ```bash
 cd deploy/terraform/envs/lab
 cp terraform.tfvars.example terraform.tfvars
-#   repo_ref  = "v0.5.0"        tag Git có deploy/compose/hosts/ (cấu hình máy lúc boot)
+#   repo_ref  = "v0.7.0"        tag Git có deploy/compose/hosts/ (cấu hình máy lúc boot)
 #   image_tag = "sha-xxxxxxx"   image cho lần boot đầu
 terraform init -backend-config="bucket=flashmart-tfstate-<account id>"
 terraform plan -out lab.plan       # đọc kỹ: khoảng 60 tài nguyên, không có NAT Gateway hay Load Balancer

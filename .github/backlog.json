@@ -1,7 +1,7 @@
 {
   "$comment": "Board, labels and issue labels for `npm run github:bootstrap`. Issue titles and acceptance criteria are read from docs/plan.md.",
   "repo": {
-    "name": "flashmart-observability",
+    "name": "devops4",
     "description": "FlashMart: a flash-sale shop on AWS with a production-style observability stack (Prometheus, Grafana, Loki, Alertmanager), SLO alerting and game days."
   },
   "project": {

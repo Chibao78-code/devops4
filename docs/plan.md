@@ -557,6 +557,9 @@ Mỗi ADR là một file ngắn trong `docs/adr/NNNN-<ten>.md`, gồm: bối c�
 
 ### 14.1 Danh sách việc theo thứ tự
 
+Bản chi tiết từng lệnh, đã đối chiếu với code ngày 22/12/2026: [owner-guide.md](owner-guide.md). Nếu danh sách dưới đây
+khác owner-guide.md, làm theo owner-guide.md.
+
 **A. Máy và công cụ**
 
 1. **U-01 Docker Desktop (kèm WSL 2): đã xong** (22/12/2026). Đợt kiểm thử 4 đã chạy cả stack bằng Docker.
@@ -638,7 +641,9 @@ Mỗi ADR là một file ngắn trong `docs/adr/NNNN-<ten>.md`, gồm: bối c�
 
 18. **Bật chaos cho buổi diễn tập:** `aws ssm put-parameter --name /flashmart/staging/chaos_enabled --value true
     --type String --overwrite` rồi deploy lại; tắt lại (`false`) khi xong. GD-3 và GD-5 cần image riêng:
-    `gh workflow run chaos-image.yml -f variant=oversell` (GD-3) hoặc `-f variant=cardinality` (GD-5).
+    workflow chỉ chạy trên branch `chaos/*`: tạo và push `chaos/gd3-oversell`, rồi
+    `gh workflow run chaos-image.yml --ref chaos/gd3-oversell -f variant=oversell` (GD-5: `chaos/gd5-cardinality`,
+    `-f variant=cardinality`), xem owner-guide.md phần 8.
 19. **Chạy GD-1 tới GD-5**, mỗi buổi viết postmortem tiếng Anh từ [postmortems/TEMPLATE.md](postmortems/TEMPLATE.md)
     (S6-05). Sau GD-1 viết báo cáo capacity từ `docs/reports/capacity-TEMPLATE.md` (S6-08). GD-4 tắt quyền
     invalidation bằng `terraform apply -var allow_cdn_invalidation=false`, rồi apply lại.

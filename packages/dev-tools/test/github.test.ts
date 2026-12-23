@@ -85,6 +85,25 @@ describe('ciJobNames', () => {
     ].join('\n');
     assert.deepEqual(ciJobNames(yaml), ['first', 'second']);
   });
+
+  it('requires the observability jobs too: they run on every pull request (D49)', () => {
+    assert.deepEqual(ciJobNames(repoFile('.github/workflows/observability.yml')), [
+      'prometheus-config',
+      'grafana-dashboards',
+      'compose-config',
+      'tempo-config',
+      'loki-config',
+      'alloy-config',
+      'alertmanager-config',
+    ]);
+    const workflow = repoFile('.github/workflows/observability.yml');
+    assert.match(workflow, /^on:\s*\n\s+pull_request:\s*$/m, 'observability.yml runs on every PR');
+    assert.doesNotMatch(
+      workflow,
+      /^\s+paths:/m,
+      'a path filter would leave a required check pending',
+    );
+  });
 });
 
 describe('protectionPayload', () => {

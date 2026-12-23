@@ -118,11 +118,15 @@ function stepRepo(): void {
 
 function stepProtection(): void {
   section('protection');
-  const checks = ciJobNames(readFileSync('.github/workflows/ci.yml', 'utf8'));
+  // Every job of ci.yml and observability.yml: both run on every pull request, so each job always
+  // reports a status (D42, D49). terraform.yml has a path filter and is never required.
+  const checks = ['.github/workflows/ci.yml', '.github/workflows/observability.yml'].flatMap(
+    (file) => ciJobNames(readFileSync(file, 'utf8')),
+  );
   if (checks.length === 0) {
-    fail('No job names found in .github/workflows/ci.yml');
+    fail('No job names found in .github/workflows/ci.yml and observability.yml');
   }
-  console.log(`Required checks (job names in ci.yml): ${checks.join(', ')}`);
+  console.log(`Required checks (job names in ci.yml and observability.yml): ${checks.join(', ')}`);
   const path = `repos/${fullName}/branches/main/protection`;
   change(
     'gh',
