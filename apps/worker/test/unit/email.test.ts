@@ -1,7 +1,8 @@
 import { confirmationEmailJob } from '@flashmart/jobs';
 import assert from 'node:assert/strict';
+import { createServer, type AddressInfo } from 'node:net';
 import { describe, it } from 'node:test';
-import { sendEmail, type Mailer, type OutgoingEmail } from '../../src/jobs/email.ts';
+import { createMailer, sendEmail, type Mailer, type OutgoingEmail } from '../../src/jobs/email.ts';
 import { composeConfirmation, formatVietnamTime, formatVnd } from '../../src/jobs/order-paid.ts';
 import { memoryLogger } from '../helpers.ts';
 
@@ -102,5 +103,51 @@ describe('sendEmail (BR-P80, BR-P81)', () => {
     assert.equal(last?.['level'], 'error');
     assert.equal(last?.['will_retry'], false);
     assert.equal(last?.['attempt'], 8);
+  });
+
+  it('never logs the recipient address when the SMTP server refuses it (BR-P92, AUD-backend-03)', async () => {
+    // A server that refuses every recipient and quotes the address, as real servers do.
+    const server = createServer((socket) => {
+      socket.write('220 fake ESMTP\r\n');
+      socket.on('data', (chunk: Buffer) => {
+        for (const line of chunk.toString('utf8').split('\r\n').filter(Boolean)) {
+          const rcpt = /^RCPT TO:<([^>]*)>/i.exec(line);
+          if (rcpt !== null) socket.write(`550 5.1.1 <${rcpt[1]}>: Recipient address rejected\r\n`);
+          else if (/^QUIT/i.test(line)) socket.end('221 bye\r\n');
+          else socket.write('250 OK\r\n');
+        }
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const mailer = createMailer({
+      SMTP_HOST: '127.0.0.1',
+      SMTP_PORT: (server.address() as AddressInfo).port,
+    });
+    const log = memoryLogger();
+    try {
+      await assert.rejects(
+        sendEmail({ mailer, logger: log.logger, from }, email, {
+          number: 1,
+          max: 8,
+          willRetry: true,
+        }),
+        (err: Error) => {
+          // The runner writes the rethrown error as job.failed: it must be clean too.
+          const { stack, message } = err;
+          assert.doesNotMatch(
+            `${message} ${stack} ${JSON.stringify(err)}`,
+            /customer@flashmart\.test/,
+          );
+          assert.equal((err as Error & { responseCode?: number }).responseCode, 550);
+          return true;
+        },
+      );
+    } finally {
+      mailer.close();
+      await new Promise((resolve) => server.close(resolve));
+    }
+    const [failed] = log.events('email.failed');
+    assert.equal(failed?.['error_code'], 'smtp_550');
+    assert.doesNotMatch(JSON.stringify(log.lines()), /customer@flashmart\.test/);
   });
 });
