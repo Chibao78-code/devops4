@@ -194,14 +194,16 @@ export class AdminProducts {
   async update(id: string, patch: ProductPatch, actor: AdminActor): Promise<AdminProductUpdate> {
     const { db, metrics, logger, jobs } = this.#deps;
     const { before, after, changed, sales } = await db.transaction(async (tx) => {
-      // FOR UPDATE locks the product and its inventory row until the commit.
+      // Locks the product and its inventory row until the commit. NO KEY UPDATE, not UPDATE: a
+      // checkout holds the inventory row and then inserts order_items, whose foreign key takes
+      // FOR KEY SHARE on the product row. FOR UPDATE would block that and deadlock (AUD-backend-01).
       const [locked] = await metrics.timeQuery('admin_lock_product', () =>
         tx
           .select(productColumns)
           .from(products)
           .innerJoin(inventory, eq(inventory.productId, products.id))
           .where(eq(products.id, id))
-          .for('update'),
+          .for('no key update'),
       );
       if (locked === undefined) throw new HttpError(404, 'product_not_found');
       const newPrice =

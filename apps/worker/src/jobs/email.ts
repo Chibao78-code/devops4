@@ -46,6 +46,33 @@ export interface EmailDeps {
   from: string;
 }
 
+const ADDRESS = /[^\s<>"'@,;:()[\]]+@[^\s<>"'@,;:()[\]]+/g;
+const mask = (text: string): string => text.replace(ADDRESS, '[address]');
+
+/**
+ * The SMTP error without any e-mail address (BR-P92, AUD-backend-03), for email.failed and for the
+ * job.failed line the runner writes from the rethrown error. nodemailer puts the refused recipient in
+ * the message, the stack, `response`, `rejected` and `rejectedErrors`; the copy keeps the masked
+ * message and stack and the codes errorCode() reads.
+ */
+export function withoutAddresses(err: unknown): unknown {
+  if (!(err instanceof Error)) return err;
+  const safe = new Error(mask(err.message));
+  safe.name = err.name;
+  safe.stack = err.stack === undefined ? undefined : mask(err.stack);
+  const { code, responseCode, originalCode } = err as {
+    code?: unknown;
+    responseCode?: unknown;
+    originalCode?: unknown;
+  };
+  return Object.assign(
+    safe,
+    typeof code === 'string' ? { code } : {},
+    typeof responseCode === 'number' ? { responseCode } : {},
+    typeof originalCode === 'string' ? { originalCode } : {},
+  );
+}
+
 export async function sendEmail(
   { mailer, logger, from }: EmailDeps,
   email: EmailJob,
@@ -60,7 +87,9 @@ export async function sendEmail(
       text: email.text,
       messageId: email.message_id,
     });
-  } catch (err) {
+  } catch (caught) {
+    // The rethrown copy too: the runner logs it as job.failed.
+    const err = withoutAddresses(caught);
     logger[attempt.willRetry ? 'warn' : 'error'](
       {
         event: 'email.failed',

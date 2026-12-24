@@ -67,7 +67,7 @@ export class Chaos {
 
   /** Current value of a fault, or its `off` value when chaos is disabled. */
   value(name: string): number {
-    const fault = this.#faults[name];
+    const fault = this.#fault(name);
     if (fault === undefined) {
       throw new Error(`unknown chaos fault "${name}"`);
     }
@@ -96,7 +96,7 @@ export class Chaos {
     const problems: string[] = [];
     const accepted: [string, FaultDefinition, number][] = [];
     for (const [name, value] of Object.entries(changes)) {
-      const fault = this.#faults[name];
+      const fault = this.#fault(name);
       if (fault === undefined) {
         problems.push(`unknown fault "${name}"`);
       } else if (typeof value !== 'number' || !Number.isFinite(value)) {
@@ -117,6 +117,11 @@ export class Chaos {
       this.#logger.warn({ event: 'chaos.toggled', fault: name, previous, value }, 'chaos.toggled');
     }
     return { ok: true, values: Object.fromEntries(this.#values) };
+  }
+
+  /** Own keys only: constructor or __proto__ from a request body is no fault (AUD-backend-02). */
+  #fault(name: string): FaultDefinition | undefined {
+    return Object.hasOwn(this.#faults, name) ? this.#faults[name] : undefined;
   }
 
   /** Switches every fault off. */
