@@ -1,6 +1,8 @@
 // Gateway callback (docs/specs/payments-and-jobs.md section 4.3). express.raw keeps the exact bytes:
 // the signature covers the raw body, and re-serialising parsed JSON could change it. A body over
-// 16 KiB is refused with 413 before anything else (BR-P23 step 1).
+// 16 KiB is refused with 413 before anything else (BR-P23 step 1), whatever its Content-Type: with
+// type 'application/json' only, any other body was never read and got 401 even over 16 KiB
+// (AUD-backend-04).
 import express, { Router } from 'express';
 import { CACHE_CONTROL, cacheControl } from '../http.ts';
 import {
@@ -17,7 +19,7 @@ export function paymentRoutes(payments: Payments): Router {
   router.post(
     '/api/payments/callback',
     cacheControl(CACHE_CONTROL.private),
-    express.raw({ type: 'application/json', limit: '16kb' }),
+    express.raw({ type: () => true, limit: '16kb' }),
     async (req, res) => {
       const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
       const signed = payments.verify(body, {

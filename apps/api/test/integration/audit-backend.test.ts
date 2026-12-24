@@ -19,6 +19,19 @@ after(async () => {
   await api.close();
 });
 
+describe('payment callback body limit', () => {
+  it('refuses a body over 16 KiB with 413 whatever its Content-Type (BR-P23 step 1, AUD-backend-04)', async () => {
+    for (const type of ['text/plain', 'application/octet-stream']) {
+      const res = await fetch(`${api.url}/api/payments/callback`, {
+        method: 'POST',
+        headers: { 'content-type': type, 'x-timestamp': '1', 'x-signature': 'sha256=00' },
+        body: 'a'.repeat(17_000),
+      });
+      assert.equal(res.status, 413, type);
+    }
+  });
+});
+
 describe('admin changes during checkouts', () => {
   it('a stock change and a checkout of the same product do not deadlock (AUD-backend-01)', async () => {
     const product = await productRow(api.pool, 'FM-0002');
