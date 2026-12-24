@@ -68,12 +68,15 @@ async function ordersOf(api: TestApi, customerRef: string): Promise<number> {
   return rows[0]?.n ?? -1;
 }
 
+const ORDER_WINDOW_SECONDS = 5;
+
 describe('rate limit per customer_ref (BR-A22, BR-A23, BR-A25; AC-S1-08-12)', () => {
   it('answers 429 to the 4th order of a customer within the window and reserves nothing', async () => {
     const log = memoryLogger();
     const api = await shop({
       logger: log.logger,
-      rateLimits: { ordersPerCustomer: 3, ordersPerIp: 100, windowSeconds: 2 },
+      // Long enough for three orders on a busy machine; a 2 s window could end before the 4th (AUD-tl-01).
+      rateLimits: { ordersPerCustomer: 3, ordersPerIp: 100, windowSeconds: ORDER_WINDOW_SECONDS },
     });
     await clearTestRedis(api.redis);
     product = await productRow(api.pool, 'FM-0020');
@@ -87,7 +90,7 @@ describe('rate limit per customer_ref (BR-A22, BR-A23, BR-A25; AC-S1-08-12)', ()
     assert.equal(refused.status, 429);
     assert.equal(refused.headers.get('cache-control'), 'private, no-store');
     const retryAfter = Number(refused.headers.get('retry-after'));
-    assert.ok(retryAfter >= 1 && retryAfter <= 2, `Retry-After ${retryAfter}`);
+    assert.ok(retryAfter >= 1 && retryAfter <= ORDER_WINDOW_SECONDS, `Retry-After ${retryAfter}`);
     assert.deepEqual(await refused.json(), {
       error: 'rate_limited',
       limit: 'customer',
@@ -111,7 +114,7 @@ describe('rate limit per customer_ref (BR-A22, BR-A23, BR-A25; AC-S1-08-12)', ()
       1,
     );
     const pttl = await api.redis.pttl(rateLimitKey.orders(customer));
-    assert.ok(pttl > 0 && pttl <= 2_000, `PTTL ${pttl}`);
+    assert.ok(pttl > 0 && pttl <= ORDER_WINDOW_SECONDS * 1_000, `PTTL ${pttl}`);
     const [rejected] = log.events('checkout.rejected');
     assert.deepEqual(
       [rejected?.['reason'], rejected?.['code'], rejected?.['limit'], rejected?.['retry_after_s']],

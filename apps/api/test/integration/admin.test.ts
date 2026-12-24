@@ -177,12 +177,16 @@ describe('POST /api/admin/login (BR-A10, BR-A11; AC-S1-08-01, AC-S1-08-02)', () 
   });
 });
 
+const LOGIN_WINDOW_SECONDS = 8;
+
 describe('login rate limit per client IP (BR-A24, BR-A25; AC-S1-08-03)', () => {
   it('answers 429 to the 4th attempt even with the right password, then 200 after the window', async () => {
     const limitedLog = memoryLogger();
     const limited = await startApi({
       logger: limitedLog.logger,
-      rateLimits: { loginPerIp: 3, windowSeconds: 2 },
+      // The window must outlast four scrypt checks on a busy machine or CI runner: with 2 s the 4th attempt
+      // sometimes landed in a fresh window and got 200 (1 failure in 9 runs, AUD-tl-01).
+      rateLimits: { loginPerIp: 3, windowSeconds: LOGIN_WINDOW_SECONDS },
     });
     try {
       await clearTestRedis(limited.redis);
@@ -197,7 +201,7 @@ describe('login rate limit per client IP (BR-A24, BR-A25; AC-S1-08-03)', () => {
       assert.equal(res.status, 429);
       assert.equal(res.headers.get('cache-control'), PRIVATE);
       const retryAfter = Number(res.headers.get('retry-after'));
-      assert.ok(retryAfter >= 1 && retryAfter <= 2, `Retry-After ${retryAfter}`);
+      assert.ok(retryAfter >= 1 && retryAfter <= LOGIN_WINDOW_SECONDS, `Retry-After ${retryAfter}`);
       assert.deepEqual(body, {
         error: 'rate_limited',
         limit: 'ip',
