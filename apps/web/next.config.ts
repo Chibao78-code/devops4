@@ -14,7 +14,14 @@ const config: NextConfig = {
   expireTime: 660,
   // next dev would otherwise write apps/web/AGENTS.md; the rules of this repo live in /AGENTS.md.
   agentRules: false,
-  experimental: { agentUpgrade: false },
+  experimental: {
+    agentUpgrade: false,
+    // Keep rendered pages and fetch results in the bounded in-memory cache of Next.js
+    // (cacheMaxMemorySize, 50 MB LRU) and never write them to disk. On disk every distinct
+    // /products/<anything>, made-up ids included, left new files, so any client could fill the disk
+    // of the host (AUD-web-01). Prerendered build output is still read from disk.
+    isrFlushToDisk: false,
+  },
   headers() {
     // Never Cache-Control of a page here: these headers follow the path, not the status, so they
     // would also stick to an error page that a CDN must not keep (BR-W82).

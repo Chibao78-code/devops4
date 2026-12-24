@@ -3,6 +3,8 @@
 // metrics, the internal port and graceful shutdown (docs/specs/S1-09-web.md section 7).
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { existsSync, readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { FakeApi, fakeProduct } from './support/fake-api.ts';
 import { buildWeb, WebServer } from './support/web-server.ts';
@@ -112,7 +114,38 @@ describe('product page (ISR)', () => {
     await res.text();
     assert.equal(api.callsFor(id).length, 1);
   });
+
+  it('writes no cache file to disk for any product path, known or not (AUD-web-01)', async () => {
+    // Every distinct /products/<anything> used to leave .html, .rsc, .meta and segment files on the
+    // disk of the server, so anyone could fill the disk with made-up ids. The cache lives in the
+    // bounded memory cache of Next.js instead.
+    const appDir = dirname(server);
+    const cacheDirs = [
+      join(appDir, '.next', 'server', 'route-cache'),
+      join(appDir, '.next', 'cache'),
+    ];
+    const before = countFiles(cacheDirs);
+    assert.equal((await fetch(`${web.appUrl}/products/${newProduct()}`)).status, 200);
+    for (let i = 0; i < 5; i += 1) {
+      const unknown = await fetch(`${web.appUrl}/products/${randomUUID()}`);
+      assert.equal(unknown.status, 404);
+      await unknown.text();
+      const malformed = await fetch(`${web.appUrl}/products/no-such-product-${i}`);
+      assert.equal(malformed.status, 404);
+      await malformed.text();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(countFiles(cacheDirs), before);
+  });
 });
+
+/** Files below the given directories; a missing directory counts as empty. */
+function countFiles(dirs: string[]): number {
+  return dirs
+    .filter((dir) => existsSync(dir))
+    .flatMap((dir) => readdirSync(dir, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile()).length;
+}
 
 describe('revalidate (AC-S1-09-14)', () => {
   it('shows new data on the very next request', async () => {
