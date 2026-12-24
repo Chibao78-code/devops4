@@ -137,4 +137,19 @@ describe('Chaos', () => {
   it('throws for a fault the service does not define', () => {
     assert.throws(() => chaos().instance.value('db_conn_leak'), /unknown chaos fault/);
   });
+
+  it('refuses names of Object.prototype as unknown faults (AUD-backend-02)', async () => {
+    const { instance, metrics, log } = chaos();
+    for (const name of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+      // JSON.parse, as the endpoint does: "__proto__" becomes an own key, not the prototype.
+      const result = instance.update(JSON.parse(`{"${name}": 1}`) as Record<string, unknown>);
+      assert.deepEqual(result, { ok: false, problems: [`unknown fault "${name}"`] });
+      assert.equal(
+        await seriesValue(metrics, 'flashmart_chaos_fault_enabled', { fault: name }),
+        undefined,
+      );
+      assert.throws(() => instance.value(name), /unknown chaos fault/);
+    }
+    assert.equal(log.lines().filter((line) => line['event'] === 'chaos.toggled').length, 0);
+  });
 });
