@@ -1,4 +1,4 @@
-# Nhật ký quyết định (D1-D74)
+# Nhật ký quyết định (D1-D77)
 
 Các quyết định của TL trong lúc làm bản 1 (21-22/12/2026). Mỗi dòng: số, ngày, quyết định tóm tắt, nơi nó hiện ra
 trong repo. Quyết định lớn về kiến trúc nằm ở `docs/adr/`; danh sách này ghi các quyết định nhỏ hơn đã chốt câu hỏi
@@ -101,3 +101,11 @@ spec, "BUG-xxx" là bug ở `docs/qa/bugs/`.
 | D72 | 22/12 | Alert ổ đĩa của host gom theo `(env, instance, device)`: một ổ gắn ở nhiều đường dẫn chỉ báo một lần. | `infrastructure.alerts.yml` |
 | D73 | 22/12 | Receiver rỗng chỉ dùng khi `APP_ENV=local`; trên staging và monitoring, thiếu kênh thì Alertmanager dừng, để lỗi deploy lộ ra ngay. | `deploy/compose/compose.yaml`, `repo-compose-env.ts` |
 | D74 | 22/12 | `github:bootstrap` trỏ tới repo thật `devops4` (trước đây là `flashmart-observability`, nên bước `protection` sẽ báo 404), và check bắt buộc gồm mọi job của `ci.yml` và `observability.yml` (D42, D49). | `.github/backlog.json`, `packages/dev-tools/src/github-bootstrap.ts` |
+
+## Đợt kiểm tra lại toàn bộ code (22/12/2026)
+
+| Số | Ngày | Quyết định | Ở đâu |
+|---|---|---|---|
+| D75 | 22/12 | Kết nối PostgreSQL của api có `statement_timeout` 30 giây: lưới an toàn cho câu truy vấn bị treo, cao hơn nhiều so với SLO đặt hàng và độ trễ khoá mà GD-1 cần thấy. Worker giữ 5 giây (BR-P66). | `apps/api/src/db/client.ts` |
+| D76 | 22/12 | Admin đổi giá và tồn kho khoá dòng bằng `FOR NO KEY UPDATE` (AUD-backend-01: `FOR UPDATE` làm deadlock với checkout cùng sản phẩm). | `docs/specs/S1-08-admin-rate-limit-audit.md` BR-A31 |
+| D77 | 22/12 | Callback thanh toán có chữ ký đúng được xử lý bất kể `Content-Type`; chữ ký mới là điều kiện tin cậy (AUD-backend-04). | `apps/api/src/routes/payments.ts` |

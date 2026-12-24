@@ -3,7 +3,7 @@ import { readMigrationFiles } from 'drizzle-orm/migrator';
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import type { Pool } from 'pg';
-import { createDatabase, createPool } from '../../src/db/client.ts';
+import { API_STATEMENT_TIMEOUT_MS, createDatabase, createPool } from '../../src/db/client.ts';
 import { MIGRATIONS_FOLDER, runMigrations } from '../../src/db/migrate.ts';
 import {
   FLASH_SALE,
@@ -135,5 +135,23 @@ describe('migrations and seed on a new database (S1-02)', () => {
       `UPDATE inventory SET available = -1
         WHERE product_id = (SELECT id FROM products WHERE sku = 'FM-0003')`,
     );
+  });
+});
+
+describe('api connection settings (D75)', () => {
+  it('limits every statement on api connections to API_STATEMENT_TIMEOUT_MS', async () => {
+    const pool = createPool(testDatabaseConfig(), logger, 'flashmart-api-test');
+    try {
+      const { rows } = await pool.query<{ ms: string }>(
+        "SELECT setting AS ms FROM pg_settings WHERE name = 'statement_timeout'",
+      );
+      assert.equal(Number(rows[0]?.ms), API_STATEMENT_TIMEOUT_MS);
+      await assert.rejects(
+        pool.query('SET LOCAL statement_timeout = 50; SELECT pg_sleep(1)'),
+        /statement timeout/,
+      );
+    } finally {
+      await pool.end();
+    }
   });
 });
