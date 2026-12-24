@@ -113,4 +113,17 @@ describe('RenderErrors (BR-W54)', () => {
     res.emit('close');
     assert.equal(await count('request'), 1);
   });
+
+  it('logs the checked request id, never raw header text (D30, AUD-web-02)', () => {
+    const { renderErrors, events } = setup();
+    const res = new FakeResponse();
+    const hostile = 'x" injected=1 <script>';
+    renderErrors.track(res as unknown as ServerResponse, () => {
+      renderErrors.report(failure('rid-5'), request(hostile), context);
+    });
+    res.finish(500);
+    const logged = events()[0]?.['request_id'];
+    assert.notEqual(logged, hostile);
+    assert.match(String(logged), /^[0-9a-f-]{36}$/);
+  });
 });

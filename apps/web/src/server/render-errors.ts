@@ -8,7 +8,7 @@
 // status: a 5xx reached the buyer ("request"); a 2xx means the old page was served ("revalidate").
 // Next.js also reports the same error twice (from the render and from the route module); the second
 // report of a digest within one request is dropped.
-import type { Logger } from '@flashmart/telemetry';
+import { requestIdFrom, type Logger } from '@flashmart/telemetry';
 import type { Instrumentation } from 'next';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { ServerResponse } from 'node:http';
@@ -76,14 +76,14 @@ export class RenderErrors {
 
   #write({ error, request, context }: Report, renderType: RenderType): void {
     const route = routeTemplate(request.path);
-    const header = request.headers['x-request-id'];
     this.#webMetrics.pageRenderErrors.inc({ route, render_type: renderType });
     this.#logger.error(
       {
         event: 'page.render_failed',
         route,
         digest: digestOf(error),
-        request_id: Array.isArray(header) ? header[0] : header,
+        // The checked id (D30): a header that bypassed Caddy must not put arbitrary text in the log.
+        request_id: requestIdFrom(request.headers['x-request-id']),
         render_type: renderType,
         route_type: context.routeType,
         err: error,

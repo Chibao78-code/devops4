@@ -1,4 +1,4 @@
-# Nhật ký quyết định (D1-D77)
+# Nhật ký quyết định (D1-D79)
 
 Các quyết định của TL trong lúc làm bản 1 (21-22/12/2026). Mỗi dòng: số, ngày, quyết định tóm tắt, nơi nó hiện ra
 trong repo. Quyết định lớn về kiến trúc nằm ở `docs/adr/`; danh sách này ghi các quyết định nhỏ hơn đã chốt câu hỏi
@@ -109,3 +109,5 @@ spec, "BUG-xxx" là bug ở `docs/qa/bugs/`.
 | D75 | 22/12 | Kết nối PostgreSQL của api có `statement_timeout` 30 giây: lưới an toàn cho câu truy vấn bị treo, cao hơn nhiều so với SLO đặt hàng và độ trễ khoá mà GD-1 cần thấy. Worker giữ 5 giây (BR-P66). | `apps/api/src/db/client.ts` |
 | D76 | 22/12 | Admin đổi giá và tồn kho khoá dòng bằng `FOR NO KEY UPDATE` (AUD-backend-01: `FOR UPDATE` làm deadlock với checkout cùng sản phẩm). | `docs/specs/S1-08-admin-rate-limit-audit.md` BR-A31 |
 | D77 | 22/12 | Callback thanh toán có chữ ký đúng được xử lý bất kể `Content-Type`; chữ ký mới là điều kiện tin cậy (AUD-backend-04). | `apps/api/src/routes/payments.ts` |
+| D78 | 22/12 | Cache trang ISR của web chỉ nằm trong bộ nhớ (`isrFlushToDisk: false`, 50 MB), mất khi process khởi động lại; CloudFront vẫn cache phía trước. Tránh việc người lạ ghi đầy đĩa bằng đường dẫn tuỳ ý (AUD-web-01). | `apps/web/next.config.ts`, architecture 6 |
+| D79 | 22/12 | Log `page.render_failed` của web ghi request id đã kiểm (`requestIdFrom`), không ghi nguyên header (AUD-web-02, D30). | `apps/web/src/server/render-errors.ts` |

@@ -41,8 +41,8 @@ ENV NODE_ENV=production \
     INTERNAL_PORT=9401
 WORKDIR /app
 # server.js sits at apps/web/ because outputFileTracingRoot is the repository root. root owns the code;
-# node owns apps/web/.next only, where Next.js writes the ISR pages and the fetch cache at runtime
-# (.next/server and .next/cache).
+# node owns apps/web/.next only, where Next.js may write its runtime cache (.next/cache). ISR pages stay in
+# memory (experimental.isrFlushToDisk: false, D78), so anonymous paths cannot fill the disk.
 COPY --from=build /repo/apps/web/.next/standalone/ ./
 COPY --from=build --chown=node:node /repo/apps/web/.next/standalone/apps/web/.next/ ./apps/web/.next/
 COPY --from=build /repo/apps/web/.next/static/ ./apps/web/.next/static/
