@@ -198,6 +198,27 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/PrivateInternalError'
+        '503':
+          description: >-
+            Every database connection stayed busy past the acquire timeout (5 s): the database is the
+            bottleneck, typically during a flash sale (GD-1). Retry after Retry-After seconds. Counted as a
+            5xx by the checkout SLO (D80).
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+                example: 1
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error:
+                    type: string
+                    const: database_busy
+                  request_id:
+                    type: string
         '502':
           description: '`payment_provider_error`: payment-mock answered an error. The order stays pending until it expires.'
           headers:

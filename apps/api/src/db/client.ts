@@ -22,7 +22,15 @@ export type DatabaseConfig = z.output<typeof databaseEnv>;
 /** Server-side limit of one SQL statement on api connections (D75). */
 export const API_STATEMENT_TIMEOUT_MS = 30_000;
 
-export function createPool(config: DatabaseConfig, logger: Logger, applicationName: string): Pool {
+/** How long a request waits for a free pooled connection before it fails with 503 (D80). */
+export const POOL_ACQUIRE_TIMEOUT_MS = 5_000;
+
+export function createPool(
+  config: DatabaseConfig,
+  logger: Logger,
+  applicationName: string,
+  options: { acquireTimeoutMs?: number } = {},
+): Pool {
   const pool = new Pool({
     host: config.POSTGRES_HOST,
     port: config.POSTGRES_PORT,
@@ -31,7 +39,7 @@ export function createPool(config: DatabaseConfig, logger: Logger, applicationNa
     database: config.POSTGRES_DB,
     max: config.DB_POOL_MAX,
     // A request waiting longer than this for a free connection fails instead of hanging.
-    connectionTimeoutMillis: 5_000,
+    connectionTimeoutMillis: options.acquireTimeoutMs ?? POOL_ACQUIRE_TIMEOUT_MS,
     // Safety net against a runaway or stuck query holding a pooled connection forever (D75). Far above
     // the checkout SLO and the lock waits GD-1 is meant to show, so the game day still sees latency.
     statement_timeout: API_STATEMENT_TIMEOUT_MS,

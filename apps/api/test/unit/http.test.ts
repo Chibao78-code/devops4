@@ -4,7 +4,15 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, before, describe, it } from 'node:test';
-import { CACHE_CONTROL, cacheControl, errorHandler, HttpError, notFound } from '../../src/http.ts';
+import {
+  CACHE_CONTROL,
+  cacheControl,
+  errorHandler,
+  HttpError,
+  isPoolTimeout,
+  notFound,
+  POOL_TIMEOUT_MESSAGE,
+} from '../../src/http.ts';
 
 const logger = createLogger({ service: 'api', env: 'local', version: 'test', level: 'silent' });
 const app = express();
@@ -13,6 +21,10 @@ app.get('/public', cacheControl(CACHE_CONTROL.productDetail), () => {
 });
 app.post('/private', cacheControl(CACHE_CONTROL.private), express.json(), () => {
   throw new Error('boom');
+});
+app.get('/busy', cacheControl(CACHE_CONTROL.private), () => {
+  // How Drizzle can surface it: the pg-pool error as the cause of a query error.
+  throw new Error('Failed query: begin', { cause: new Error(POOL_TIMEOUT_MESSAGE) });
 });
 app.use(notFound);
 app.use(errorHandler(logger));
@@ -54,5 +66,23 @@ describe('errorHandler', () => {
     const res = await fetch(`${base}/nothing`);
     assert.equal(res.status, 404);
     assert.equal(res.headers.get('cache-control'), 'no-store');
+  });
+
+  it('answers 503 database_busy with Retry-After when the pool stays full (D80, AUD-tl-02)', async () => {
+    const res = await fetch(`${base}/busy`);
+    assert.equal(res.status, 503);
+    assert.equal(res.headers.get('retry-after'), '1');
+    assert.equal(res.headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual(await res.json(), { error: 'database_busy' });
+  });
+});
+
+describe('isPoolTimeout', () => {
+  it('matches the pg-pool acquire timeout, also as a cause, and nothing else', () => {
+    assert.equal(isPoolTimeout(new Error(POOL_TIMEOUT_MESSAGE)), true);
+    assert.equal(isPoolTimeout(new Error('x', { cause: new Error(POOL_TIMEOUT_MESSAGE) })), true);
+    assert.equal(isPoolTimeout(new Error('connect ECONNREFUSED 127.0.0.1:5432')), false);
+    assert.equal(isPoolTimeout(POOL_TIMEOUT_MESSAGE), false);
+    assert.equal(isPoolTimeout(undefined), false);
   });
 });

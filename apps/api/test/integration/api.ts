@@ -151,7 +151,14 @@ export const FIXTURE_CHAOS_TOKEN = 'chaos-fixture-'.repeat(2);
 export async function startApi(options: StartOptions = {}): Promise<TestApi> {
   const logger = options.logger ?? silentLogger;
   const metrics = createMetrics({ version: 'test', commit: 'test', defaultMetrics: false });
-  const pool = options.pool ?? createPool(testDatabaseConfig(), silentLogger, 'flashmart-api-test');
+  // A long acquire timeout: the contention tests check stock and states under 200 parallel requests, not
+  // capacity, and on a loaded CI runner the production 5 s wait made some of them fail (AUD-tl-02). The
+  // overload answer itself has its own test with a tiny timeout (orders.test.ts).
+  const pool =
+    options.pool ??
+    createPool(testDatabaseConfig(), silentLogger, 'flashmart-api-test', {
+      acquireTimeoutMs: 60_000,
+    });
   const redis = createRedis(options.redisUrl ?? TEST_REDIS_URL, silentLogger);
   if (options.redisUrl === undefined) {
     await redisReady(redis);

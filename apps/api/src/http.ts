@@ -55,6 +55,21 @@ export function notFound(_req: Request, res: Response): void {
   res.status(404).json({ error: 'not_found', request_id: currentRequestId() });
 }
 
+/**
+ * pg-pool's error when no connection frees up within connectionTimeoutMillis (pg-pool index.js). It
+ * has no code, only this message; Drizzle may wrap it, so the cause chain is searched too.
+ */
+export const POOL_TIMEOUT_MESSAGE = 'timeout exceeded when trying to connect';
+
+/** True when the database pool stayed full past its acquire timeout: overload, not a bug (D80). */
+export function isPoolTimeout(err: unknown): boolean {
+  for (let current = err, depth = 0; current instanceof Error && depth < 5; depth += 1) {
+    if (current.message === POOL_TIMEOUT_MESSAGE) return true;
+    current = current.cause;
+  }
+  return false;
+}
+
 /** Errors thrown by express.json(): they carry `type` and a 4xx `status`. */
 export function bodyParserError(err: unknown): { status: number; code: string } | undefined {
   if (typeof err !== 'object' || err === null) return undefined;
@@ -86,6 +101,13 @@ export function errorHandler(logger: Logger) {
       if (parsed) {
         status = parsed.status;
         body = { error: parsed.code };
+      } else if (isPoolTimeout(err)) {
+        // Every pooled connection stayed busy past the acquire timeout: the database is the
+        // bottleneck (GD-1). A retryable 503, not a 500 with a stack trace per request (D80).
+        status = 503;
+        body = { error: 'database_busy' };
+        res.setHeader('retry-after', '1');
+        logger.warn({ event: 'db.pool_exhausted' }, 'database pool exhausted');
       } else {
         logger.error({ err }, 'request failed');
       }

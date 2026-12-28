@@ -4,7 +4,16 @@ import { after, before, describe, it } from 'node:test';
 import type { ProductView } from '../../src/catalog.ts';
 import { FLASH_SALE, FLASH_SALE_SKU, FLASH_SALE_STOCK } from '../../src/db/seed.ts';
 import type { OrderView, PlacedOrder } from '../../src/orders.ts';
-import { memoryLogger, prepareDatabase, seriesValue, startApi, type TestApi } from './api.ts';
+import { createPool } from '../../src/db/client.ts';
+import {
+  memoryLogger,
+  prepareDatabase,
+  seriesValue,
+  silentLogger,
+  startApi,
+  type TestApi,
+} from './api.ts';
+import { testDatabaseConfig } from './harness.ts';
 import { startFakePayments, type FakePayments } from './fake-payments.ts';
 
 let api: TestApi;
@@ -303,6 +312,57 @@ describe('when the payment gateway fails (version 1 behaviour, see GD-2)', () =>
       gateway.mode = 'ok';
       await new Promise((resolve) => setTimeout(resolve, gateway.delayMs));
       await slowApi.close();
+    }
+  });
+});
+
+describe('when the database pool stays full (D80, AUD-tl-02)', () => {
+  it('answers 503 database_busy with Retry-After, never 500, and the stock stays right', async () => {
+    const log = memoryLogger();
+    // One connection and a 100 ms acquire timeout: enough to open that connection (warmed up below, so the
+    // test measures a full pool, not a slow first connect), far too short for a burst of 100 orders.
+    const busyPool = createPool(
+      { ...testDatabaseConfig(), DB_POOL_MAX: 1 },
+      silentLogger,
+      'flashmart-api-test',
+      { acquireTimeoutMs: 100 },
+    );
+    const busy = await startApi({
+      paymentBaseUrl: gateway.url,
+      logger: log.logger,
+      pool: busyPool,
+    });
+    try {
+      await busyPool.query('SELECT 1');
+      const before = await stock(regular.id);
+      const responses = await Promise.all(
+        Array.from({ length: 100 }, () =>
+          fetch(`${busy.url}/api/orders`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              customer_ref: randomUUID(),
+              items: [{ product_id: regular.id, quantity: 1 }],
+            }),
+          }),
+        ),
+      );
+      const statuses = responses.map((res) => res.status);
+      assert.ok(statuses.includes(503), `statuses: ${statuses.join(',')}`);
+      assert.ok(!statuses.includes(500), `statuses: ${statuses.join(',')}`);
+      const refused = responses.find((res) => res.status === 503);
+      assert.equal(refused?.headers.get('retry-after'), '1');
+      assert.equal(refused?.headers.get('cache-control'), 'private, no-store');
+      assert.equal(((await refused?.json()) as { error?: string }).error, 'database_busy');
+
+      const created = statuses.filter((s) => s === 201).length;
+      assert.equal((await stock(regular.id)).available, before.available - created);
+      assert.ok(log.events('db.pool_exhausted').length > 0, 'logs db.pool_exhausted');
+      // No stack trace per refused request: the access line of a 5xx is the only error-level line.
+      assert.equal(log.lines().filter((line) => line['msg'] === 'request failed').length, 0);
+    } finally {
+      await busy.close();
+      await busyPool.end();
     }
   });
 });
