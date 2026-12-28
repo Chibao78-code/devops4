@@ -102,7 +102,7 @@ Ký hiệu: `BR-Axx` quy tắc nghiệp vụ; `AC-S1-08-nn`, `AC-S1-14-nn` tiêu
 | Mã | Quy tắc |
 |---|---|
 | BR-A40 | Lỗi kiểu, khoảng, thứ tự thời gian: 400 `invalid_request` kèm `problems` |
-| BR-A41 | Một transaction: `SELECT price_vnd FROM products WHERE id = $1 FOR UPDATE` (khoá để hai lệnh tạo sale cùng sản phẩm chạy lần lượt); `sale_price_vnd >= price_vnd` thì 409 `sale_price_not_lower` kèm `price_vnd`; có sale khác của cùng sản phẩm giao thời gian (`starts_at < $ends_at AND ends_at > $starts_at`, kể cả sale đã kết thúc) thì 409 `flash_sale_overlap` kèm `flash_sale_id`; không thì `INSERT` rồi commit |
+| BR-A41 | Một transaction: `SELECT price_vnd FROM products WHERE id = $1 FOR NO KEY UPDATE` (khoá để hai lệnh tạo sale cùng sản phẩm, hoặc một lệnh tạo sale và một lần đổi sản phẩm BR-A31, chạy lần lượt; `FOR NO KEY UPDATE`, không dùng `FOR UPDATE`: `FOR UPDATE` chặn khoá `FOR KEY SHARE` mà khoá ngoại của `order_items` cần, nên checkout sản phẩm đó phải chờ lệnh tạo sale, REM-05); `sale_price_vnd >= price_vnd` thì 409 `sale_price_not_lower` kèm `price_vnd`; có sale khác của cùng sản phẩm giao thời gian (`starts_at < $ends_at AND ends_at > $starts_at`, kể cả sale đã kết thúc) thì 409 `flash_sale_overlap` kèm `flash_sale_id`; không thì `INSERT` rồi commit |
 | BR-A42 | Không cho hai sale chồng thời gian vì code đặt hàng và trang sản phẩm chỉ lấy một sale (`apps/api/src/orders.ts` và `catalog.ts` dùng `find`), nên khi chồng nhau giá sale sẽ phụ thuộc thứ tự dòng |
 | BR-A43 | Sau commit: xoá Redis `product:{id}` (view sản phẩm có trường `flash_sale` là sale đang chạy hoặc sắp tới), rồi tạo ba job `cdn-invalidation` với `reason=flash_sale`: một job chạy ngay, để trang sản phẩm đang cache hiện ngay sale sắp tới (D35); một job `delay = max(0, starts_at − now)` và một job `delay = max(0, ends_at − now)` (D5, BR-A51) |
 | BR-A44 | Phản hồi 201: `FlashSale` (mục 3.3) kèm `cdn_invalidation` (`scheduled` khi cả ba job được tạo, `enqueue_failed` khi có ít nhất một job lỗi; job lỗi không ngăn hai job còn lại). Bản 1 không có API sửa hay xoá flash sale (A-07) |
@@ -202,7 +202,7 @@ Chi tiết schema, ví dụ và mọi mã lỗi ở [api-openapi.yaml](api-opena
 admin (trình duyệt)        api                          Redis / BullMQ           worker              web :9401 / CloudFront
   │ PATCH /api/admin/products/:id (Bearer)
   │──────────────────────────►│ kiểm JWT, kiểm body
-  │                           │ BEGIN; SELECT … FOR UPDATE; UPDATE products / inventory; COMMIT
+  │                           │ BEGIN; SELECT … FOR NO KEY UPDATE; UPDATE products / inventory; COMMIT
   │                           │ DEL product:{id} ──────────►│
   │                           │ add cdn-invalidation ──────►│ (reason=product_updated)
   │                           │ log admin.product.updated

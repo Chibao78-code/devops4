@@ -1,8 +1,9 @@
 // Usage: node packages/dev-tools/src/alloy-redaction.ts [--alloy <alloy binary>]
 // The two redaction layers of plan S3-04 (architecture.md section 7.3), end to end with a fake
 // buyer: the real logger of packages/telemetry (pino redact, layer 1) writes log lines that carry
-// the buyer's e-mail address and phone number in redacted fields and in free text, then the real
-// Alloy binary runs them through modules/flashmart.alloy (layer 2, observability/alloy/test/
+// the buyer's e-mail address and phone number in redacted fields and in free text, access log
+// lines like Caddy's carry them URL-encoded in the query string (REM-04), then the real Alloy
+// binary runs them through modules/flashmart.alloy (layer 2, observability/alloy/test/
 // redaction.alloy) and loki.echo prints what Loki would receive. Exit 0 when every line arrived,
 // none of them holds the e-mail or the phone in any form, and the labels are env, service and
 // container; 1 otherwise; 2 when Alloy cannot run. The binary: --alloy, else $ALLOY_BIN, else
@@ -23,11 +24,24 @@ export const ALLOY_TEST_PORT = 19146;
 /** The fake buyer. Neither value may reach Loki. */
 export const FAKE_EMAIL = 'fake.buyer+s304@example.com';
 export const FAKE_PHONE = '0912 345 678';
+/** The same phone in the international form. */
+export const FAKE_PHONE_INTERNATIONAL = '+84 912 345 678';
 
-/** Forms of a secret to look for: as written, and without separators (a phone typed as 0912345678). */
+/**
+ * Forms of a secret to look for: as written, without separators (a phone typed as 0912345678),
+ * JSON-escaped, and URL-encoded as a browser puts it in a query string (%40, %2B, %20).
+ */
 export function secretForms(secret: string): string[] {
   const compact = secret.replace(/[ .-]/g, '');
-  return [...new Set([secret, compact, JSON.stringify(secret).slice(1, -1)])];
+  return [
+    ...new Set([
+      secret,
+      compact,
+      JSON.stringify(secret).slice(1, -1),
+      encodeURIComponent(secret),
+      encodeURIComponent(compact),
+    ]),
+  ];
 }
 
 /**
@@ -66,6 +80,32 @@ export function layerOneLines(): string[] {
   return written.map((line) => line.replace(/\n$/, ''));
 }
 
+/**
+ * Access log lines of Caddy (it does not use pino, so only layer 2 protects them) for requests
+ * whose query string carries the fake buyer's e-mail and phone, URL-encoded by the browser:
+ * %40 for @, %2B for +, %20 for a space (REM-04).
+ */
+export function caddyLines(): string[] {
+  const line = (uri: string) =>
+    JSON.stringify({
+      level: 'info',
+      ts: 1797907142.4890842,
+      logger: 'http.log.access.log0',
+      msg: 'handled request',
+      request: { remote_ip: '10.89.0.1', method: 'GET', host: 'localhost:8080', uri },
+      duration: 0.004215,
+      size: 512,
+      status: 200,
+    });
+  const q = encodeURIComponent;
+  return [
+    line(`/api/public/products?email=${q(FAKE_EMAIL)}&phone=${q(FAKE_PHONE_INTERNATIONAL)}`),
+    line(
+      `/search?q=${q(`call ${FAKE_PHONE}`)}&tel=${q(FAKE_PHONE_INTERNATIONAL.replace(/ /g, ''))}`,
+    ),
+  ];
+}
+
 /** The stage.replace expressions of the module, in order, with their replacement. */
 export function replaceStages(moduleText: string): { expression: string; replace: string }[] {
   return [
@@ -76,8 +116,10 @@ export function replaceStages(moduleText: string): { expression: string; replace
 }
 
 /**
- * What stage.replace does with one capture group: every match has the group replaced. The patterns
- * of the module use only syntax that RE2 (Alloy) and JavaScript read the same way.
+ * What stage.replace of Alloy 1.23.0 does (internal/component/loki/process/stages/replace.go):
+ * every capture group that took part in a match is replaced, the rest of the match is kept, and a
+ * group that did not take part is skipped. The patterns of the module use only syntax that RE2
+ * (Alloy) and JavaScript read the same way.
  */
 export function applyReplaceStages(
   line: string,
@@ -85,9 +127,16 @@ export function applyReplaceStages(
 ): string {
   let result = line;
   for (const { expression, replace } of stages) {
-    result = result.replace(new RegExp(expression, 'g'), (match: string, group?: string) =>
-      group === undefined ? replace : match.replace(group, replace),
-    );
+    let output = '';
+    let last = 0;
+    for (const match of result.matchAll(new RegExp(expression, 'gd'))) {
+      for (const span of match.indices?.slice(1) ?? []) {
+        if (span === undefined || span[0] < last) continue;
+        output += result.slice(last, span[0]) + replace;
+        last = span[1];
+      }
+    }
+    result = output + result.slice(last);
   }
   return result;
 }
@@ -162,7 +211,7 @@ export function redactionProblems(output: string, sent: number): string[] {
   const problems: string[] = [];
   const entries = parseEchoEntries(output);
   if (entries.length !== sent) problems.push(`${sent} line(s) sent, ${entries.length} received`);
-  for (const secret of [FAKE_EMAIL, FAKE_PHONE]) {
+  for (const secret of [FAKE_EMAIL, FAKE_PHONE, FAKE_PHONE_INTERNATIONAL]) {
     for (const form of secretForms(secret)) {
       if (output.includes(form)) problems.push(`"${form}" reached the output of Alloy`);
     }
@@ -243,7 +292,7 @@ if (import.meta.main) {
     process.exit(2);
   }
   const alloy = args[1] ?? process.env['ALLOY_BIN'] ?? 'alloy';
-  const lines = layerOneLines();
+  const lines = [...layerOneLines(), ...caddyLines()];
   const dir = mkdtempSync(join(tmpdir(), 'flashmart-redaction-'));
   let output = '';
   let failure: string | undefined;
@@ -267,7 +316,7 @@ if (import.meta.main) {
   for (const problem of problems) console.error(`problem: ${problem}`);
   console.log(
     problems.length === 0
-      ? `${lines.length} line(s) through pino and Alloy: no e-mail or phone of the fake buyer left`
+      ? `${lines.length} line(s) through pino, Caddy and Alloy: no e-mail or phone of the fake buyer left`
       : `${problems.length} problem(s)`,
   );
   process.exit(problems.length === 0 ? 0 : 1);

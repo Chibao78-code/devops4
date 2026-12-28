@@ -18,7 +18,7 @@ groups:
           dashboard_url: 'http://localhost:3001/d/flashmart-meta-monitoring'
 
       # Routed to the /fail URL of healthchecks.io instead of Telegram (alertmanager.yml): Telegram may
-      # be the integration that fails.
+      # be the integration that fails. When the webhook (healthchecks.io) fails, Telegram (D86).
       - alert: AlertmanagerNotificationsFailing
         expr: sum by (env, integration) (rate(alertmanager_notifications_failed_total[5m])) > 0
         for: 5m
@@ -80,4 +80,23 @@ groups:
           summary: 'Target {{ $labels.instance }} of job {{ $labels.job }} is over its sample_limit'
           description: '{{ $labels.instance }} exposed {{ $value | humanizePercentage }} of its sample_limit: Prometheus refuses its scrapes, so its metrics are missing.'
           runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/ScrapeSampleLimitHit.md
+          dashboard_url: 'http://localhost:3001/d/flashmart-meta-monitoring?var-env={{ $labels.env }}'
+
+      # TL decision D85: an exporter or another non-app target does not answer. PostgresDown
+      # (pg_up) and RedisDown (redis_up) need their exporter: when it is down, those series vanish
+      # and neither can fire. Every job except the app services (ServiceDown), node
+      # (NodeExporterDown) and loki and alloy (LogPipelineErrors, reason "down"), in the dev, full
+      # and AWS configurations. A target refused for its sample_limit is ScrapeSampleLimitHit's.
+      # NodeExporterDown inhibits it for the exporters on the staging host (alertmanager.yml).
+      - alert: TargetDown
+        expr: |
+          up{job!~"web|api|worker|payment-mock|node|loki|alloy"} == 0
+          unless on (env, job, instance) (instance:scrape_samples_per_sample_limit:ratio > 1)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Target {{ $labels.instance }} of job {{ $labels.job }} is down'
+          description: 'Prometheus has not scraped {{ $labels.instance }} (job {{ $labels.job }}) for 5 minutes: its metrics are missing, and alerts that need them cannot fire (PostgresDown needs pg_up, RedisDown redis_up). The service behind an exporter may be fine.'
+          runbook_url: https://github.com/Chibao78-code/devops4/blob/main/docs/runbooks/TargetDown.md
           dashboard_url: 'http://localhost:3001/d/flashmart-meta-monitoring?var-env={{ $labels.env }}'

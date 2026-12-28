@@ -1,8 +1,9 @@
 // Admin changes to products and flash sales (docs/specs/S1-08-admin-rate-limit-audit.md sections 2.5
 // to 2.8; TL decisions D5, D12, D18) and their audit events (S1-14).
-// Each change is one transaction that first locks the product (SELECT ... FOR UPDATE): two admins
-// changing the same product run one after the other, and the audit line of the second shows the
-// first one's new values as its old values.
+// Each change is one transaction that first locks the product (SELECT ... FOR NO KEY UPDATE): two
+// admins changing the same product run one after the other, and the audit line of the second shows
+// the first one's new values as its old values. NO KEY UPDATE lets the foreign key check of a
+// checkout (FOR KEY SHARE) through (AUD-backend-01, REM-05).
 // Stock moves by a delta on both initial and available (D18), so initial - available stays the
 // number of units held by pending orders or sold, and the InventoryOversold formula (sold - initial)
 // still means a real oversell. A delta that would take available below 0 is refused with 409.
@@ -315,13 +316,16 @@ export class AdminProducts {
     const startsAt = new Date(request.starts_at);
     const endsAt = new Date(request.ends_at);
     const { product, sale } = await db.transaction(async (tx) => {
-      // The lock makes two creations for the same product run one after the other (BR-A41).
+      // The lock makes two creations for the same product run one after the other, and a creation
+      // and a product change too (BR-A41). NO KEY UPDATE, not UPDATE: the foreign key of
+      // order_items takes FOR KEY SHARE on the product row, so FOR UPDATE would make every checkout
+      // of the product wait for the sale creation (REM-05, same pattern as AUD-backend-01).
       const [locked] = await metrics.timeQuery('admin_lock_product_for_sale', () =>
         tx
           .select({ id: products.id, sku: products.sku, priceVnd: products.priceVnd })
           .from(products)
           .where(eq(products.id, request.product_id))
-          .for('update'),
+          .for('no key update'),
       );
       if (locked === undefined) throw new HttpError(404, 'product_not_found');
       if (request.sale_price_vnd >= locked.priceVnd) {

@@ -225,13 +225,19 @@ Layer 1 is pino in every service (`REDACT_PATHS` of `packages/telemetry/src/logg
 of architecture.md section 7.3): they become `[REDACTED]` before the line is written. Layer 2 is the
 first stage of `modules/flashmart.alloy`: any e-mail address or Vietnamese phone number left in the
 line, such as one inside an error message, becomes `[EMAIL]` or `[PHONE]` before Loki sees it.
+That includes the URL-encoded forms a query string carries in Caddy's access log, which pino never
+sees: `%40` for `@`, `%2B84` for `+84` and `%20` between the digits (`a.b%40example.com`,
+`%2B84%20912%20345%20678`); a `0...` number after an encoded character such as `%20` is masked and
+the `%20` stays. Ids, prices, timestamps and order ids, plain or URL-encoded, are left alone.
 
 `packages/dev-tools/src/alloy-redaction.ts` tests both with a fake buyer: the real logger writes
-the lines, the real Alloy binary runs them through the module (`test/redaction.alloy`, output to
-`loki.echo` instead of Loki), and the check fails when the e-mail or the phone reaches the output in
-any form, when a field pino knows is not `[REDACTED]`, or when a label other than `env`,
+the lines, two Caddy-style access log lines carry the e-mail and phone URL-encoded, the real Alloy
+binary runs them through the module (`test/redaction.alloy`, output to `loki.echo` instead of
+Loki), and the check fails when the e-mail or the phone reaches the output in any form (URL-encoded
+included), when a field pino knows is not `[REDACTED]`, or when a label other than `env`,
 `service`, `container` appears. The unit test (`npm test`) applies the same `stage.replace`
-expressions in JavaScript; the script needs the binary (CI: `.github/workflows/observability.yml`):
+expressions in JavaScript, the way Alloy does (only the capture groups are replaced); the script
+needs the binary (CI: `.github/workflows/observability.yml`):
 
 ```powershell
 node packages/dev-tools/src/alloy-redaction.ts --alloy <path to alloy>   # or $env:ALLOY_BIN
@@ -276,23 +282,41 @@ Every alert of plan section 6 is in `prometheus/rules/*.alerts.yml` with the lab
 `docs/runbooks/<alert>.md` on `main`) and `dashboard_url` (Grafana at `localhost:3001`). Burn rates
 and the error budget: `docs/slo.md`, dashboard `FlashMart / SLO`.
 
+A scrape target down is `ServiceDown` for the app services, `NodeExporterDown` for node_exporter and
+`TargetDown` (warning, 5 minutes, D85) for every other job but Loki and Alloy (`LogPipelineErrors` with
+reason `down`): the exporters, Prometheus, Grafana, Alertmanager, Caddy and blackbox_exporter. Without it a dead postgres-exporter or
+redis-exporter would take `pg_up` or `redis_up` with it, and `PostgresDown` or `RedisDown` could
+never fire. A target refused for its `sample_limit` is `ScrapeSampleLimitHit` instead.
+
 ```powershell
 promtool check rules --lint=all --lint-fatal observability/prometheus/rules/*.yml
 promtool test rules observability/prometheus/tests/*.test.yml
 npm.cmd run check:alerts        # severity, annotations, runbook file, dashboard in Git, a firing test
 amtool check-config observability/alertmanager/alertmanager.yml observability/alertmanager/alertmanager.null.yml
 $env:AMTOOL_BIN = '<path to amtool>'; npm.cmd run check:alertmanager-routes   # routes.cases
+npm.cmd run check:telegram-template     # the Telegram message of large groups fits (D84), same AMTOOL_BIN
 ```
 
 Alertmanager routes `critical` and `warning` to Telegram (repeat 1 hour and 4 hours), keeps
 `info` on the dashboards, sends `Watchdog` to healthchecks.io only and
-`AlertmanagerNotificationsFailing` to its `/fail` URL. Inhibition: `ServiceDown` hides the
+`AlertmanagerNotificationsFailing` to its `/fail` URL, or to Telegram when the failing integration
+is the webhook, healthchecks.io itself (D86). Inhibition: `ServiceDown` hides the
 `layer="app"` alerts of the same service, `PostgresDown` all `layer="app"` alerts of the env,
-`NodeExporterDown` the container alerts of the env. Secrets are files written by the entrypoint of
+`NodeExporterDown` the container alerts and the `TargetDown` of the staging-host jobs (cAdvisor, the two exporters, Caddy). Secrets are files written by the entrypoint of
 the Compose service from `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `HEALTHCHECKS_PING_URL`
 (`docs/setup/alert-channels.md`). When one of them is empty, the entrypoint logs one warning and runs
 `alertmanager.null.yml` instead: every alert goes to a local `null` receiver, visible in Grafana and
 the Alertmanager UI, sent nowhere (D71).
+
+The Telegram message (`templates/telegram.tmpl`) of a group starts with the header (status, alert
+name, severity, env, number firing), then at most 5 alerts, firing before resolved, each with its
+summary, its description cut to 400 characters, its start and its links, and ends with
+`+ N more in this group, see Alertmanager or Grafana` when the group has more (D84). Alertmanager
+0.35.1 would otherwise replace a message over 32 KiB or 4096 visible characters with "message length
+exceeds Telegram limits", which happens from about 10 alerts of one name (for example
+`ContainerRestarted` after a Docker daemon restart). `check:telegram-template` renders groups of up
+to 30 alerts with `amtool template render --template.type=html` and checks the limits, the tags and
+the escaping.
 
 Probes (blackbox_exporter): job `blackbox-gateway` (home page and `/api/public/products` through
 Caddy) and `blackbox-healthz` (`/healthz` of each service on its internal port, labelled with that

@@ -355,6 +355,7 @@ Bạn sẽ học: quy trình xử lý sự cố, vai trò incident commander, gh
 | SyntheticCheckoutFailing | critical | Synthetic check hành trình mua hàng thất bại 2 lần liên tiếp |
 | PrometheusTooManySeries | warning | Số series tăng hơn 50% so với 1 giờ trước |
 | ScrapeSampleLimitHit | warning | Một target bị bỏ vì vượt `sample_limit` |
+| TargetDown | warning | `up == 0` trong 5 phút với mọi job không phải web, api, worker, payment-mock (ServiceDown) và node (NodeExporterDown), cũng không phải Loki, Alloy (`LogPipelineErrors`, reason `down`): exporter, Prometheus, Grafana, Alertmanager, Caddy, blackbox; trừ target bị bỏ vì vượt `sample_limit` (D85) |
 | AdminLoginFailuresHigh | warning | Hơn 10 lần đăng nhập admin sai trong 5 phút |
 | PaymentSignatureInvalidSpike | warning | Callback sai chữ ký vượt mức bình thường trong 5 phút |
 | Watchdog | none | Luôn firing, gửi heartbeat tới healthchecks.io |
@@ -365,14 +366,14 @@ Inhibition:
 - `ServiceDown` của một service chặn các alert error rate và latency của chính service đó.
 - `PostgresDown` chặn các alert lỗi database ở tầng app.
 - `RedisDown` chặn các alert tầng app cùng env, giống `PostgresDown` (D61).
-- Máy staging không phản hồi (node_exporter down) chặn mọi alert container trên máy đó.
+- Máy staging không phản hồi (node_exporter down) chặn mọi alert container trên máy đó, và `TargetDown` của các job chạy trên máy đó: cAdvisor, postgres, redis, Caddy (D85). Target của máy monitoring vẫn báo.
 
 Routing:
 - `critical`: gửi Telegram ngay, nhắc lại mỗi 1 giờ nếu chưa xử lý.
 - `warning`: gửi Telegram, nhắc lại mỗi 4 giờ.
 - `info`: chỉ hiện trên dashboard.
 - `Watchdog`: chỉ gửi tới healthchecks.io.
-- `AlertmanagerNotificationsFailing`: gửi tới đường dẫn báo lỗi của healthchecks.io (`/fail`) thay vì Telegram, vì lúc đó chính kênh Telegram có thể đang hỏng.
+- `AlertmanagerNotificationsFailing`: gửi tới đường dẫn báo lỗi của healthchecks.io (`/fail`) thay vì Telegram, vì lúc đó chính kênh Telegram có thể đang hỏng. Riêng khi integration hỏng là webhook (chính healthchecks.io) thì gửi Telegram (D86).
 
 ## 7. SLO ban đầu
 

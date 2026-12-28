@@ -4,7 +4,10 @@ Alert rule: `observability/prometheus/rules/` (search `alert: AlertmanagerNotifi
 
 ## Meaning
 
-Alertmanager has failed to deliver notifications through an integration (usually Telegram) for 5 minutes. This alert goes to the `/fail` URL of healthchecks.io instead of Telegram, so healthchecks.io notifies you through its own channel.
+Alertmanager has failed to deliver notifications through an integration (usually Telegram) for 5 minutes. The route depends on the `integration` label (TL decision D86):
+
+- `integration="telegram"` (and any integration other than `webhook`): the alert goes to the `/fail` URL of healthchecks.io instead of Telegram, so healthchecks.io notifies you through its own channel.
+- `integration="webhook"`: the webhook is healthchecks.io itself (the Watchdog heartbeat and `/fail`), so the alert goes to Telegram instead of the failing webhook. The Watchdog heartbeat stops reaching healthchecks.io too, so healthchecks.io may also report `alertmanager-watchdog` down after about 6 minutes.
 
 **Impact on buyers:** Other alerts may not reach anyone: you are blind to incidents.
 
@@ -45,6 +48,7 @@ Queries use `env="local"`; use `env="staging"` on staging. PromQL in Grafana Exp
 | Bot token revoked or wrong (`authError`, `clientError`) | Create a new token with BotFather, update `TELEGRAM_BOT_TOKEN`, restart Alertmanager. |
 | Chat id wrong or bot removed from the group | Add the bot again, find the chat id (`npm run check:alerting -- --find-chat`). |
 | Telegram unreachable (network, `requestError`) | Check the outgoing network of the monitoring host. |
+| healthchecks.io failing (`integration="webhook"`: wrong or deleted check, `HEALTHCHECKS_PING_URL` wrong, healthchecks.io down) | Open the check `alertmanager-watchdog` on healthchecks.io and compare its ping URL with `HEALTHCHECKS_PING_URL`; `npm.cmd run check:alerting` sends it a "log" signal and prints lengths only. Fix the variable and restart Alertmanager. When healthchecks.io itself is down (its status page), wait: Telegram still gets every other alert. |
 
 ## Escalation
 

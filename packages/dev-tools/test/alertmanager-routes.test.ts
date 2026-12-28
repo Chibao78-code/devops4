@@ -111,6 +111,27 @@ describe('observability/alertmanager of this repository', () => {
     assert.equal(routeOf('AlertmanagerNotificationsFailing'), 'healthchecks-fail');
   });
 
+  // D86: a failing webhook (healthchecks.io) must not report to itself.
+  it('sends AlertmanagerNotificationsFailing of the webhook to Telegram, the others to /fail', () => {
+    const text = repoFile('observability/alertmanager/alertmanager.yml');
+    const route = (integration: string) =>
+      resolveRoute(text, {
+        alertname: 'AlertmanagerNotificationsFailing',
+        severity: 'critical',
+        env: 'local',
+        integration,
+      }).receiver;
+    assert.equal(route('webhook'), 'telegram');
+    assert.equal(route('telegram'), 'healthchecks-fail');
+    assert.equal(route('email'), 'healthchecks-fail');
+    const webhook = cases.find(
+      (c) =>
+        c.labels.includes('alertname=AlertmanagerNotificationsFailing') &&
+        c.labels.includes('integration=webhook'),
+    );
+    assert.equal(webhook?.receiver, 'telegram', 'routes.cases must test the webhook case (amtool)');
+  });
+
   it('applies the timings the cases expect (D52: critical group_interval 1m)', () => {
     const text = repoFile('observability/alertmanager/alertmanager.yml');
     assert.deepEqual(routeTimingProblems(text, cases), []);
@@ -140,6 +161,59 @@ describe('observability/alertmanager of this repository', () => {
       assert.deepEqual(rule['equal'], ['env']);
       const routed = cases.find((c) => c.labels.includes(`alertname=${source}`));
       assert.equal(routed?.receiver, 'telegram', `${source} must page (routes.cases)`);
+    }
+  });
+
+  // D85: the staging host down explains its container alerts and the targets that run on it
+  // (TargetDown), not the targets of the monitoring host.
+  it('lets NodeExporterDown inhibit the container alerts and TargetDown of staging-host jobs', () => {
+    const rules =
+      isYamlMap(config) && Array.isArray(config['inhibit_rules']) ? config['inhibit_rules'] : [];
+    const fromNode = rules.filter(
+      (r) =>
+        isYamlMap(r) &&
+        JSON.stringify(r['source_matchers']) === JSON.stringify(['alertname="NodeExporterDown"']),
+    );
+    assert.ok(fromNode.length > 0, 'no inhibit rule with source NodeExporterDown');
+    const matches = (matcher: unknown, labels: Record<string, string>): boolean => {
+      const m = typeof matcher === 'string' ? /^(\w+)(=~|!~|!=|=)"(.*)"$/.exec(matcher) : null;
+      assert.ok(m, `matcher ${String(matcher)}`);
+      const [, name = '', op, value = ''] = m;
+      const actual = labels[name] ?? '';
+      if (op === '=') return actual === value;
+      if (op === '!=') return actual !== value;
+      const re = new RegExp(`^(?:${value})$`);
+      return op === '=~' ? re.test(actual) : !re.test(actual);
+    };
+    const inhibited = (labels: Record<string, string>) =>
+      fromNode.some(
+        (r) =>
+          isYamlMap(r) &&
+          JSON.stringify(r['equal']) === JSON.stringify(['env']) &&
+          Array.isArray(r['target_matchers']) &&
+          r['target_matchers'].every((t) => matches(t, labels)),
+      );
+    const alert = (alertname: string, job = '') => ({ alertname, job, env: 'staging' });
+    for (const labels of [
+      alert('ContainerRestarted', 'cadvisor'),
+      alert('ContainerMemoryNearLimit', 'cadvisor'),
+      alert('TargetDown', 'postgres'),
+      alert('TargetDown', 'redis'),
+      alert('TargetDown', 'cadvisor'),
+      alert('TargetDown', 'caddy'),
+    ]) {
+      assert.ok(inhibited(labels), `${labels.alertname} of ${labels.job} must be inhibited`);
+    }
+    for (const labels of [
+      alert('TargetDown', 'grafana'),
+      alert('TargetDown', 'alertmanager'),
+      alert('TargetDown', 'prometheus'),
+      alert('TargetDown', 'blackbox-gateway'),
+      alert('NodeExporterDown', 'node'),
+      alert('ServiceDown', 'api'),
+      alert('PostgresDown', 'postgres'),
+    ]) {
+      assert.ok(!inhibited(labels), `${labels.alertname} of ${labels.job} must not be inhibited`);
     }
   });
 });

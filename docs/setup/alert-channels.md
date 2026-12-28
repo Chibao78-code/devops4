@@ -69,6 +69,8 @@ Việc của bạn trên healthchecks.io (một lần):
 
 `AlertmanagerNotificationsFailing` (Alertmanager không gửi được thông báo, thường là Telegram) đi tới `<HEALTHCHECKS_PING_URL>/fail` của cùng check: healthchecks.io chuyển check sang *down* ngay và báo Telegram bằng bot của nó. Lưu ý: Watchdog vẫn ping mỗi phút, nên một phút sau check trở lại *up* và healthchecks.io gửi thêm tin "up". Tin "down" vẫn tới; Alertmanager gửi lại `/fail` mỗi giờ khi lỗi còn đó.
 
+Ngoại lệ (quyết định D86): khi integration hỏng là chính webhook (`integration="webhook"`, tức healthchecks.io: URL sai, check bị xoá, healthchecks.io sập), alert này đi tới Telegram bằng bot của Alertmanager, không gửi vào webhook đang hỏng. Khi đó ping Watchdog cũng không tới được, nên healthchecks.io có thể báo thêm check *down* sau khoảng 6 phút.
+
 Kiểm tra (acceptance criteria của S4-06), khi stack đã chạy với `.env` thật:
 
 ```powershell

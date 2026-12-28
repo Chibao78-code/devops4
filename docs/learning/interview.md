@@ -106,7 +106,7 @@ nghĩa ngắn, ví dụ trong FlashMart, đánh đổi.
   Alertmanager hoặc mạng hỏng) thì healthchecks.io, một hệ thống bên ngoài, báo Telegram. Kiểm ở local: dừng
   Alertmanager thì 0 ping trong 3 phút 35 giây (S4-06).
 - `AlertmanagerNotificationsFailing` gửi tới đường `/fail` của healthchecks.io thay vì Telegram, vì lúc đó chính
-  Telegram có thể đang hỏng.
+  Telegram có thể đang hỏng; riêng khi webhook (healthchecks.io) hỏng thì gửi Telegram, không tự báo vào chính nó (D86).
 - Job backup cũng gửi heartbeat; thiếu một lần backup thì healthchecks.io báo.
 - Meta-monitoring: dashboard Meta-monitoring, alert `LogPipelineErrors` cho Loki và Alloy.
 

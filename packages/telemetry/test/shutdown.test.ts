@@ -33,10 +33,11 @@ describe('GracefulShutdown', () => {
     });
     shutdown.onCleanup('postgres', () => order.push('postgres'));
 
-    const running = fetch(`${url}/slow`).then(async (res) => ({
-      status: res.status,
-      body: await res.text(),
-    }));
+    const running = fetch(`${url}/slow`).then(async (res) => {
+      const result = { status: res.status, body: await res.text() };
+      order.push('request');
+      return result;
+    });
     await sleep(50);
     const done = shutdown.run('SIGTERM');
 
@@ -45,7 +46,9 @@ describe('GracefulShutdown', () => {
     assert.deepEqual(await running, { status: 200, body: 'done' });
     await done;
 
-    assert.deepEqual(order, ['redis', 'postgres']);
+    // The cleanups start only once the running request is answered: payment-mock relies on it,
+    // a payment finished during the drain still schedules its callback (BR-P18, D83).
+    assert.deepEqual(order, ['request', 'redis', 'postgres']);
     assert.deepEqual(exits, [0]);
     const events = lines().map((line) => line['event']);
     assert.deepEqual(events, ['shutdown.started', 'shutdown.completed']);
