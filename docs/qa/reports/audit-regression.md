@@ -3,7 +3,7 @@
 > Người viết: tester, 28/12/2026. Branch `qa/sprint-1`, gốc `c19e4af`, đã merge `feat/sprint-7` (`5019b0f`, fast-forward;
 > có mọi bản sửa audit backend, web, infra, observability, AUD-tl-01, AUD-tl-02, D75 tới D82). Brief:
 > `audit-regression.md`, luật chung `audit-common.md`, luật Docker `tester-wave-4.md`.
-> Trạng thái: ĐANG LÀM (bước 1 xong).
+> Trạng thái: ĐANG LÀM (bước 1 và 2 xong).
 
 ## 0. Môi trường
 
@@ -58,3 +58,24 @@ Ghi chú bước 1:
    `dash -n` và chạy thật dưới `sh -c` trong harness. `rollback-staging.sh` gọi `deploy-staging.sh` bằng `exec`.
 2. Harness của infra (`act\harness`) vẫn còn, nhưng image `audit-harness:24.04` đã bị xoá: tôi chạy nó trong
    `catthehacker/ubuntu:act-24.04` (Ubuntu 24.04, có bash, jq, curl, git), container `--rm`.
+
+## 2. Hồi quy đầy đủ trên Docker (`flashmart-audit-final`)
+
+Project tạo mới lúc 11:26 UTC (không volume, network hay container nào có trước). Bước 1 chạy các drill của nó trên
+cùng project này trước; ở mỗi drill tôi đã đưa stack về trạng thái bình thường (chaos tắt, container chạy lại, healthy).
+
+| Kiểm tra | Lệnh hoặc cách làm | Kết quả |
+|---|---|---|
+| Profile app + observability | `dc.ps1 up --build -d --wait` | 22 container; `migrate` Exited (0); mọi service có healthcheck `healthy`; Prometheus `count(up)` 20, `count(up == 1)` 20 |
+| check:gateway | `npm.cmd run check:gateway -- --url http://127.0.0.1:8180 --metrics-url http://127.0.0.1:9280` | `13 checks, 0 failed.` |
+| k6 smoke | `k6 run -e BASE_URL=http://127.0.0.1:8180 loadtest/smoke.js` (k6 2.4.0) | exit 0; `checks_succeeded 100.00% 80 out of 80`; `http_req_failed 0.00% 0 out of 89`; p95 16,41 ms |
+| k6 baseline 5 phút | `k6 run -e BASE_URL=http://127.0.0.1:8180 -e DURATION=5m loadtest/baseline.js` (chạy nền) | 3/3 threshold ✓ (`rate>0.99` 100 %, `p(95)<250` 12,18 ms, `rate<0.01` 0 %); `checks_succeeded 1728 out of 1728`; `http_req_failed 0 out of 1503`; p95 17,56 ms; 1426 iteration. Exit code không ghi lại vì chạy nền; k6 chỉ trả khác 0 khi threshold đỏ |
+| Playwright E2E, gồm admin | `npx.cmd playwright test --project=stack` trong `apps/web` (`E2E_BASE_URL=http://127.0.0.1:8180`, `E2E_MAILPIT_URL=http://127.0.0.1:28025`, `E2E_ADMIN_PASSWORD` của lần chạy, `E2E_BROWSER_CHANNEL=chrome`) | exit 0, `36 passed (49.1s)`, gồm `admin-api.spec.ts` 3 test với api thật (AC-S1-09-12, -13, -17) và `admin.spec.ts` 5 test |
+| Playwright api-down | `dc.ps1 stop api`, `npx.cmd playwright test --project=api-down`, rồi `up -d --wait --no-deps api` | `2 passed (6.7s)` (AC-S1-09-08, -09); api quay lại `healthy` |
+| Một đơn qua Loki và Tempo | Đơn của E2E, `request_id` `b6f0ff8c…` (11:54:51) | Loki, cùng `request_id`: api `order.created` → payment-mock `payment.session.created` → api `order.paid` → payment-mock `payment.callback.delivered` → worker `job.completed`, `email.sent` (dòng `payment.session.completed` mang request id của request trình duyệt `3a49faf2…`, đúng D30). Tempo, TraceQL `{ span.request_id = "b6f0ff8c…" }`: 2 trace, `8a1f063a…` gốc `api POST /api/orders` (api, payment-mock, 25 span) và `9e9d6721…` gốc `payment-mock POST /pay/:session_id/complete` (payment-mock, api, worker, 25 span); `trace_id` trong log khớp hai trace |
+| ServiceDown + inhibit | `dc.ps1 stop web` lúc 12:06:59 | Alertmanager có `ServiceDown{service="web"}` lúc 12:09:09, fake Telegram nhận FIRING 12:09:19. `ProbeFailed{service="web", layer="app"}` ở trạng thái `suppressed`, `inhibitedBy` = fingerprint của ServiceDown; alert giả `layer="app"` cùng `service="web"` bị chặn, alert giả `service="api"` vẫn `active` và tới Telegram. Không tin Telegram nào cho hai alert bị chặn. Bật lại web 12:11:14 → RESOLVED ServiceDown 12:12:19 |
+| PostgresDown + inhibit | `dc.ps1 stop postgres` lúc 12:12:41 | PostgresDown active 12:14:02, Telegram FIRING 12:14:12. Trong Prometheus không có alert `layer="app"` nào pending hay firing (D48 `unless`); alert giả `layer="app"` bị Alertmanager chặn (`inhibitedBy` PostgresDown), alert giả không có `layer` vẫn `active` và tới Telegram. api trả 500 khi DB tắt, không restart (RestartCount 0). Bật lại postgres 12:16:27 → RESOLVED 12:17:12, api qua Caddy 200 |
+| InventoryOversold (công tắc chaos `oversell`, GD-3) | Admin API hạ tồn kho FM-0003 về `available` 5 (`initial` 9), `chaos.ps1 api enable oversell=1`, 40 đơn đồng thời (k6), tắt chaos | 201 ×14, 409 ×26; `available = -9` (không có `CHECK`, cố ý theo GD-3); gauge `flashmart_inventory_oversold_units{sku="FM-0003"} 9` (18 đã bán − 9 ban đầu); `InventoryOversold` firing 12:06:02, Telegram giả 12:06:12 "FM-0003 is oversold by 9 unit(s)" |
+
+Không có tin nào tới `api.telegram.org` hay `hc-ping.com` thật: Alertmanager chỉ gửi tới `fake-webhook:8080`, và hai tên
+miền đó trỏ về 127.0.0.1 trong container. Watchdog ping `/hc/audit-final-check` mỗi phút tới fake webhook.
