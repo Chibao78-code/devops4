@@ -1,4 +1,4 @@
-# Nhật ký quyết định (D1-D80)
+# Nhật ký quyết định (D1-D81)
 
 Các quyết định của TL trong lúc làm bản 1 (21-22/12/2026). Mỗi dòng: số, ngày, quyết định tóm tắt, nơi nó hiện ra
 trong repo. Quyết định lớn về kiến trúc nằm ở `docs/adr/`; danh sách này ghi các quyết định nhỏ hơn đã chốt câu hỏi
@@ -112,3 +112,4 @@ spec, "BUG-xxx" là bug ở `docs/qa/bugs/`.
 | D78 | 22/12 | Cache trang ISR của web chỉ nằm trong bộ nhớ (`isrFlushToDisk: false`, 50 MB), mất khi process khởi động lại; CloudFront vẫn cache phía trước. Tránh việc người lạ ghi đầy đĩa bằng đường dẫn tuỳ ý (AUD-web-01). | `apps/web/next.config.ts`, architecture 6 |
 | D79 | 22/12 | Log `page.render_failed` của web ghi request id đã kiểm (`requestIdFrom`), không ghi nguyên header (AUD-web-02, D30). | `apps/web/src/server/render-errors.ts` |
 | D80 | 28/12 | Khi mọi kết nối PostgreSQL bận quá 5 giây (pool đầy, ví dụ lúc flash sale), api trả **503 `database_busy`** kèm `Retry-After: 1` và ghi sự kiện `db.pool_exhausted` mức warn, thay vì 500 kèm stack trace cho từng request. Vẫn là 5xx nên SLO và alert burn rate của GD-1 không đổi. Test tích hợp dùng thời gian chờ kết nối 60 giây để kiểm đúng sai của tồn kho mà không phụ thuộc tốc độ máy (AUD-tl-02). | `apps/api/src/http.ts`, `apps/api/src/db/client.ts`, `api-openapi.yaml` |
+| D81 | 28/12 | `image_tag` của Terraform là biến bắt buộc, có kiểm định dạng `sha-xxxxxxx` hoặc version; không còn mặc định `main` (tag này `images.yml` không bao giờ đẩy, nên máy boot lần đầu sẽ lỗi, AUD-infra-03). | `deploy/terraform/envs/lab/variables.tf` |
