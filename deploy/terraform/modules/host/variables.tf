@@ -73,9 +73,8 @@ variable "repo_ref" {
 }
 
 variable "image_tag" {
-  description = "IMAGE_TAG used at first boot when /flashmart/<ssm_scope>/deployed_tag does not exist yet."
+  description = "IMAGE_TAG used at first boot when /flashmart/<ssm_scope>/deployed_tag does not exist yet (a tag images.yml pushed)."
   type        = string
-  default     = "main"
 }
 
 variable "compose_files" {

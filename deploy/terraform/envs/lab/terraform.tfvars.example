@@ -1,3 +1,4 @@
 # Copy to terraform.tfvars (not committed) and adjust.
 repo_ref = "v0.5.0"
-# image_tag = "sha-1234567"
+# An image tag images.yml pushed: sha-<first 7 characters of the commit>, git rev-parse --short=7 'v0.5.0^{commit}'.
+image_tag = "sha-1234567"
