@@ -225,13 +225,19 @@ Layer 1 is pino in every service (`REDACT_PATHS` of `packages/telemetry/src/logg
 of architecture.md section 7.3): they become `[REDACTED]` before the line is written. Layer 2 is the
 first stage of `modules/flashmart.alloy`: any e-mail address or Vietnamese phone number left in the
 line, such as one inside an error message, becomes `[EMAIL]` or `[PHONE]` before Loki sees it.
+That includes the URL-encoded forms a query string carries in Caddy's access log, which pino never
+sees: `%40` for `@`, `%2B84` for `+84` and `%20` between the digits (`a.b%40example.com`,
+`%2B84%20912%20345%20678`); a `0...` number after an encoded character such as `%20` is masked and
+the `%20` stays. Ids, prices, timestamps and order ids, plain or URL-encoded, are left alone.
 
 `packages/dev-tools/src/alloy-redaction.ts` tests both with a fake buyer: the real logger writes
-the lines, the real Alloy binary runs them through the module (`test/redaction.alloy`, output to
-`loki.echo` instead of Loki), and the check fails when the e-mail or the phone reaches the output in
-any form, when a field pino knows is not `[REDACTED]`, or when a label other than `env`,
+the lines, two Caddy-style access log lines carry the e-mail and phone URL-encoded, the real Alloy
+binary runs them through the module (`test/redaction.alloy`, output to `loki.echo` instead of
+Loki), and the check fails when the e-mail or the phone reaches the output in any form (URL-encoded
+included), when a field pino knows is not `[REDACTED]`, or when a label other than `env`,
 `service`, `container` appears. The unit test (`npm test`) applies the same `stage.replace`
-expressions in JavaScript; the script needs the binary (CI: `.github/workflows/observability.yml`):
+expressions in JavaScript, the way Alloy does (only the capture groups are replaced); the script
+needs the binary (CI: `.github/workflows/observability.yml`):
 
 ```powershell
 node packages/dev-tools/src/alloy-redaction.ts --alloy <path to alloy>   # or $env:ALLOY_BIN

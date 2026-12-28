@@ -25,15 +25,19 @@ declare "process" {
 		// Second layer of redaction (architecture.md section 7.3, S3-04). pino already replaced the
 		// known fields with [REDACTED]; this masks every e-mail address and phone number left anywhere
 		// in the line, error messages included. It runs first, so no later stage sees the clear text.
+		// URL-encoded forms too (REM-04): Caddy logs the URI as the browser sent it, with %40 for @,
+		// %2B for + and %20 for a space.
 		stage.replace {
-			expression = `([A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})`
+			expression = `([A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})`
 			replace    = "[EMAIL]"
 		}
 
-		// Vietnamese numbers: +84 or 0, then 9 digits, with optional spaces, dots or dashes between
-		// them. Ids, timestamps, prices and durations do not match.
+		// Vietnamese numbers: +84 (%2B84) or 0, then 9 digits, with optional spaces (%20), dots or
+		// dashes between them. Ids, timestamps, prices and durations do not match. A 0 must start a
+		// word or follow an encoded character such as %20; only the number (a capture group) is
+		// replaced, the %20 before it stays.
 		stage.replace {
-			expression = `((?:\+84[ .-]?|\b0)[1-9](?:[ .-]?[0-9]){8})\b`
+			expression = `((?:\+|%2[Bb])84(?:[ .-]|%20)?[1-9](?:(?:[ .-]|%20)?[0-9]){8})\b|(?:\b|%[0-9A-Fa-f]{2})(0[1-9](?:(?:[ .-]|%20)?[0-9]){8})\b`
 			replace    = "[PHONE]"
 		}
 
