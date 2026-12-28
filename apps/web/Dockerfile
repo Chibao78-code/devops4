@@ -40,9 +40,11 @@ ENV NODE_ENV=production \
     BIND_HOST=0.0.0.0 \
     INTERNAL_PORT=9401
 WORKDIR /app
-# server.js sits at apps/web/ because outputFileTracingRoot is the repository root. root owns the code;
-# node owns apps/web/.next only, where Next.js may write its runtime cache (.next/cache). ISR pages stay in
-# memory (experimental.isrFlushToDisk: false, D78), so anonymous paths cannot fill the disk.
+# server.js sits at apps/web/ because outputFileTracingRoot is the repository root. root owns the code.
+# node owns what is inside apps/web/.next (server/ and the build files), not the directory itself, so
+# Next.js cannot create .next/cache: nothing needs it, ISR pages stay in memory
+# (experimental.isrFlushToDisk: false, D78) and the web does not use next/image. Anonymous paths cannot
+# fill the disk.
 COPY --from=build /repo/apps/web/.next/standalone/ ./
 COPY --from=build --chown=node:node /repo/apps/web/.next/standalone/apps/web/.next/ ./apps/web/.next/
 COPY --from=build /repo/apps/web/.next/static/ ./apps/web/.next/static/
