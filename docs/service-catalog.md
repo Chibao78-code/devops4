@@ -121,7 +121,7 @@ restore procedure and RPO/RTO in `docs/runbooks/restore.md`.
 | Component | Port (local) | Role | Runs on (AWS) | Alerts about it |
 |---|---|---|---|---|
 | Prometheus 3.17.0 | 9090 | Scrapes every target, evaluates recording and alert rules; `sample_limit` and `label_limit` per job | Monitoring host, `ec2_sd_configs`, 30 days | `PrometheusTooManySeries`, `ScrapeSampleLimitHit`, `Watchdog` (via healthchecks.io) |
-| Alertmanager 0.35.1 | 9093 | Routes by severity to Telegram, Watchdog to healthchecks.io, inhibition rules | Monitoring host | `AlertmanagerNotificationsFailing` (sent to healthchecks.io `/fail`) |
+| Alertmanager 0.35.1 | 9093 | Routes by severity to Telegram, Watchdog to healthchecks.io, inhibition rules | Monitoring host | `AlertmanagerNotificationsFailing` (sent to healthchecks.io `/fail`, to Telegram when the webhook fails, D86) |
 | Grafana 13.3.3 | 3001 | Provisioned datasources (Prometheus, Loki, Tempo) and 9 dashboards; GitHub OAuth on AWS | Monitoring host, SSM port forwarding | – |
 | Loki 3.7.11 | 3100 | Logs, 7 days; ingest limits | Monitoring host, storage on S3 | `LogPipelineErrors` |
 | Alloy | 12345 | Collects container logs, parses JSON, second redaction layer, pushes to Loki | Staging and monitoring hosts | `LogPipelineErrors` |

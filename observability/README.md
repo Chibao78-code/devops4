@@ -287,7 +287,8 @@ npm.cmd run check:telegram-template     # the Telegram message of large groups f
 
 Alertmanager routes `critical` and `warning` to Telegram (repeat 1 hour and 4 hours), keeps
 `info` on the dashboards, sends `Watchdog` to healthchecks.io only and
-`AlertmanagerNotificationsFailing` to its `/fail` URL. Inhibition: `ServiceDown` hides the
+`AlertmanagerNotificationsFailing` to its `/fail` URL, or to Telegram when the failing integration
+is the webhook, healthchecks.io itself (D86). Inhibition: `ServiceDown` hides the
 `layer="app"` alerts of the same service, `PostgresDown` all `layer="app"` alerts of the env,
 `NodeExporterDown` the container alerts of the env. Secrets are files written by the entrypoint of
 the Compose service from `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `HEALTHCHECKS_PING_URL`

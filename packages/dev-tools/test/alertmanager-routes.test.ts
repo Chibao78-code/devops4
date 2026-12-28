@@ -111,6 +111,27 @@ describe('observability/alertmanager of this repository', () => {
     assert.equal(routeOf('AlertmanagerNotificationsFailing'), 'healthchecks-fail');
   });
 
+  // D86: a failing webhook (healthchecks.io) must not report to itself.
+  it('sends AlertmanagerNotificationsFailing of the webhook to Telegram, the others to /fail', () => {
+    const text = repoFile('observability/alertmanager/alertmanager.yml');
+    const route = (integration: string) =>
+      resolveRoute(text, {
+        alertname: 'AlertmanagerNotificationsFailing',
+        severity: 'critical',
+        env: 'local',
+        integration,
+      }).receiver;
+    assert.equal(route('webhook'), 'telegram');
+    assert.equal(route('telegram'), 'healthchecks-fail');
+    assert.equal(route('email'), 'healthchecks-fail');
+    const webhook = cases.find(
+      (c) =>
+        c.labels.includes('alertname=AlertmanagerNotificationsFailing') &&
+        c.labels.includes('integration=webhook'),
+    );
+    assert.equal(webhook?.receiver, 'telegram', 'routes.cases must test the webhook case (amtool)');
+  });
+
   it('applies the timings the cases expect (D52: critical group_interval 1m)', () => {
     const text = repoFile('observability/alertmanager/alertmanager.yml');
     assert.deepEqual(routeTimingProblems(text, cases), []);

@@ -372,7 +372,7 @@ Routing:
 - `warning`: gửi Telegram, nhắc lại mỗi 4 giờ.
 - `info`: chỉ hiện trên dashboard.
 - `Watchdog`: chỉ gửi tới healthchecks.io.
-- `AlertmanagerNotificationsFailing`: gửi tới đường dẫn báo lỗi của healthchecks.io (`/fail`) thay vì Telegram, vì lúc đó chính kênh Telegram có thể đang hỏng.
+- `AlertmanagerNotificationsFailing`: gửi tới đường dẫn báo lỗi của healthchecks.io (`/fail`) thay vì Telegram, vì lúc đó chính kênh Telegram có thể đang hỏng. Riêng khi integration hỏng là webhook (chính healthchecks.io) thì gửi Telegram (D86).
 
 ## 7. SLO ban đầu
 

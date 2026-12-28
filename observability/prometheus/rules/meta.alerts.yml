@@ -18,7 +18,7 @@ groups:
           dashboard_url: 'http://localhost:3001/d/flashmart-meta-monitoring'
 
       # Routed to the /fail URL of healthchecks.io instead of Telegram (alertmanager.yml): Telegram may
-      # be the integration that fails.
+      # be the integration that fails. When the webhook (healthchecks.io) fails, Telegram (D86).
       - alert: AlertmanagerNotificationsFailing
         expr: sum by (env, integration) (rate(alertmanager_notifications_failed_total[5m])) > 0
         for: 5m

@@ -26,8 +26,12 @@ dashboard-only alertname=PaymentCallbackDuplicates severity=info env=local servi
 # The heartbeat goes to healthchecks.io only, never to Telegram.
 healthchecks-heartbeat group_wait:0s group_interval:1m repeat_interval:50s alertname=Watchdog severity=none env=local
 
-# Alertmanager failing to notify: the /fail URL of healthchecks.io, although it is critical.
-healthchecks-fail alertname=AlertmanagerNotificationsFailing severity=critical env=local integration=telegram
+# Alertmanager failing to notify: the /fail URL of healthchecks.io, although it is critical, for
+# Telegram and any integration other than the webhook. The webhook is healthchecks.io itself: its
+# failures go to Telegram instead, never to the failing webhook (TL decision D86).
+healthchecks-fail group_wait:0s group_interval:1m repeat_interval:1h alertname=AlertmanagerNotificationsFailing severity=critical env=local integration=telegram
+healthchecks-fail alertname=AlertmanagerNotificationsFailing severity=critical env=local integration=email
+telegram group_wait:0s group_interval:1m repeat_interval:1h alertname=AlertmanagerNotificationsFailing severity=critical env=local integration=webhook
 
 # No severity (a rule without the label; check:alerts refuses it): the default receiver.
 telegram alertname=SomethingNew env=local
