@@ -74,6 +74,13 @@ function callbackBody(
 }
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
+/**
+ * Resolves just after the wall clock enters a new second. The test and the api both floor Date.now() to
+ * seconds: a timestamp signed late in one second and checked in the next is one second closer for the api,
+ * so "301 s ahead" became 300 s and was accepted (BUG-011). Signing early in a second avoids that.
+ */
+const startOfNextSecond = () =>
+  new Promise<void>((resolve) => setTimeout(resolve, 1005 - (Date.now() % 1000)));
 const hmacHex = (data: string, secret = TEST_HMAC_SECRET) =>
   createHmac('sha256', secret).update(data).digest('hex');
 
@@ -289,6 +296,7 @@ describe('POST /api/payments/callback signature (AC-S1-05-10, AC-S1-05-11)', () 
     const old = callbackBody(await placeOrder(), 'succeeded');
     assert.equal((await send(old, signed(old, { timestamp: nowSeconds() - 301 }))).status, 401);
     const ahead = callbackBody(await placeOrder(), 'succeeded');
+    await startOfNextSecond();
     assert.equal((await send(ahead, signed(ahead, { timestamp: nowSeconds() + 301 }))).status, 401);
     assert.deepEqual(
       log
