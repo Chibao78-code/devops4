@@ -301,8 +301,10 @@ Kết quả thật: 48 = 4 tổ hợp × 12 giá trị `le` (11 ranh giới và 
 
 ```promql
 up == 0
-scrape_samples_scraped / scrape_sample_limit > 1
+scrape_samples_post_metric_relabeling / scrape_sample_limit > 1
 ```
+
+`sample_limit` đếm số mẫu còn lại sau `metric_relabel_configs`, nên chia `scrape_samples_post_metric_relabeling` chứ không chia `scrape_samples_scraped` (đếm trước khi drop): job grafana và cadvisor có luật drop, số trước khi drop có thể vượt giới hạn trong khi Prometheus vẫn nhận lần scrape (AUD-obs-01).
 
 Quy tắc của dự án (architecture.md mục 7.1): không dùng id, email, URL, request id làm label; những thứ đó vào log (Sprint 3).
 </details>

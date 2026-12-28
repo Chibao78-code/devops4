@@ -20,6 +20,17 @@ tests:
         values: '4500x40'
       - series: 'scrape_sample_limit{env="local",service="api",job="api",instance="bomb:19199"}'
         values: '3000x40'
+      # Prometheus reports the samples left after relabeling even when it refuses the scrape.
+      - series: 'scrape_samples_post_metric_relabeling{env="local",service="api",job="api",instance="bomb:19199"}'
+        values: '4500x40'
+      # sample_limit counts after metric_relabel_configs (AUD-obs-01): Grafana exposes 4776 samples,
+      # its drop rule leaves 2389, so a limit of 3000 is 80% full, not exceeded.
+      - series: 'scrape_samples_scraped{env="local",service="grafana",job="grafana",instance="grafana:3000"}'
+        values: '4776x40'
+      - series: 'scrape_sample_limit{env="local",service="grafana",job="grafana",instance="grafana:3000"}'
+        values: '3000x40'
+      - series: 'scrape_samples_post_metric_relabeling{env="local",service="grafana",job="grafana",instance="grafana:3000"}'
+        values: '2400x40'
       # A job without a limit (0) gets no ratio.
       - series: 'scrape_samples_scraped{env="local",service="x",job="x",instance="x:1"}'
         values: '10x40'
@@ -47,11 +58,15 @@ tests:
             value: 0.2
           - labels: 'instance:scrape_samples_per_sample_limit:ratio{env="local",service="api",job="api",instance="bomb:19199"}'
             value: 1.5
+          - labels: 'instance:scrape_samples_per_sample_limit:ratio{env="local",service="grafana",job="grafana",instance="grafana:3000"}'
+            value: 0.8
       - expr: env_job:scrape_samples_post_metric_relabeling:sum
         eval_time: 5m
         exp_samples:
           - labels: 'env_job:scrape_samples_post_metric_relabeling:sum{env="local",job="api"}'
-            value: 600
+            value: 5100
+          - labels: 'env_job:scrape_samples_post_metric_relabeling:sum{env="local",job="grafana"}'
+            value: 2400
           - labels: 'env_job:scrape_samples_post_metric_relabeling:sum{env="local",job="worker"}'
             value: 500
       - expr: env:prometheus_tsdb_head_samples_appended:rate5m

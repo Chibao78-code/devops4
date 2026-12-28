@@ -49,8 +49,9 @@ services:
       - ../../observability/prometheus/prometheus.aws.yml:/etc/prometheus/prometheus.yml:ro
       - ../../observability/prometheus/rules:/etc/prometheus/rules:ro
       - prometheus-data:/prometheus
+    # Owned by nobody (the image's user) on every start, also after a reboot (AUD-obs-03).
     tmpfs:
-      - /etc/prometheus/targets
+      - /etc/prometheus/targets:uid=65534,gid=65534,mode=0700
     deploy:
       resources:
         limits:

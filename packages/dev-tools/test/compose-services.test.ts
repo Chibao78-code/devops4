@@ -176,3 +176,56 @@ describe('Loki ingest limits (S3-08)', () => {
     assert.ok(labelLimit >= 3 && labelLimit <= 5, String(labelLimit));
   });
 });
+
+describe('tmpfs mounts written by the entrypoint of a non-root image (AUD-obs-03)', () => {
+  // Docker mounts a tmpfs with root mode 1777 on the first start of a container only. On a restart
+  // of the same container (host reboot, daemon restart, a crash with restart: unless-stopped) the
+  // root of the new tmpfs is root 0755, so prom/alertmanager and prom/prometheus (user nobody,
+  // 65534) can no longer write their files and stop in a loop. uid, gid and mode make every start
+  // alike (and keep the secrets of Alertmanager readable by nobody else).
+  const files = [
+    COMPOSE_FILE,
+    'deploy/compose/hosts/monitoring.yaml',
+    'deploy/compose/hosts/staging.yaml',
+  ];
+
+  it('mounts every tmpfs for user nobody, mode 0700', () => {
+    const entries: string[] = [];
+    for (const file of files) {
+      const text = readFileSync(new URL(file, root), 'utf8').replaceAll('\r\n', '\n');
+      for (const match of text.matchAll(/^( *)tmpfs:\n((?:\1 {2}- .+\n)+)/gm)) {
+        for (const line of (match[2] ?? '').trimEnd().split('\n')) {
+          entries.push(`${file}: ${line.replace(/^\s*- /, '').trim()}`);
+        }
+      }
+    }
+    // Alertmanager's secrets (compose.yaml) and the CloudFront probe targets of Prometheus
+    // (hosts/monitoring.yaml).
+    assert.equal(entries.length, 2, entries.join('\n'));
+    for (const entry of entries) assert.match(entry, /:uid=65534,gid=65534,mode=0700$/, entry);
+  });
+});
+
+describe('the logs of the one-shot migrate container (AUD-obs-04)', () => {
+  // Alloy finds containers by listing the running ones every refresh_interval. migrate and seed
+  // finish in about 2 seconds, so the container (also the `run --rm migrate` of a deploy) was gone
+  // before Alloy saw it, and db.migrated, db.seeded and db.migrate_failed never reached Loki.
+  it('keeps the container up longer than the discovery refresh, with the exit code of the job', () => {
+    const alloy = readFileSync(new URL(ALLOY_DOCKER_CONFIG, root), 'utf8');
+    const refresh = /refresh_interval\s*=\s*"(\d+)s"/.exec(alloy);
+    assert.ok(refresh, 'docker.alloy has a refresh_interval in seconds');
+    const command = service('migrate')['command'];
+    assert.ok(Array.isArray(command));
+    // As Compose passes it: $$ in the file is one $.
+    const last: unknown = command.at(-1);
+    assert.equal(typeof last, 'string');
+    const script = (last as string).replaceAll('$$', '$');
+    const linger = /; status=\$\?; sleep (\d+); exit \$status$/.exec(script);
+    assert.ok(linger, script);
+    assert.ok(
+      Number(linger[1]) > Number(refresh[1]),
+      `sleep ${linger[1]} <= refresh ${refresh[1]}`,
+    );
+    assert.match(script, /^node src\/db\/migrate\.ts && node src\/db\/seed\.ts; /);
+  });
+});

@@ -126,6 +126,18 @@ tests:
         values: '440x5'
       - series: 'scrape_sample_limit{env="local",service="api",job="api",instance="127.0.0.1:9702"}'
         values: '3000x5'
+      - series: 'scrape_samples_post_metric_relabeling{env="local",service="api",job="api",instance="127.0.0.1:19199"}'
+        values: '5001x5'
+      - series: 'scrape_samples_post_metric_relabeling{env="local",service="api",job="api",instance="127.0.0.1:9702"}'
+        values: '440x5'
+      # AUD-obs-01: cAdvisor sees every container of a shared engine (6200 samples) and its keep
+      # rule leaves the 1200 of the project; sample_limit counts these, so nothing is refused.
+      - series: 'scrape_samples_scraped{env="local",service="cadvisor",job="cadvisor",instance="cadvisor:8080"}'
+        values: '6200x5'
+      - series: 'scrape_sample_limit{env="local",service="cadvisor",job="cadvisor",instance="cadvisor:8080"}'
+        values: '5000x5'
+      - series: 'scrape_samples_post_metric_relabeling{env="local",service="cadvisor",job="cadvisor",instance="cadvisor:8080"}'
+        values: '1200x5'
     alert_rule_test:
       - eval_time: 65m
         alertname: PrometheusTooManySeries
