@@ -22,9 +22,15 @@ variable "repo_ref" {
 }
 
 variable "image_tag" {
-  description = "Image tag for the first boot, before deploy-staging.sh writes /flashmart/staging/deployed_tag."
+  description = "Image tag for the first boot, before deploy-staging.sh writes /flashmart/staging/deployed_tag: a tag images.yml pushed (sha-xxxxxxx of a commit on main, or a release version such as 0.7.0)."
   type        = string
-  default     = "main"
+
+  # images.yml publishes only sha-<7 hex> and semver tags (chaos-image.yml adds sha-<7 hex>-<variant>);
+  # anything else, such as main or latest, does not exist in GHCR and the first compose pull fails.
+  validation {
+    condition     = can(regex("^(sha-[0-9a-f]{7}(-[a-z]+)?|[0-9]+\\.[0-9]+(\\.[0-9]+)?)$", var.image_tag))
+    error_message = "image_tag must be a tag images.yml pushes: sha-xxxxxxx (git rev-parse --short=7 '<tag>^{commit}') or a version such as 0.7.0."
+  }
 }
 
 variable "allow_cdn_invalidation" {

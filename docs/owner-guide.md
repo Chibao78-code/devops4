@@ -98,8 +98,11 @@ Nghiệm thu: S0-04 (PR dùng template), S0-05 (ADR được merge), S0-07 và S
    git pull --ff-only
    git tag -a v0.7.0 -m "Sprint 7: code complete"
    git push origin v0.7.0
-   git rev-parse --short=7 v0.7.0    # 7 ký tự này ghép thành tag image sha-xxxxxxx
+   git rev-parse --short=7 'v0.7.0^{commit}'    # 7 ký tự này ghép thành tag image sha-xxxxxxx
    ```
+
+   `^{commit}` là bắt buộc: `v0.7.0` là tag có chú thích (`-a`), nên `git rev-parse --short=7 v0.7.0` trả SHA của
+   chính đối tượng tag, không phải của commit mà `images.yml` gắn vào image; image `sha-<SHA đó>` không tồn tại.
 
    Tag `v0.7.0` cũng làm `images.yml` đẩy image có tag version `0.7.0`.
 
