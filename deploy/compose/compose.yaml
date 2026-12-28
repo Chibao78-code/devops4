@@ -630,9 +630,11 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
       HEALTHCHECKS_PING_URL: ${HEALTHCHECKS_PING_URL:-}
-    # In memory only, never in the volume.
+    # In memory only, never in the volume. Owned by nobody (the image's user) on every start: without
+    # uid and gid a restart of the container gets a root 0755 tmpfs and the entrypoint cannot write
+    # (AUD-obs-03).
     tmpfs:
-      - /run/alertmanager-secrets
+      - /run/alertmanager-secrets:uid=65534,gid=65534,mode=0700
     volumes:
       - ../../observability/alertmanager:/etc/alertmanager:ro
       - alertmanager-data:/alertmanager

@@ -176,3 +176,32 @@ describe('Loki ingest limits (S3-08)', () => {
     assert.ok(labelLimit >= 3 && labelLimit <= 5, String(labelLimit));
   });
 });
+
+describe('tmpfs mounts written by the entrypoint of a non-root image (AUD-obs-03)', () => {
+  // Docker mounts a tmpfs with root mode 1777 on the first start of a container only. On a restart
+  // of the same container (host reboot, daemon restart, a crash with restart: unless-stopped) the
+  // root of the new tmpfs is root 0755, so prom/alertmanager and prom/prometheus (user nobody,
+  // 65534) can no longer write their files and stop in a loop. uid, gid and mode make every start
+  // alike (and keep the secrets of Alertmanager readable by nobody else).
+  const files = [
+    COMPOSE_FILE,
+    'deploy/compose/hosts/monitoring.yaml',
+    'deploy/compose/hosts/staging.yaml',
+  ];
+
+  it('mounts every tmpfs for user nobody, mode 0700', () => {
+    const entries: string[] = [];
+    for (const file of files) {
+      const text = readFileSync(new URL(file, root), 'utf8').replaceAll('\r\n', '\n');
+      for (const match of text.matchAll(/^( *)tmpfs:\n((?:\1 {2}- .+\n)+)/gm)) {
+        for (const line of (match[2] ?? '').trimEnd().split('\n')) {
+          entries.push(`${file}: ${line.replace(/^\s*- /, '').trim()}`);
+        }
+      }
+    }
+    // Alertmanager's secrets (compose.yaml) and the CloudFront probe targets of Prometheus
+    // (hosts/monitoring.yaml).
+    assert.equal(entries.length, 2, entries.join('\n'));
+    for (const entry of entries) assert.match(entry, /:uid=65534,gid=65534,mode=0700$/, entry);
+  });
+});
