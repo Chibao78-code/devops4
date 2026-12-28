@@ -91,8 +91,10 @@ log "$KIND of $TAG to $INSTANCE_ID (running now: ${CURRENT_TAG:-none}, chaos_ena
 
 # 2. Commands run as root on the host; flashmart-compose is the wrapper written at first boot
 # (deploy/terraform/modules/host/bootstrap.sh.tftpl). The tag is validated above.
+# AWS-RunShellScript runs the commands with `sh -c <script file>`, which is dash on Ubuntu 24.04: POSIX
+# sh only (dash rejects `set -o pipefail` and stops before the first command).
 read -r -d '' REMOTE <<EOF || true
-set -euo pipefail
+set -eu
 ENV_FILE=/opt/flashmart/.env
 TAG=$(printf '%q' "$TAG")
 CHAOS=$CHAOS_ENABLED
