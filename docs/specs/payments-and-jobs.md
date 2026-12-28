@@ -128,7 +128,7 @@ Mã lỗi JSON (`{"error": "<mã>", "message": "...", "problems": [...]}`, cùng
 | BR-P15 | Retry tự sinh callback trùng: nếu api đã commit nhưng phản hồi tới muộn hơn timeout hoặc kết nối đứt, lần gửi sau mang cùng `provider_txn_id`. Đây là hành vi đúng; api phải trả 200 mà không xử lý lại (mục 5) |
 | BR-P16 | Callback của các phiên khác nhau chạy độc lập, không bảo đảm thứ tự giữa các phiên |
 | BR-P17 | Việc gửi chạy trong `runWithRequestContext({ requestId })` với `request_id` của phiên (BR-P05): header `x-request-id` và log của payment-mock mang mã này |
-| BR-P18 | Nhận SIGTERM: không lên lịch lần gửi mới; callback chưa gửi xong bị bỏ. Ghi một dòng `payment.callback.abandoned` với số phiên bị bỏ. Đơn tương ứng sẽ hết hạn sau 15 phút (A-01) |
+| BR-P18 | Nhận SIGTERM (architecture.md mục 7.6, D83): trong lúc drain HTTP (tối đa 20 giây), request đang chạy được làm xong và có thể lên lịch callback như bình thường, nên người mua thanh toán đúng lúc deploy vẫn có đơn đã thanh toán. Khi server HTTP đã đóng: lần gửi đang chạy dở được làm xong; callback còn chờ delay hoặc chờ lần thử lại bị bỏ, không lần gửi nào bắt đầu nữa, và một dòng `payment.callback.abandoned` ghi số callback bị bỏ (`count`). Đơn tương ứng sẽ hết hạn sau 15 phút (A-01) |
 
 Mốc thời gian với cấu hình mặc định, tính từ lúc hoàn tất phiên, nếu lần nào cũng lỗi:
 
@@ -479,7 +479,7 @@ Cột "Trường bắt buộc" không nhắc lại trường chung ở BR-P90.
 | `payment.callback.attempt_failed` | payment-mock | warn | Một lần gửi lỗi | như trên trừ `chaos_duplicate`, thêm `reason` (`http_<mã>`, `timeout`, `network`, `chaos_error`), `next_attempt_in_ms` (`null` nếu hết lượt) |
 | `payment.callback.gave_up` | payment-mock | error | Hết lượt gửi | `order_id`, `session_id`, `provider_txn_id`, `attempts` |
 | `payment.callback.dropped` | payment-mock | warn | Chaos bỏ callback | `order_id`, `session_id`, `provider_txn_id` |
-| `payment.callback.abandoned` | payment-mock | warn | Tắt máy khi còn callback chưa gửi xong | `count` |
+| `payment.callback.abandoned` | payment-mock | warn | Tắt máy, sau khi server HTTP đã đóng, còn callback chờ delay hoặc chờ lần thử lại (BR-P18) | `count` |
 | `chaos.toggled` | mọi service | warn | Bật hoặc tắt công tắc (telemetry) | `fault`, `previous`, `value` |
 | `payment.callback.invalid_signature` | api | warn | Bảng 5.2 dòng 2 | `reason`, `body_bytes` |
 | `payment.callback.rejected` | api | error | Dòng 3, 4 | `reason` (`invalid_body`, `order_not_found`); `order_id`, `provider_txn_id` nếu đọc được |
