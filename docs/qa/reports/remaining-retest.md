@@ -36,6 +36,23 @@
   15:09:16 Prometheus `count(up == 1)` 20/20.
 - Tải nền: k6 2.4.0 `loadtest/baseline.js` (`DURATION=130m`) chạy từ 15:10:05, synthetic checkout bật.
 
+## 1. BUG-008 và BUG-009 (bản sửa D48, D51, D52, D59, D60), chạy lại bước tái hiện gốc
+
+### BUG-008: `CheckoutSuccessRateLow` với baseline
+
+Pha 1, chỉ baseline và synthetic, 15:10:05 tới 15:36:21 (26 phút):
+
+- `ALERTS{alertname="CheckoutSuccessRateLow"}` (range query bước 15 s, gồm cả `pending`): không có series nào từ 15:10:05
+  tới 15:36:14.
+- Fake Telegram: 0 tin có `CheckoutSuccessRateLow` từ 15:10.
+- Lúc 15:36: `env:flashmart_orders_paid_per_payment_completed:ratio_rate30m` (đầu vào mới, D59) = 1,0018;
+  `env:flashmart_orders_paid_per_created:ratio_rate30m` (đầu vào cũ) = 0,3482, tức biểu thức cũ sẽ bắn như lần báo lỗi
+  (0,349); 420 thanh toán hoàn tất trong 30 phút (`status="failed"` 0), trên ngưỡng 20.
+- Trong pha này các drill REM-01..05 chạy song song (alert giả, dừng exporter, Loki, Alloy, fake Telegram 500); không
+  drill nào đụng đơn hàng hay thanh toán.
+
+Pha 2, sự cố thật: (đang chạy)
+
 ## 2. Các bản sửa REM, kiểm trực tiếp trên stack
 
 ### REM-01: tin Telegram của nhóm lớn (D84)
@@ -59,7 +76,12 @@ với template cũ (`38a3d73`) và template mới: hai kết quả và text fake
 
 ### REM-02: kênh báo lỗi không là chính kênh đang hỏng (D86)
 
-(đang làm)
+| Kiểm | Cách làm | Kết quả |
+|---|---|---|
+| healthchecks.io hỏng | `POST /__mode?hc=500` lúc 15:14:29 (Watchdog ping mỗi phút nhận 500), trả lại 200 lúc 15:22:05 (7,5 phút) | `AlertmanagerNotificationsFailing{integration="webhook"}` pending ~15:16, firing ~15:21; fake Telegram 15:21:08 FIRING "Alertmanager cannot deliver webhook notifications" (200), RESOLVED 15:27:08 (200). Không request `/hc/.../fail` nào mang alert này trong khoảng 15:14:29 tới 15:28 |
+| Telegram hỏng | `POST /__mode?telegram=500` lúc 15:28:06, cộng một alert giả critical `RemTelegramDown` để Alertmanager luôn có tin cần gửi; trả lại 200 lúc 15:36:13 (8 phút) | 128 request Telegram trong khoảng, đều nhận 500, không request nào có chữ `AlertmanagerNotificationsFailing`. `AlertmanagerNotificationsFailing{integration="telegram"}` firing ~15:34; `POST /hc/audit-final-check/fail` lúc 15:34:38, body `receiver=healthchecks-fail`, `status=firing`, `alertname=AlertmanagerNotificationsFailing`, `integration=telegram` |
+
+**REM-02: PASS.**
 
 ### REM-03: TargetDown (D85, `b08e285`)
 
@@ -97,6 +119,19 @@ Ghi chú REM-03:
   `request_id` trong dòng đều là `7ff822a8-4ac8-4e8a-9454-7d59f1100b00`.
 
 **REM-04: PASS.**
+
+### REM-05: checkout không bị chặn khi đang tạo flash sale cùng sản phẩm
+
+- Test tích hợp mới (`apps/api/test/integration/audit-backend.test.ts`, "a checkout of the product completes while a sale
+  creation holds the product lock") chạy trong bộ tích hợp trên instance `tester`: kết quả ở mục 3.
+- Trên stack (`rem05-stack.mjs`, sản phẩm FM-0040): một phiên `psql` trong container postgres giữ
+  `LOCK TABLE flash_sales IN SHARE MODE` 15 s (15:31:21); `POST /api/admin/flash-sales` qua Caddy (admin thật, `starts_at`
+  sau 3 giờ, `per_order_limit` 2) dừng ở INSERT: `pg_stat_activity` thấy `Lock:relation insert into "flash_sales" ...`.
+  Lúc đó `POST /api/orders` một đơn FM-0040 → **201 sau 19 ms** (15:31:22.888). Lệnh tạo sale → 201 sau 13 654 ms, ngay
+  khi phiên giữ khoá kết thúc (15:31:34.86). (Hai lần chạy trước của script sai body: login thiếu `username` → 400, sale
+  thiếu `per_order_limit` → 400; không phải lỗi của api.)
+
+**REM-05: PASS** (phần stack; phần test tích hợp ở mục 3).
 
 ### REM-06: BR-P18 so với `apps/payment-mock/src/callbacks.ts` (chỉ tài liệu, D83)
 
