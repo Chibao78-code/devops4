@@ -175,9 +175,10 @@ describe('observability/alertmanager of this repository', () => {
     );
     assert.ok(isYamlMap(rule), 'no inhibit rule with source NodeExporterDown');
     assert.deepEqual(rule['equal'], ['env']);
-    const [target = ''] = Array.isArray(rule['target_matchers']) ? rule['target_matchers'] : [];
-    const match = /^alertname=~"(.*)"$/.exec(String(target));
-    assert.ok(match, `target_matchers ${String(target)}`);
+    const [target] = Array.isArray(rule['target_matchers']) ? rule['target_matchers'] : [];
+    assert.ok(typeof target === 'string', 'one target matcher');
+    const match = /^alertname=~"(.*)"$/.exec(target);
+    assert.ok(match, `target_matchers ${target}`);
     const inhibited = new RegExp(`^(?:${match[1] ?? ''})$`);
     for (const name of ['ContainerRestarted', 'ContainerMemoryNearLimit', 'TargetDown']) {
       assert.ok(inhibited.test(name), `${name} must be inhibited`);
