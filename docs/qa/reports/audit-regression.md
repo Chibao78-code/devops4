@@ -114,7 +114,7 @@ Thêm cho D75: trong container worker, `createPool()` của `apps/worker/src/db.
 | ID | Mức | Ở đâu | Tóm tắt | Trạng thái |
 |---|---|---|---|---|
 | [BUG-011](../bugs/BUG-011-api-test-timestamp-301-ahead-flaky.md) | S4 | `apps/api/test/integration/payments.test.ts:292` (trước khi sửa) | Test ký `X-Timestamp = floor(now) + 301`, api so với `floor(now)` lúc nhận (`apps/api/src/payments.ts:128`); khi giây sang số giữa hai lần đọc thì api thấy 300 s và trả 200. 1 lần đỏ trong khoảng 25 lần; chắc chắn đỏ khi ký ở mili giây cuối của một giây. api đúng BR-P23 | Sửa chỉ ở test, `698694e`: chờ đầu giây kế tiếp rồi mới ký. Ký ở mili giây cuối: trước 20/21, sau 21/21; đột biến `SIGNATURE_WINDOW_SECONDS = 301` làm test đỏ |
-| [BUG-012](../bugs/BUG-012-api-test-payments-rerun-rate-limited.md) | S4 | `apps/api/test/integration/payments.test.ts:666` (`customer_ref: 'e2e'`), `apps/api/test/integration/api.ts:112-114` | Khối end to end dùng `customer_ref` cố định, giới hạn 10 đơn/60 s, không xoá Redis: chạy file lần thứ tư trong 60 s thì 2-3 test nhận `429 !== 201` | Mới, không sửa (một lần chạy bình thường không gặp) |
+| [BUG-012](../bugs/BUG-012-api-test-payments-rerun-rate-limited.md) | S4 | `apps/api/test/integration/payments.test.ts:666` (`customer_ref: 'e2e'`), `apps/api/test/integration/api.ts:112-114` | Khối end to end dùng `customer_ref` cố định, giới hạn 10 đơn/60 s, không xoá Redis: chạy file lần thứ tư trong 60 s thì 2-3 test nhận `429 !== 201` | Đã sửa chỉ ở test (TL, sau báo cáo này): `customer_ref` ngẫu nhiên; 6 lần chạy liền nhau đều 21/21 |
 
 Không có bug mới trong `apps/*/src`, `packages/*/src`, `deploy/` hay `observability/`.
 

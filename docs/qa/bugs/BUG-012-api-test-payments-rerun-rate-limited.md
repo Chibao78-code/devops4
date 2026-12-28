@@ -2,7 +2,7 @@
 
 | Trường | Giá trị |
 |---|---|
-| Trạng thái | Mới (không sửa, chỉ ghi) |
+| Trạng thái | Đã sửa chỉ ở test (TL, 28/12): `placeOrderThrough` dùng `customer_ref` ngẫu nhiên như `placeOrder()`; 6 lần chạy file liền nhau trong 31 s đều 21/21, trước khi sửa lần thứ 4 nhận 429 |
 | Severity | S4: lỗi cách ly của test. Một lần `npm run test:integration` không gặp; chạy lại file nhiều lần liền nhau (khi dò lỗi, khi kiểm flaky) thì đỏ vì trạng thái còn lại trong Redis, không vì code |
 | Priority đề xuất | P3 (TL chốt) |
 | Task, AC | S1-05, S1-06 (test end to end và AC-S1-06-10), BR-A22 (giới hạn đơn theo `customer_ref`) |

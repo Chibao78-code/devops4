@@ -663,7 +663,9 @@ async function placeOrderThrough(shopUrl: string, requestId: string): Promise<Pl
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-request-id': requestId },
     body: JSON.stringify({
-      customer_ref: 'e2e',
+      // A new customer per order: the 10 orders per customer_ref per 60 s of BR-A22 outlive a run in
+      // Redis, so a fixed value made a fourth run within a minute answer 429 (BUG-012).
+      customer_ref: randomUUID(),
       items: [{ product_id: product.id, quantity: 1 }],
     }),
   });
