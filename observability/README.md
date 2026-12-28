@@ -134,8 +134,8 @@ Each job has its own `sample_limit` (2 to 3 times what it exposed during a k6 ba
 `docs/reports/cardinality-sprint-2.md`) and `label_limit`. A target over a limit fails alone:
 `up == 0`, its last error says `sample limit exceeded` or `label_limit exceeded`, nothing of that
 scrape is stored, and every other target is scraped as usual. The Meta-monitoring dashboard shows
-how full each target is (`scrape_samples_scraped / scrape_sample_limit`, from
-`extra_scrape_metrics`).
+how full each target is (`scrape_samples_post_metric_relabeling / scrape_sample_limit`, from
+`extra_scrape_metrics`; the limit counts the samples left after `metric_relabel_configs`).
 
 Rehearse it with a fake target that exposes too many series or too many labels:
 
