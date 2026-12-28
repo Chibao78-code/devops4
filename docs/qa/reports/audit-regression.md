@@ -3,7 +3,7 @@
 > Người viết: tester, 28/12/2026. Branch `qa/sprint-1`, gốc `c19e4af`, đã merge `feat/sprint-7` (`5019b0f`, fast-forward;
 > có mọi bản sửa audit backend, web, infra, observability, AUD-tl-01, AUD-tl-02, D75 tới D82). Brief:
 > `audit-regression.md`, luật chung `audit-common.md`, luật Docker `tester-wave-4.md`.
-> Trạng thái: ĐANG LÀM (bước 1, 2, 3 xong).
+> Trạng thái: XONG (bước 1 tới 4).
 
 ## 0. Môi trường
 
@@ -131,3 +131,33 @@ Không có bug mới trong `apps/*/src`, `packages/*/src`, `deploy/` hay `observ
   thêm chúng qua `or level="error"`. Đúng thiết kế log HTTP hiện có.
 - Báo cáo infra viết image `catthehacker/ubuntu:act-24.04` "có sẵn trước lần chạy này"; brief và TL nói audit infra đã kéo nó
   và cho phép xoá. Tôi xoá theo TL (mục 6) sau khi kiểm không container nào dùng nó.
+
+## 6. Dọn dẹp
+
+- `dc.ps1 down -v --rmi local --remove-orphans`: xoá 22 container, 9 volume, 2 network, 5 image build cục bộ
+  (`flashmart-audit-final-{api,migrate,worker,payment-mock,web}`). Sau đó không còn container, volume, network hay image nào
+  tên `flashmart-audit*`.
+- `docker ps -a --filter ancestor=catthehacker/ubuntu:act-24.04`: không có container; `docker image rm catthehacker/ubuntu:act-24.04`:
+  `Untagged`, `Deleted: sha256:95b885da…`.
+- Đã xoá file env `C:\Users\a\.flashmart-dev\tester-stack.env`, mật khẩu admin tạm và các file tạm trong `%TEMP%`. 24 tiến trình
+  node đốt CPU của AUD-tl-01 đã dừng (kiểm: 0 còn chạy). Instance `tester` vẫn chạy.
+- Không đụng `splitly-*`, `k6-soak`, `a4-*`, `a5-*`, `k5-*`, `rutgon-*` hay project nào khác; không prune; image bên thứ ba
+  (prom/*, grafana/*, caddy, postgres, redis...) để nguyên. Script tái hiện còn ở `C:\Users\a\.flashmart-dev\audit-final\`
+  (không chứa secret; `prepare.ps1` sinh secret mới mỗi lần).
+
+## 7. Không kiểm được và lý do
+
+- AWS (EC2, agent SSM thật, CloudFront, S3, `terraform plan/apply`): luật cấm gọi AWS. AUD-infra-01 kiểm bằng dash của Ubuntu
+  24.04 và agent giả lập `sh -c` của harness; AUD-infra-03/04 bằng Terraform cục bộ không provider AWS thật.
+- Runner GitHub thật, GHCR, arm64 native: không có.
+- Telegram và healthchecks.io thật: luật cấm; chỉ fake webhook.
+- AUD-tl-01 trên runner CI: tải CPU ở đây là 24 tiến trình trên 20 CPU logic của Windows, không phải runner 4 vCPU.
+
+## 8. Kết luận
+
+- 17/17 mục kiểm lại PASS (AUD-backend-01..04, AUD-web-01..02, AUD-infra-01..04, AUD-obs-01..04, AUD-tl-01, AUD-tl-02, D75):
+  lỗi gốc tái hiện được khi bỏ bản sửa và mất khi có bản sửa.
+- Hồi quy Docker: PASS toàn bộ (profile app + observability, check:gateway, k6 smoke và baseline 5 phút, E2E 36 + 2 gồm
+  admin, một đơn qua Loki và Tempo, ServiceDown và PostgresDown với inhibit tới fake webhook, InventoryOversold).
+- Bug mới: BUG-011 (S4, test, đã sửa chỉ ở test `698694e`), BUG-012 (S4, test, chưa sửa). Không có bug mới trong code.
+- Bộ kiểm cục bộ: mọi lệnh exit 0 sau `698694e`.
