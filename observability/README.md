@@ -276,6 +276,12 @@ Every alert of plan section 6 is in `prometheus/rules/*.alerts.yml` with the lab
 `docs/runbooks/<alert>.md` on `main`) and `dashboard_url` (Grafana at `localhost:3001`). Burn rates
 and the error budget: `docs/slo.md`, dashboard `FlashMart / SLO`.
 
+A scrape target down is `ServiceDown` for the app services, `NodeExporterDown` for node_exporter and
+`TargetDown` (warning, 5 minutes, D85) for every other job: the exporters, Prometheus, Grafana,
+Alertmanager, Loki, Alloy, Caddy and blackbox_exporter. Without it a dead postgres-exporter or
+redis-exporter would take `pg_up` or `redis_up` with it, and `PostgresDown` or `RedisDown` could
+never fire. A target refused for its `sample_limit` is `ScrapeSampleLimitHit` instead.
+
 ```powershell
 promtool check rules --lint=all --lint-fatal observability/prometheus/rules/*.yml
 promtool test rules observability/prometheus/tests/*.test.yml
@@ -290,7 +296,7 @@ Alertmanager routes `critical` and `warning` to Telegram (repeat 1 hour and 4 ho
 `AlertmanagerNotificationsFailing` to its `/fail` URL, or to Telegram when the failing integration
 is the webhook, healthchecks.io itself (D86). Inhibition: `ServiceDown` hides the
 `layer="app"` alerts of the same service, `PostgresDown` all `layer="app"` alerts of the env,
-`NodeExporterDown` the container alerts of the env. Secrets are files written by the entrypoint of
+`NodeExporterDown` the container alerts and `TargetDown` of the env. Secrets are files written by the entrypoint of
 the Compose service from `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `HEALTHCHECKS_PING_URL`
 (`docs/setup/alert-channels.md`). When one of them is empty, the entrypoint logs one warning and runs
 `alertmanager.null.yml` instead: every alert goes to a local `null` receiver, visible in Grafana and

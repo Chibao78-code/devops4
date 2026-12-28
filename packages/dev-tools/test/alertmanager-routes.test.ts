@@ -163,4 +163,27 @@ describe('observability/alertmanager of this repository', () => {
       assert.equal(routed?.receiver, 'telegram', `${source} must page (routes.cases)`);
     }
   });
+
+  // D85: the host down explains its container alerts and its exporters down (TargetDown).
+  it('lets NodeExporterDown inhibit the container alerts and TargetDown of its env', () => {
+    const rules =
+      isYamlMap(config) && Array.isArray(config['inhibit_rules']) ? config['inhibit_rules'] : [];
+    const rule = rules.find(
+      (r) =>
+        isYamlMap(r) &&
+        JSON.stringify(r['source_matchers']) === JSON.stringify(['alertname="NodeExporterDown"']),
+    );
+    assert.ok(isYamlMap(rule), 'no inhibit rule with source NodeExporterDown');
+    assert.deepEqual(rule['equal'], ['env']);
+    const [target = ''] = Array.isArray(rule['target_matchers']) ? rule['target_matchers'] : [];
+    const match = /^alertname=~"(.*)"$/.exec(String(target));
+    assert.ok(match, `target_matchers ${String(target)}`);
+    const inhibited = new RegExp(`^(?:${match[1] ?? ''})$`);
+    for (const name of ['ContainerRestarted', 'ContainerMemoryNearLimit', 'TargetDown']) {
+      assert.ok(inhibited.test(name), `${name} must be inhibited`);
+    }
+    for (const name of ['NodeExporterDown', 'ServiceDown', 'PostgresDown']) {
+      assert.ok(!inhibited.test(name), `${name} must not be inhibited`);
+    }
+  });
 });

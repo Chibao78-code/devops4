@@ -78,9 +78,10 @@ inhibit_rules:
   - source_matchers: [alertname="RedisDown"]
     target_matchers: [layer="app"]
     equal: [env]
-  # The staging host does not answer: its container alerts say nothing more.
+  # The staging host does not answer: its container alerts and its exporters down (TargetDown, TL
+  # decision D85) say nothing more.
   - source_matchers: [alertname="NodeExporterDown"]
-    target_matchers: [alertname=~"Container.+"]
+    target_matchers: [alertname=~"Container.+|TargetDown"]
     equal: [env]
 
 receivers:
