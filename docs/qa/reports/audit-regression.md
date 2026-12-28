@@ -3,7 +3,7 @@
 > Người viết: tester, 28/12/2026. Branch `qa/sprint-1`, gốc `c19e4af`, đã merge `feat/sprint-7` (`5019b0f`, fast-forward;
 > có mọi bản sửa audit backend, web, infra, observability, AUD-tl-01, AUD-tl-02, D75 tới D82). Brief:
 > `audit-regression.md`, luật chung `audit-common.md`, luật Docker `tester-wave-4.md`.
-> Trạng thái: ĐANG LÀM (bước 1 và 2 xong).
+> Trạng thái: ĐANG LÀM (bước 1, 2, 3 xong).
 
 ## 0. Môi trường
 
@@ -79,3 +79,55 @@ cùng project này trước; ở mỗi drill tôi đã đưa stack về trạng 
 
 Không có tin nào tới `api.telegram.org` hay `hc-ping.com` thật: Alertmanager chỉ gửi tới `fake-webhook:8080`, và hai tên
 miền đó trỏ về 127.0.0.1 trong container. Watchdog ping `/hc/audit-final-check` mỗi phút tới fake webhook.
+
+## 3. Bộ kiểm tra cục bộ trên worktree
+
+Script `audit-final\checks.ps1`, biến tích hợp của instance `tester` (`POSTGRES_PORT=55440`, `TEST_REDIS_URL=redis://127.0.0.1:56380/15`,
+`TEST_SMTP_HOST=127.0.0.1`, `TEST_SMTP_PORT=56025`, `TEST_MAILPIT_URL=http://127.0.0.1:58025`).
+
+Lần chạy đầu: mọi check exit 0 trừ `test:integration`: api 115/116, test
+`payments.test.ts:287` "refuses a timestamp 301 s away in either direction, accepts one 290 s old (AC-S1-05-11)" đỏ với
+`200 !== 401` (BUG-011, lỗi của test). Sau bản sửa chỉ ở test (`698694e`), chạy lại toàn bộ:
+
+| Lệnh | Kết quả |
+|---|---|
+| `npm.cmd run lint` | exit 0 (50 s) |
+| `npm.cmd run typecheck` | exit 0 |
+| `npm.cmd test` | exit 0; api 74, freshness-exporter 19, payment-mock 54, web 75, worker 29, dev-tools 343, jobs 21, telemetry 76; fail 0, skipped 0 |
+| `npm.cmd run format:check` | `All matched files use Prettier code style!` |
+| `npm.cmd run check:images` | `40 image reference(s), 0 not pinned.` |
+| `npm.cmd run check:dashboards` | `9 dashboard(s), 164 queries, 133 rule expressions, 232 known metric names, datasource uid(s) loki, prometheus, tempo: 0 problem(s).` |
+| `npm.cmd run check:compose-env` | `0 problem(s) between deploy/compose/compose.yaml, .env.example and the apps.` |
+| `npm.cmd run check:alerts` | `33 alert(s) in 13 rule file(s), 71 alert test case(s), 34 runbook(s): 0 problem(s).` |
+| `npm.cmd run check:alertmanager-routes` (`AMTOOL_BIN` = amtool 0.35.1) | `11 routing case(s), 0 failed.` |
+| `npm.cmd run test:integration` (instance `tester`) | exit 0; api 116/116, web 16/16, worker 23/23, skipped 0 |
+| promtool 3.17.0 `check rules --lint=all --lint-fatal` (13 file) | SUCCESS ×13 |
+| promtool 3.17.0 `test rules` (14 file) | SUCCESS ×14 |
+| promtool `check config --lint=all --lint-fatal` trong image `prom/prometheus:v3.17.0` như job CI (`run --rm --no-deps`): `PROMETHEUS_MODE=dev`, `full`, `hosts/monitoring.yaml` | exit 0 cả ba |
+| amtool 0.35.1 `check-config alertmanager.yml alertmanager.null.yml` | SUCCESS ×2 |
+| gitleaks 8.30.1 `git --no-banner --redact .` | `223 commits scanned.`, `no leaks found` |
+
+Thêm cho D75: trong container worker, `createPool()` của `apps/worker/src/db.ts`: `SHOW statement_timeout` → `5s` (worker giữ 5 s).
+
+## 4. Bug mới
+
+| ID | Mức | Ở đâu | Tóm tắt | Trạng thái |
+|---|---|---|---|---|
+| [BUG-011](../bugs/BUG-011-api-test-timestamp-301-ahead-flaky.md) | S4 | `apps/api/test/integration/payments.test.ts:292` (trước khi sửa) | Test ký `X-Timestamp = floor(now) + 301`, api so với `floor(now)` lúc nhận (`apps/api/src/payments.ts:128`); khi giây sang số giữa hai lần đọc thì api thấy 300 s và trả 200. 1 lần đỏ trong khoảng 25 lần; chắc chắn đỏ khi ký ở mili giây cuối của một giây. api đúng BR-P23 | Sửa chỉ ở test, `698694e`: chờ đầu giây kế tiếp rồi mới ký. Ký ở mili giây cuối: trước 20/21, sau 21/21; đột biến `SIGNATURE_WINDOW_SECONDS = 301` làm test đỏ |
+| [BUG-012](../bugs/BUG-012-api-test-payments-rerun-rate-limited.md) | S4 | `apps/api/test/integration/payments.test.ts:666` (`customer_ref: 'e2e'`), `apps/api/test/integration/api.ts:112-114` | Khối end to end dùng `customer_ref` cố định, giới hạn 10 đơn/60 s, không xoá Redis: chạy file lần thứ tư trong 60 s thì 2-3 test nhận `429 !== 201` | Mới, không sửa (một lần chạy bình thường không gặp) |
+
+Không có bug mới trong `apps/*/src`, `packages/*/src`, `deploy/` hay `observability/`.
+
+## 5. Ghi nhận, không phải bug
+
+- Container web: `/app/apps/web/.next` thuộc `root:root 0755` (chỉ `.next/server` thuộc `node`), nên Next.js không tạo được
+  `.next/cache`; comment `apps/web/Dockerfile:44` nói "node owns apps/web/.next only, where Next.js may write its runtime
+  cache". Hiện không ảnh hưởng: ISR chỉ ở bộ nhớ (D78), web không dùng `next/image`, log không có `EACCES`. Kiểm AUD-web-01 trên
+  Docker vì thế yếu hơn kiểm bằng test tích hợp (thư mục không ghi được); bằng chứng chính là đột biến ở bước 1.
+- cAdvisor chạm `ContainerMemoryNearLimit` (94 % của 256 MiB lúc 12:16, Telegram giả nhận tin), sau đó tự về 34 MiB, không
+  OOM, không restart. Engine dùng chung có 29 container (cụm kind của project khác); đã thấy ở nghiệm thu cuối. EC2 chỉ có
+  container FlashMart.
+- Dòng log truy cập của api (`"msg":"request completed"`, `level` theo status) không có trường `event`; LogQL của runbook bắt
+  thêm chúng qua `or level="error"`. Đúng thiết kế log HTTP hiện có.
+- Báo cáo infra viết image `catthehacker/ubuntu:act-24.04` "có sẵn trước lần chạy này"; brief và TL nói audit infra đã kéo nó
+  và cho phép xoá. Tôi xoá theo TL (mục 6) sau khi kiểm không container nào dùng nó.
