@@ -36,7 +36,7 @@ critical: acknowledge within 15 minutes, any time. Telegram repeats it every hou
    service_target_operation:flashmart_http_client_errors_per_requests:ratio_rate5m{operation="create_session"}
    ```
 
-4. Database pool waiting (lock contention on hot stock rows, GD-1):
+4. Database pool waiting (lock contention on hot stock rows, GD-1); a request that waits more than 5 seconds for a connection gets 503 `database_busy` and logs `db.pool_exhausted` (D80):
 
    ```promql
    flashmart_db_pool_connections{service="api", state="waiting"}
@@ -45,7 +45,7 @@ critical: acknowledge within 15 minutes, any time. Telegram repeats it every hou
 5. Failed orders in the logs:
 
    ```logql
-   {env="local", service="api"} | json | event=~"payment.session_failed|checkout.rejected" or level="error"
+   {env="local", service="api"} | json | event=~"payment.session_failed|checkout.rejected|db.pool_exhausted" or level="error"
    ```
 
 Queries use `env="local"`; use `env="staging"` on staging. PromQL in Grafana Explore (datasource Prometheus) or http://localhost:9090; LogQL in Explore with datasource Loki.
@@ -55,7 +55,7 @@ Queries use `env="local"`; use `env="staging"` on staging. PromQL in Grafana Exp
 | Cause | What to do |
 |---|---|
 | Payment provider slow or failing (GD-2) | See `PaymentProviderDegraded.md`; the 10 s timeout of version 1 makes the order wait. |
-| Database contention or pool exhausted (GD-1) | See `PostgresConnectionsNearLimit.md`; reduce the load on the hot product. |
+| Database contention or pool exhausted (GD-1; 503 `database_busy`, `db.pool_exhausted` in the logs) | See `PostgresConnectionsNearLimit.md`; reduce the load on the hot product. |
 | A deploy just happened | Roll back. |
 | PostgreSQL down | This alert is inhibited by PostgresDown; follow `PostgresDown.md`. |
 
