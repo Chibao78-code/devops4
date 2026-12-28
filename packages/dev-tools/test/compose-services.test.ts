@@ -205,3 +205,25 @@ describe('tmpfs mounts written by the entrypoint of a non-root image (AUD-obs-03
     for (const entry of entries) assert.match(entry, /:uid=65534,gid=65534,mode=0700$/, entry);
   });
 });
+
+describe('the logs of the one-shot migrate container (AUD-obs-04)', () => {
+  // Alloy finds containers by listing the running ones every refresh_interval. migrate and seed
+  // finish in about 2 seconds, so the container (also the `run --rm migrate` of a deploy) was gone
+  // before Alloy saw it, and db.migrated, db.seeded and db.migrate_failed never reached Loki.
+  it('keeps the container up longer than the discovery refresh, with the exit code of the job', () => {
+    const alloy = readFileSync(new URL(ALLOY_DOCKER_CONFIG, root), 'utf8');
+    const refresh = /refresh_interval\s*=\s*"(\d+)s"/.exec(alloy);
+    assert.ok(refresh, 'docker.alloy has a refresh_interval in seconds');
+    const command = service('migrate')['command'];
+    assert.ok(Array.isArray(command));
+    // As Compose passes it: $$ in the file is one $.
+    const script = String(command.at(-1)).replaceAll('$$', '$');
+    const linger = /; status=\$\?; sleep (\d+); exit \$status$/.exec(script);
+    assert.ok(linger, script);
+    assert.ok(
+      Number(linger[1]) > Number(refresh[1]),
+      `sleep ${linger[1]} <= refresh ${refresh[1]}`,
+    );
+    assert.match(script, /^node src\/db\/migrate\.ts && node src\/db\/seed\.ts; /);
+  });
+});

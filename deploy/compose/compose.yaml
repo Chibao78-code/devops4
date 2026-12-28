@@ -154,7 +154,14 @@ services:
       context: ../..
       dockerfile: apps/api/Dockerfile
       args: *build-args
-    command: ['sh', '-c', 'node src/db/migrate.ts && node src/db/seed.ts']
+    # The sleep keeps the container up past the 5 s discovery refresh of Alloy (observability/alloy/
+    # docker.alloy), so the migration and seed logs reach Loki; the exit code stays theirs (AUD-obs-04).
+    command:
+      [
+        'sh',
+        '-c',
+        'node src/db/migrate.ts && node src/db/seed.ts; status=$$?; sleep 6; exit $$status',
+      ]
     environment:
       <<: [*app-env, *database-env]
       ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:-}
