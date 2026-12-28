@@ -282,6 +282,7 @@ promtool test rules observability/prometheus/tests/*.test.yml
 npm.cmd run check:alerts        # severity, annotations, runbook file, dashboard in Git, a firing test
 amtool check-config observability/alertmanager/alertmanager.yml observability/alertmanager/alertmanager.null.yml
 $env:AMTOOL_BIN = '<path to amtool>'; npm.cmd run check:alertmanager-routes   # routes.cases
+npm.cmd run check:telegram-template     # the Telegram message of large groups fits (D84), same AMTOOL_BIN
 ```
 
 Alertmanager routes `critical` and `warning` to Telegram (repeat 1 hour and 4 hours), keeps
@@ -293,6 +294,16 @@ the Compose service from `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `HEALTHCHECKS
 (`docs/setup/alert-channels.md`). When one of them is empty, the entrypoint logs one warning and runs
 `alertmanager.null.yml` instead: every alert goes to a local `null` receiver, visible in Grafana and
 the Alertmanager UI, sent nowhere (D71).
+
+The Telegram message (`templates/telegram.tmpl`) of a group starts with the header (status, alert
+name, severity, env, number firing), then at most 5 alerts, firing before resolved, each with its
+summary, its description cut to 400 characters, its start and its links, and ends with
+`+ N more in this group, see Alertmanager or Grafana` when the group has more (D84). Alertmanager
+0.35.1 would otherwise replace a message over 32 KiB or 4096 visible characters with "message length
+exceeds Telegram limits", which happens from about 10 alerts of one name (for example
+`ContainerRestarted` after a Docker daemon restart). `check:telegram-template` renders groups of up
+to 30 alerts with `amtool template render --template.type=html` and checks the limits, the tags and
+the escaping.
 
 Probes (blackbox_exporter): job `blackbox-gateway` (home page and `/api/public/products` through
 Caddy) and `blackbox-healthz` (`/healthz` of each service on its internal port, labelled with that

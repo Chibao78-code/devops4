@@ -3,14 +3,29 @@
   through html, because Telegram rejects a message with an unescaped < or &.
   One message per group (alertname, env): the header, then each alert with its summary, description,
   start time (UTC) and the links of its runbook and dashboard.
+  Telegram limits (TL decision D84): Alertmanager 0.35.1 replaces a message over 32 KiB, or over 4096
+  characters of text, with "message length exceeds Telegram limits", so a large group would lose
+  every detail. The message shows at most 5 alerts, firing before resolved, cuts a description to
+  400 characters and "…" (before html, so no entity is split), and counts the alerts it leaves out.
+  The template functions cannot subtract: $shown and $hidden get one character per alert, and len
+  counts them. npm run check:telegram-template renders the worst cases with amtool.
 */}}
 {{ define "flashmart.telegram.message" -}}
 {{ if eq .Status "firing" }}🔥 <b>FIRING</b>{{ else }}✅ <b>RESOLVED</b>{{ end }} <b>{{ .CommonLabels.alertname | html }}</b>
-{{ with .CommonLabels.severity }}severity <b>{{ . | html }}</b>{{ end }}{{ with .CommonLabels.env }}, env <b>{{ . | html }}</b>{{ end }}{{ if gt (len .Alerts.Firing) 1 }}, {{ len .Alerts.Firing }} firing{{ end }}
-{{ range .Alerts }}
+{{ with .CommonLabels.severity }}severity <b>{{ . | html }}</b>{{ end }}{{ with .CommonLabels.env }}, env <b>{{ . | html }}</b>{{ end }}{{ if gt (len .Alerts.Firing) 1 }}, {{ len .Alerts.Firing }} firing{{ end }}{{ $shown := "" }}{{ $hidden := "" }}
+{{ range .Alerts.Firing }}{{ if lt (len $shown) 5 }}{{ $shown = print $shown "." }}
+{{ template "flashmart.telegram.alert" . }}{{ else }}{{ $hidden = print $hidden "." }}{{ end }}{{ end -}}
+{{ range .Alerts.Resolved }}{{ if lt (len $shown) 5 }}{{ $shown = print $shown "." }}
+{{ template "flashmart.telegram.alert" . }}{{ else }}{{ $hidden = print $hidden "." }}{{ end }}{{ end -}}
+{{ with $hidden }}
++ {{ len . }} more in this group, see Alertmanager or Grafana
+{{ end -}}
+{{ end }}
+
+{{/* One alert of the message: summary, description (at most 400 characters), start, links. */}}
+{{ define "flashmart.telegram.alert" -}}
 {{ if eq .Status "firing" }}•{{ else }}◦{{ end }} {{ .Annotations.summary | html }}
-{{ .Annotations.description | html }}
+{{ reReplaceAll "(?s)^(.{400}).+$" "${1}…" .Annotations.description | html }}
 since {{ .StartsAt.UTC.Format "2006-01-02 15:04 UTC" }}{{ if eq .Status "resolved" }}, resolved {{ .EndsAt.UTC.Format "15:04 UTC" }}{{ end }}
 {{ with .Annotations.runbook_url }}<a href="{{ . | html }}">Runbook</a>{{ end }}{{ with .Annotations.dashboard_url }} · <a href="{{ . | html }}">Dashboard</a>{{ end }}
-{{ end -}}
 {{ end }}

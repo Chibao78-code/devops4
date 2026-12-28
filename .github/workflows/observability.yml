@@ -212,7 +212,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # check-alertmanager-routes.ts imports no npm package: Node.js only, no npm ci.
+      # check-alertmanager-routes.ts and telegram-template.ts import no npm package: Node.js only,
+      # no npm ci.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
@@ -243,3 +244,7 @@ jobs:
       # Every case of observability/alertmanager/routes.cases reaches the receiver it names.
       - name: amtool config routes test
         run: npm run check:alertmanager-routes
+      # The Telegram message of a large group stays within Telegram's limits (D84): rendered by amtool
+      # with the html engine of parse_mode HTML, at most 32 KiB and 4096 visible characters.
+      - name: amtool template render (Telegram message)
+        run: npm run check:telegram-template
