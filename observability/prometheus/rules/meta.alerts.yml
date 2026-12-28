@@ -84,12 +84,13 @@ groups:
 
       # TL decision D85: an exporter or another non-app target does not answer. PostgresDown
       # (pg_up) and RedisDown (redis_up) need their exporter: when it is down, those series vanish
-      # and neither can fire. Every job except the app services (ServiceDown) and node
-      # (NodeExporterDown), in the dev, full and AWS configurations. A target refused for its
-      # sample_limit is ScrapeSampleLimitHit's. NodeExporterDown inhibits it (alertmanager.yml).
+      # and neither can fire. Every job except the app services (ServiceDown), node
+      # (NodeExporterDown) and loki and alloy (LogPipelineErrors, reason "down"), in the dev, full
+      # and AWS configurations. A target refused for its sample_limit is ScrapeSampleLimitHit's.
+      # NodeExporterDown inhibits it for the exporters on the staging host (alertmanager.yml).
       - alert: TargetDown
         expr: |
-          up{job!~"web|api|worker|payment-mock|node"} == 0
+          up{job!~"web|api|worker|payment-mock|node|loki|alloy"} == 0
           unless on (env, job, instance) (instance:scrape_samples_per_sample_limit:ratio > 1)
         for: 5m
         labels:

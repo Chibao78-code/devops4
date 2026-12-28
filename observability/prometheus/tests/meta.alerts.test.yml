@@ -173,7 +173,7 @@ tests:
 
   # TL decision D85: an exporter or another non-app target down. The app services are ServiceDown's,
   # the hosts NodeExporterDown's, and a target refused for its sample_limit ScrapeSampleLimitHit's.
-  - name: TargetDown after 5 minutes, not for app jobs, node or a target over its sample_limit
+  - name: TargetDown after 5 minutes, not for app jobs, node, loki, alloy or a target over its sample_limit
     interval: 1m
     input_series:
       # postgres-exporter is gone: pg_up vanishes with it, so PostgresDown cannot fire.
@@ -184,6 +184,11 @@ tests:
       - series: 'up{env="local",service="api",job="api",instance="api:9402"}'
         values: '0x10'
       - series: 'up{env="staging",service="node",job="node",instance="10.0.1.10:9100"}'
+        values: '0x10'
+      # Loki and Alloy down are LogPipelineErrors (reason "down"), not a second warning.
+      - series: 'up{env="local",service="loki",job="loki",instance="loki:3100"}'
+        values: '0x10'
+      - series: 'up{env="local",service="alloy",job="alloy",instance="alloy:12345"}'
         values: '0x10'
       # grafana is refused for its sample_limit (7000 of 6000): up is 0, but ScrapeSampleLimitHit says why.
       - series: 'up{env="local",service="grafana",job="grafana",instance="grafana:3000"}'

@@ -78,10 +78,15 @@ inhibit_rules:
   - source_matchers: [alertname="RedisDown"]
     target_matchers: [layer="app"]
     equal: [env]
-  # The staging host does not answer: its container alerts and its exporters down (TargetDown, TL
-  # decision D85) say nothing more.
+  # The staging host does not answer: its container alerts say nothing more.
   - source_matchers: [alertname="NodeExporterDown"]
-    target_matchers: [alertname=~"Container.+|TargetDown"]
+    target_matchers: [alertname=~"Container.+"]
+    equal: [env]
+  # Nor do its scrape targets down (TargetDown, TL decision D85). Only the jobs that run on the
+  # staging host (prometheus.aws.yml, ec2_sd): Prometheus, Grafana, Alertmanager and blackbox on the
+  # monitoring host keep alerting while the staging host is down.
+  - source_matchers: [alertname="NodeExporterDown"]
+    target_matchers: [alertname="TargetDown", job=~"cadvisor|postgres|redis|caddy"]
     equal: [env]
 
 receivers:

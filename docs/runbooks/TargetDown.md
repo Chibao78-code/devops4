@@ -4,7 +4,7 @@ Alert rule: `observability/prometheus/rules/` (search `alert: TargetDown`). Temp
 
 ## Meaning
 
-Prometheus has not scraped a target for 5 minutes (`up == 0`), and the target is neither an app service (that is `ServiceDown`) nor node_exporter (`NodeExporterDown`): postgres-exporter, redis-exporter, cAdvisor, blackbox_exporter, freshness-exporter, or Prometheus, Grafana, Alertmanager, Loki, Alloy, Caddy. A target refused for its `sample_limit` is `ScrapeSampleLimitHit` instead (TL decision D85). While `NodeExporterDown` fires for the same env, this alert is inhibited.
+Prometheus has not scraped a target for 5 minutes (`up == 0`), and the target is neither an app service (that is `ServiceDown`) nor node_exporter (`NodeExporterDown`): postgres-exporter, redis-exporter, cAdvisor, blackbox_exporter, freshness-exporter, or Prometheus, Grafana, Alertmanager, Caddy. Loki and Alloy down are `LogPipelineErrors` (reason `down`), and a target refused for its `sample_limit` is `ScrapeSampleLimitHit` instead (TL decision D85). While `NodeExporterDown` fires for the same env, this alert is inhibited for the jobs of the staging host (cAdvisor, postgres, redis, Caddy); the targets of the monitoring host still alert.
 
 **Impact on buyers:** Usually none directly: the metrics of the target are missing, so its dashboards are empty and the alerts built on them cannot fire. postgres-exporter or redis-exporter down means `PostgresDown` and `RedisDown` are blind, while PostgreSQL or Redis may still be fine. blackbox_exporter down means `ProbeFailed` is blind. Caddy down is the exception: buyers cannot reach the shop, and `ProbeFailed` and the SLO alerts follow.
 
@@ -21,7 +21,7 @@ warning: look at it within 4 hours during working time; Telegram repeats it ever
 1. Which targets are down, per job:
 
    ```promql
-   up{job!~"web|api|worker|payment-mock|node"} == 0
+   up{job!~"web|api|worker|payment-mock|node|loki|alloy"} == 0
    ```
 
 2. Why the scrape fails: the targets page, column Error (`connection refused`: the process is gone; `context deadline exceeded`: it hangs or is overloaded; `server returned HTTP status 500`: it runs but fails, an exporter that cannot reach its database often answers so):
