@@ -217,7 +217,9 @@ describe('the logs of the one-shot migrate container (AUD-obs-04)', () => {
     const command = service('migrate')['command'];
     assert.ok(Array.isArray(command));
     // As Compose passes it: $$ in the file is one $.
-    const script = String(command.at(-1)).replaceAll('$$', '$');
+    const last: unknown = command.at(-1);
+    assert.equal(typeof last, 'string');
+    const script = (last as string).replaceAll('$$', '$');
     const linger = /; status=\$\?; sleep (\d+); exit \$status$/.exec(script);
     assert.ok(linger, script);
     assert.ok(
